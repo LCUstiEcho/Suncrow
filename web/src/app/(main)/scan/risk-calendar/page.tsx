@@ -185,9 +185,11 @@ function KpiCard({
 
 function DayMetric({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
   return (
-    <div className="min-w-0 rounded-lg border bg-muted/20 px-2.5 py-2">
-      <div className="truncate text-[10px] text-muted-foreground">{label}</div>
-      <div className={cn("mt-0.5 text-lg font-semibold tabular-nums", tone)}>{value}</div>
+    <div className="flex h-full min-w-0 flex-col rounded-lg border bg-muted/20 px-2 py-2 @min-[270px]/overview:px-2.5">
+      <div className="text-[10px] leading-tight text-muted-foreground">{label}</div>
+      <div className={cn("mt-auto pt-0.5 text-base font-semibold tabular-nums @min-[270px]/overview:text-lg", tone)}>
+        {value}
+      </div>
     </div>
   );
 }
@@ -336,7 +338,7 @@ function EventRow({ event }: { event: RiskCalendarEvent }) {
             </Badge>
           ))}
         </div>
-        <div className="mt-0.5 truncate text-xs font-medium">{title}</div>
+        <div className="mt-0.5 line-clamp-2 break-words text-xs font-medium">{title}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
           {event.vendor ? (
             <span className="truncate">
@@ -377,7 +379,7 @@ function FindingRow({ finding }: { finding: RiskCalendarFinding }) {
           </Badge>
           {finding.vulnclass ? <span className="truncate">{finding.vulnclass}</span> : null}
         </div>
-        <div className="mt-0.5 truncate text-xs font-medium">{finding.name}</div>
+        <div className="mt-0.5 line-clamp-2 break-words text-xs font-medium">{finding.name}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
           <span>{t("Internal finding")}</span>
           {asset ? <span className="truncate">{asset.name}</span> : null}
@@ -648,12 +650,12 @@ export default function RiskCalendarPage() {
             />
           </div>
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-[minmax(0,1fr)_clamp(360px,28vw,560px)]">
-            <Card className="flex min-h-0 flex-col p-0">
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-4">
+            <Card className="@container/calendar flex min-h-0 flex-col p-0 xl:col-span-3">
               <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold">{monthTitle(month)}</div>
-                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                  <div className="text-sm font-semibold @min-[1500px]/calendar:text-base">{monthTitle(month)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground @min-[1000px]/calendar:text-xs">
                     {t("{count} days", { count: daysInMonth })}
                   </div>
                 </div>
@@ -694,9 +696,9 @@ export default function RiskCalendarPage() {
 
               <div className="min-h-0 flex-1 overflow-auto">
                 <div className="flex h-full min-w-[640px] flex-col">
-                  <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[10px] font-medium text-muted-foreground">
+                  <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[11px] font-medium text-muted-foreground @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]">
                     {weekdays.map((label) => (
-                      <div key={label} className="px-2 py-1.5">
+                      <div key={label} className="px-2.5 py-2 @min-[1500px]/calendar:px-3">
                         {label}
                       </div>
                     ))}
@@ -705,7 +707,12 @@ export default function RiskCalendarPage() {
                     {Array.from({ length: cellCount }, (_, index) => {
                       const dayNumber = index - firstWeekday + 1;
                       if (dayNumber < 1 || dayNumber > daysInMonth) {
-                        return <div key={`pad-${index}`} className="min-h-[86px] border-l border-t bg-muted/5" />;
+                        return (
+                          <div
+                            key={`pad-${index}`}
+                            className="min-h-[96px] border-l border-t bg-muted/5 @min-[1500px]/calendar:min-h-[112px]"
+                          />
+                        );
                       }
                       const key = `${month}-${pad(dayNumber)}`;
                       const row = byDate.get(key);
@@ -719,7 +726,7 @@ export default function RiskCalendarPage() {
                           type="button"
                           onClick={() => chooseDate(month, key)}
                           className={cn(
-                            "relative flex min-h-[86px] flex-col border-l border-t p-1.5 text-left transition-colors hover:bg-muted/30",
+                            "relative flex min-h-[96px] flex-col border-l border-t p-2 text-left transition-colors hover:bg-muted/30 @min-[1000px]/calendar:p-2.5 @min-[1500px]/calendar:min-h-[112px] @min-[1500px]/calendar:p-3",
                             row?.affected && "bg-primary/[0.04]",
                             future && !row?.findings && "text-muted-foreground",
                             selected && "bg-primary/10 ring-2 ring-inset ring-primary/60",
@@ -727,31 +734,38 @@ export default function RiskCalendarPage() {
                           )}
                         >
                           <div className="flex items-center gap-1">
-                            <span className="text-[11px] font-medium tabular-nums">{dayNumber}</span>
+                            <span className="text-xs font-semibold tabular-nums @min-[1000px]/calendar:text-[13px] @min-[1500px]/calendar:text-sm">
+                              {dayNumber}
+                            </span>
                             {row?.kev ? (
-                              <span className="ml-auto size-1.5 rounded-full bg-rose-500" title="KEV" />
+                              <span
+                                className="ml-auto size-2 rounded-full bg-rose-500 @min-[1500px]/calendar:size-2.5"
+                                title="KEV"
+                              />
                             ) : null}
                           </div>
                           {row?.intel ? (
-                            <span className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{row.intel}</span>
+                            <span className="mt-0.5 text-[11px] tabular-nums text-muted-foreground @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]">
+                              {row.intel}
+                            </span>
                           ) : null}
                           {due ? (
-                            <span className="mt-1 w-fit rounded border border-amber-500/30 bg-amber-500/10 px-1 text-[9px] text-amber-500">
+                            <span className="mt-1 w-fit rounded border border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] leading-4 text-amber-500 @min-[1000px]/calendar:text-[11px] @min-[1500px]/calendar:text-xs">
                               {t("KEV")} {due.kev}
                             </span>
                           ) : null}
                           <div className="mt-auto flex items-end justify-between gap-1 pt-1">
                             <span
                               className={cn(
-                                "text-[9px] tabular-nums",
+                                "text-[11px] tabular-nums @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]",
                                 row?.affected ? "font-medium text-primary" : "text-muted-foreground/60",
                               )}
                             >
                               {row?.affected ? `${t("Assets")} ${row.affected}` : ""}
                             </span>
                             {row?.findings ? (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] text-emerald-500">
-                                <BugIcon className="size-2.5" />
+                              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-500 @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]">
+                                <BugIcon className="size-3 @min-[1500px]/calendar:size-3.5" />
                                 {row.findings}
                               </span>
                             ) : null}
@@ -762,25 +776,25 @@ export default function RiskCalendarPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[10px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] text-muted-foreground @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-sm bg-primary/20" />
+                  <span className="size-2.5 rounded-sm bg-primary/20 @min-[1500px]/calendar:size-3" />
                   {t("External intel")}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-rose-500" />
+                  <span className="size-2 rounded-full bg-rose-500 @min-[1500px]/calendar:size-2.5" />
                   {t("KEV")}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <BugIcon className="size-3 text-emerald-500" />
+                  <BugIcon className="size-3.5 text-emerald-500 @min-[1500px]/calendar:size-4" />
                   {t("Internal finding")}
                 </span>
                 <span className="ml-auto">{t("Click a day to inspect its events")}</span>
               </div>
             </Card>
 
-            <Card className="flex min-h-[420px] flex-col overflow-hidden p-0">
-              <div className="border-b px-4 py-3">
+            <Card className="@container/overview flex min-h-[420px] flex-col overflow-hidden p-0 xl:col-span-1">
+              <div className="border-b px-3 py-3 @min-[300px]/overview:px-4">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="rounded-md bg-primary/10 p-1.5 text-primary">
                     <CalendarDaysIcon className="size-3.5" />
@@ -793,7 +807,7 @@ export default function RiskCalendarPage() {
                     {t("Risk overview")}
                   </Badge>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2">
+                <div className="mt-3 grid grid-cols-3 gap-1.5 @min-[270px]/overview:gap-2">
                   <DayMetric label={t("External intel")} value={intelMetric(data?.event_total)} />
                   <DayMetric
                     label={t("Affected assets")}
@@ -811,22 +825,37 @@ export default function RiskCalendarPage() {
               >
                 <div className="border-b p-2">
                   <TabsList className="grid w-full grid-cols-3">
-                    <TabsTrigger value="external" className="min-w-0 gap-1 px-2 text-xs">
-                      <RadarIcon className="size-3.5" />
-                      <span className="truncate">{t("External intel")}</span>
+                    <TabsTrigger
+                      value="external"
+                      title={t("External intel")}
+                      aria-label={`${t("External intel")} ${intelMetric(data?.event_total)}`}
+                      className="min-w-0 gap-1 px-1 text-[11px] @min-[300px]/overview:px-1.5 @min-[450px]/overview:gap-1.5 @min-[450px]/overview:px-2 @min-[450px]/overview:text-xs"
+                    >
+                      <RadarIcon className="hidden size-3.5 @max-[299px]/overview:block @min-[450px]/overview:block" />
+                      <span className="hidden truncate @min-[300px]/overview:inline">{t("External intel")}</span>
                       <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
                         {intelMetric(data?.event_total)}
                       </Badge>
                     </TabsTrigger>
-                    <TabsTrigger value="internal" className="min-w-0 gap-1 px-2 text-xs">
-                      <BugIcon className="size-3.5" />
-                      <span className="truncate">{t("Findings")}</span>
+                    <TabsTrigger
+                      value="internal"
+                      title={t("Findings")}
+                      aria-label={`${t("Findings")} ${findingMetric(data?.finding_total)}`}
+                      className="min-w-0 gap-1 px-1 text-[11px] @min-[300px]/overview:px-1.5 @min-[450px]/overview:gap-1.5 @min-[450px]/overview:px-2 @min-[450px]/overview:text-xs"
+                    >
+                      <BugIcon className="hidden size-3.5 @max-[299px]/overview:block @min-[450px]/overview:block" />
+                      <span className="hidden truncate @min-[300px]/overview:inline">{t("Findings")}</span>
                       <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
                         {findingMetric(data?.finding_total)}
                       </Badge>
                     </TabsTrigger>
-                    <TabsTrigger value="kev" className="min-w-0 gap-1 px-2 text-xs">
-                      <ShieldAlertIcon className="size-3.5 text-rose-500" />
+                    <TabsTrigger
+                      value="kev"
+                      title={t("KEV")}
+                      aria-label={`${t("KEV")} ${data && hasKEVSnapshot ? upcomingTotal : "—"}`}
+                      className="min-w-0 gap-1 px-1 text-[11px] @min-[300px]/overview:px-1.5 @min-[450px]/overview:gap-1.5 @min-[450px]/overview:px-2 @min-[450px]/overview:text-xs"
+                    >
+                      <ShieldAlertIcon className="hidden size-3.5 text-rose-500 @max-[299px]/overview:block @min-[450px]/overview:block" />
                       <span>{t("KEV")}</span>
                       <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[9px] tabular-nums">
                         {data && hasKEVSnapshot ? upcomingTotal : "—"}
