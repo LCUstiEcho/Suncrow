@@ -136,6 +136,26 @@ func (s *Server) interceptListRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"rules": rules})
 }
 
+func (s *Server) interceptInsights(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	days := atoiDefault(r.URL.Query().Get("days"), 7)
+	if days < 1 {
+		days = 1
+	}
+	if days > 90 {
+		days = 90
+	}
+	insights, err := pg.GetInterceptInsights(days)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, insights)
+}
+
 func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {

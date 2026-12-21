@@ -141,6 +141,7 @@ import type {
   InterceptApprovalFilter,
   InterceptApprovalRow,
   InterceptDetail,
+  InterceptInsights,
   InterceptPending,
   InterceptRule,
   JudgeConfig,
@@ -2911,6 +2912,7 @@ export const api = {
 
   // ---- intercept rules ----
   interceptRules: () => get<{ rules: InterceptRule[] }>("/intercept/rules").then((r) => arr(r.rules)),
+  interceptInsights: (days = 7) => get<InterceptInsights>(`/intercept/insights?days=${days}`),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>

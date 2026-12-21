@@ -6362,5 +6362,18 @@
   "Risk level": "Risk seviyesi",
   "Risk distribution": "Risk dağılımı",
   "All risk levels": "Tüm risk seviyeleri",
-  "How damaging the matched operation would be if it ran; independent of the policy.": "Eşleşen işlem çalıştırılsaydı oluşacak hasar; yakalama politikasından bağımsızdır."
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Eşleşen işlem çalıştırılsaydı oluşacak hasar; yakalama politikasından bağımsızdır.",
+  "Rule tuning": "Kural ayarı",
+  "{allowed} allowed / {decided} decided": "{allowed} onaylandı / {decided} kararlaştırıldı",
+  "Automatically analyzes recent approval history and highlights noisy rules. It never relaxes rules automatically.": "Son onay geçmişini otomatik analiz eder ve gürültülü kuralları öne çıkarır. Hiçbir kuralı otomatik olarak gevşetmez.",
+  "Approval requests": "Onay istekleri",
+  "Approval rate": "Onay oranı",
+  "Noisy rules": "Gürültülü kurallar",
+  "High noise — narrow the match": "Yüksek gürültü — eşleşmeyi daraltın",
+  "No approval prompts in the selected window. Guardrails are not adding noise.": "Seçilen aralıkta onay isteği yok. Korumalar gürültü üretmiyor.",
+  "Hits": "Tetiklenme",
+  "Recommendation": "Öneri",
+  "Strict — keep as is": "Katı — olduğu gibi bırakın",
+  "Normal activity": "Normal etkinlik",
+  "No recent hits": "Son tetiklenme yok"
 }

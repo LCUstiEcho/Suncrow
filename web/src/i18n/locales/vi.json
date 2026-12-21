@@ -6362,5 +6362,18 @@
   "Risk level": "Mức độ rủi ro",
   "Risk distribution": "Phân bố rủi ro",
   "All risk levels": "Tất cả mức độ rủi ro",
-  "How damaging the matched operation would be if it ran; independent of the policy.": "Mức độ tổn hại nếu thao tác khớp được thực thi; độc lập với chính sách chặn."
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Mức độ tổn hại nếu thao tác khớp được thực thi; độc lập với chính sách chặn.",
+  "Rule tuning": "Tinh chỉnh quy tắc",
+  "{allowed} allowed / {decided} decided": "{allowed} được cho phép / {decided} đã quyết định",
+  "Automatically analyzes recent approval history and highlights noisy rules. It never relaxes rules automatically.": "Tự động phân tích lịch sử phê duyệt gần đây và đánh dấu các quy tắc gây nhiễu. Không bao giờ tự động nới lỏng quy tắc.",
+  "Approval requests": "Yêu cầu phê duyệt",
+  "Approval rate": "Tỷ lệ phê duyệt",
+  "Noisy rules": "Quy tắc gây nhiễu",
+  "High noise — narrow the match": "Nhiễu cao — thu hẹp điều kiện khớp",
+  "No approval prompts in the selected window. Guardrails are not adding noise.": "Không có yêu cầu phê duyệt nào trong khoảng thời gian đã chọn. Hàng rào bảo vệ không tạo nhiễu.",
+  "Hits": "Lần kích hoạt",
+  "Recommendation": "Đề xuất",
+  "Strict — keep as is": "Nghiêm ngặt — giữ nguyên",
+  "Normal activity": "Hoạt động bình thường",
+  "No recent hits": "Không kích hoạt gần đây"
 }

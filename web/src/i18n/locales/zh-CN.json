@@ -6362,5 +6362,18 @@
   "Risk level": "风险等级",
   "Risk distribution": "风险分布",
   "All risk levels": "全部风险等级",
-  "How damaging the matched operation would be if it ran; independent of the policy.": "表示命中操作实际执行时的危害程度，与拦截策略（阻止 / 审批 / 允许）无关。"
+  "How damaging the matched operation would be if it ran; independent of the policy.": "表示命中操作实际执行时的危害程度，与拦截策略（阻止 / 审批 / 允许）无关。",
+  "Rule tuning": "规则优化",
+  "{allowed} allowed / {decided} decided": "已通过 {allowed} / 已决策 {decided}",
+  "Automatically analyzes recent approval history and highlights noisy rules. It never relaxes rules automatically.": "自动分析近期审批记录并标出高噪声规则；不会自动放宽任何规则。",
+  "Approval requests": "审批请求",
+  "Approval rate": "通过率",
+  "Noisy rules": "高噪声规则",
+  "High noise — narrow the match": "高噪声 — 建议收窄匹配",
+  "No approval prompts in the selected window. Guardrails are not adding noise.": "所选时间范围内没有人工审批请求，护栏当前没有制造噪声。",
+  "Hits": "命中次数",
+  "Recommendation": "优化建议",
+  "Strict — keep as is": "严格 — 保持现状",
+  "Normal activity": "正常活动",
+  "No recent hits": "近期未命中"
 }

@@ -6362,5 +6362,18 @@
   "Risk level": "Niveau de risque",
   "Risk distribution": "Répartition des risques",
   "All risk levels": "Tous les niveaux de risque",
-  "How damaging the matched operation would be if it ran; independent of the policy.": "Gravité de l'opération correspondante si elle s'exécutait ; indépendant de la politique d'interception."
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Gravité de l'opération correspondante si elle s'exécutait ; indépendant de la politique d'interception.",
+  "Rule tuning": "Optimisation des règles",
+  "{allowed} allowed / {decided} decided": "{allowed} autorisés / {decided} décidés",
+  "Automatically analyzes recent approval history and highlights noisy rules. It never relaxes rules automatically.": "Analyse automatiquement l'historique récent des approbations et signale les règles bruyantes. Aucune règle n'est assouplie automatiquement.",
+  "Approval requests": "Demandes d'approbation",
+  "Approval rate": "Taux d'approbation",
+  "Noisy rules": "Règles bruyantes",
+  "High noise — narrow the match": "Bruit élevé — affiner la correspondance",
+  "No approval prompts in the selected window. Guardrails are not adding noise.": "Aucune demande d'approbation sur la période sélectionnée. Les garde-fous n'ajoutent pas de bruit.",
+  "Hits": "Déclenchements",
+  "Recommendation": "Recommandation",
+  "Strict — keep as is": "Strict — conserver tel quel",
+  "Normal activity": "Activité normale",
+  "No recent hits": "Aucun déclenchement récent"
 }

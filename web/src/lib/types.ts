@@ -3470,6 +3470,39 @@ export interface InterceptRule {
   updated_at: string;
 }
 
+export type InterceptRuleInsightRecommendation = "noisy" | "strict" | "active" | "idle";
+
+export interface InterceptRuleInsight {
+  rule_id: number;
+  name: string;
+  action: InterceptAction;
+  enabled: boolean;
+  priority: number;
+  risk_level: InterceptRiskLevel;
+  hits: number;
+  allowed: number;
+  denied: number;
+  timeout: number;
+  pending: number;
+  approval_rate?: number;
+  last_hit?: string;
+  recommendation: InterceptRuleInsightRecommendation;
+  samples?: string[];
+}
+
+export interface InterceptInsights {
+  days: number;
+  ask_rules: number;
+  hits: number;
+  allowed: number;
+  denied: number;
+  timeout: number;
+  pending: number;
+  approval_rate?: number;
+  noisy_rules: number;
+  rules: InterceptRuleInsight[];
+}
+
 // ---- Asset Intercept Rules (asset interception: global blocklist) ----
 export type AssetInterceptKind =
   | "exact_domain"
