@@ -299,8 +299,12 @@ func (d *DB) FindOrCreateTargetRequest(r TargetRequest) (id int64, created bool,
 	taskID, convID := r.Scope.pendingScope()
 	key := TargetKey(r.Host, r.Port)
 	err = d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit, target_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'target', $8, $9)
+INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit, target_key,
+	policy_revision, rule_version_id, rule_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'target', $8, $9,
+	(SELECT revision FROM intercept_policy_state WHERE id=1),
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version_id FROM intercept_rules WHERE id=$1::bigint) END,
+	CASE WHEN $1::bigint IS NULL THEN NULL ELSE (SELECT version FROM intercept_rules WHERE id=$1::bigint) END)
 ON CONFLICT (COALESCE(task_id,''), COALESCE(conversation_id,0), target_key)
     WHERE status = 'pending' AND target_key IS NOT NULL
 DO NOTHING RETURNING id`,

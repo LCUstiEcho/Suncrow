@@ -1458,7 +1458,10 @@ func (i *Interceptor) pendingPolicyStale(detail *db.InterceptDetail) (bool, erro
 	if ok && current.Action == "deny" {
 		return true, nil
 	}
-	if detail.RuleID != nil && *detail.RuleID != 0 && ok && current.RuleID != *detail.RuleID {
+	// Target requests are decided by the target gate; a different ask rule
+	// matching the same call must not invalidate a target approval. Classic
+	// asks are tied to the rule that raised them.
+	if detail.DecisionSource != "target" && detail.RuleID != nil && *detail.RuleID != 0 && ok && current.RuleID != *detail.RuleID {
 		return true, nil
 	}
 	return false, nil
