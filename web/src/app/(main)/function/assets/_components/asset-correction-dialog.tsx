@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { AssetPlane } from "@/lib/types";
@@ -307,16 +307,23 @@ export function AssetCorrectionDialog({
                       className="text-sm"
                     />
                   ) : field.kind === "bool" ? (
-                    <NativeSelect
-                      id={fieldId}
-                      className="w-full"
-                      value={values[field.key] ?? ""}
-                      onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                    <Select
+                      value={values[field.key] || "unset"}
+                      onValueChange={(value) =>
+                        setValues((current) => ({ ...current, [field.key]: value === "unset" ? "" : value }))
+                      }
                     >
-                      <NativeSelectOption value="">{planeText("未设置", "Unset")}</NativeSelectOption>
-                      <NativeSelectOption value="true">{planeText("是", "Yes")}</NativeSelectOption>
-                      <NativeSelectOption value="false">{planeText("否", "No")}</NativeSelectOption>
-                    </NativeSelect>
+                      <SelectTrigger id={fieldId} className="h-9 w-full text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper">
+                        <SelectGroup>
+                          <SelectItem value="unset">{planeText("未设置", "Unset")}</SelectItem>
+                          <SelectItem value="true">{planeText("是", "Yes")}</SelectItem>
+                          <SelectItem value="false">{planeText("否", "No")}</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   ) : (
                     <Input
                       id={fieldId}

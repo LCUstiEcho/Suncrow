@@ -38,7 +38,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -707,16 +706,22 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <CardContent className="flex flex-col gap-3">
           {/* Add form */}
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect
-              size="sm"
+            <Select
               value={conKind}
-              onChange={(e) =>
-                dispatch({ type: "constraintFormChanged", patch: { kind: e.target.value as TaskConstraint["kind"] } })
+              onValueChange={(value) =>
+                dispatch({ type: "constraintFormChanged", patch: { kind: value as TaskConstraint["kind"] } })
               }
             >
-              <NativeSelectOption value="deny">{t("Deny")}</NativeSelectOption>
-              <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger size="sm" className="w-20 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  <SelectItem value="deny">{t("Deny")}</SelectItem>
+                  <SelectItem value="allow">{t("Allow")}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
             <Input
               className="h-7 min-w-56 flex-1 text-sm"
               placeholder={t("One operation constraint, e.g. 'test only the current port, do not scan other ports'")}
@@ -743,19 +748,25 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               {constraints.map((c) =>
                 editingConId === c.id ? (
                   <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
-                    <NativeSelect
-                      size="sm"
+                    <Select
                       value={editConKind}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         dispatch({
                           type: "constraintEditorChanged",
-                          patch: { kind: e.target.value as TaskConstraint["kind"] },
+                          patch: { kind: value as TaskConstraint["kind"] },
                         })
                       }
                     >
-                      <NativeSelectOption value="deny">{t("Deny")}</NativeSelectOption>
-                      <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-                    </NativeSelect>
+                      <SelectTrigger size="sm" className="w-20 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper">
+                        <SelectGroup>
+                          <SelectItem value="deny">{t("Deny")}</SelectItem>
+                          <SelectItem value="allow">{t("Allow")}</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                     <Input
                       className="h-7 min-w-56 flex-1 text-sm"
                       value={editConText}
@@ -1557,25 +1568,37 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         </p>
         {/* Add form */}
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect
-            size="sm"
+          <Select
             value={newAction}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { action: e.target.value as "block" | "allow" } })}
+            onValueChange={(value) => dispatch({ type: "formChanged", patch: { action: value as "block" | "allow" } })}
           >
-            <NativeSelectOption value="block">{t("Block")}</NativeSelectOption>
-            <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-          </NativeSelect>
-          <NativeSelect
-            size="sm"
+            <SelectTrigger size="sm" className="w-20 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectGroup>
+                <SelectItem value="block">{t("Block")}</SelectItem>
+                <SelectItem value="allow">{t("Allow")}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select
             value={newKind}
-            onChange={(e) => dispatch({ type: "formChanged", patch: { kind: e.target.value as AssetInterceptKind } })}
+            onValueChange={(value) => dispatch({ type: "formChanged", patch: { kind: value as AssetInterceptKind } })}
           >
-            {TASK_RULE_KIND_OPTIONS.map((o) => (
-              <NativeSelectOption key={o.value} value={o.value}>
-                {o.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            <SelectTrigger size="sm" className="w-36 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectGroup>
+                {TASK_RULE_KIND_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <Input
             className="h-7 min-w-56 flex-1 text-sm"
             placeholder={placeholder}
@@ -1604,29 +1627,41 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
             {rules.map((r) =>
               editId === r.id ? (
                 <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
-                  <NativeSelect
-                    size="sm"
+                  <Select
                     value={editAction}
-                    onChange={(e) =>
-                      dispatch({ type: "editorChanged", patch: { action: e.target.value as "block" | "allow" } })
+                    onValueChange={(value) =>
+                      dispatch({ type: "editorChanged", patch: { action: value as "block" | "allow" } })
                     }
                   >
-                    <NativeSelectOption value="block">{t("Block")}</NativeSelectOption>
-                    <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-                  </NativeSelect>
-                  <NativeSelect
-                    size="sm"
+                    <SelectTrigger size="sm" className="w-20 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="block">{t("Block")}</SelectItem>
+                        <SelectItem value="allow">{t("Allow")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Select
                     value={editKind}
-                    onChange={(e) =>
-                      dispatch({ type: "editorChanged", patch: { kind: e.target.value as AssetInterceptKind } })
+                    onValueChange={(value) =>
+                      dispatch({ type: "editorChanged", patch: { kind: value as AssetInterceptKind } })
                     }
                   >
-                    {TASK_RULE_KIND_OPTIONS.map((o) => (
-                      <NativeSelectOption key={o.value} value={o.value}>
-                        {o.label}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                    <SelectTrigger size="sm" className="w-36 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        {TASK_RULE_KIND_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <Input
                     className="h-7 min-w-56 flex-1 text-sm"
                     value={editPattern}

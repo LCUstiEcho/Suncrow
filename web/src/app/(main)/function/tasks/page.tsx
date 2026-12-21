@@ -47,7 +47,8 @@ import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
 import { PageHeader } from "@/components/page-header";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusBadge, ToneDot } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskTemplateControls } from "@/components/task-template-controls";
@@ -101,7 +102,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -128,6 +128,7 @@ import { formatBytes, formatTokens } from "@/lib/format";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { setVisibleInterval } from "@/lib/polling";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
+import { statusMeta, toneText } from "@/lib/status";
 import type {
   AssetInterceptRuleInput,
   ChatAttachment,
@@ -317,6 +318,7 @@ export default function TasksPage() {
   const [categoriesLoaded, setCategoriesLoaded] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<TaskStatus | "all">("all");
+  const activeStatusMeta = statusFilter === "all" ? null : statusMeta("task", statusFilter);
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [filtersHydrated, setFiltersHydrated] = React.useState(false);
   const [sortPreference, setSortPreference] = useStoredSortPreference(
@@ -878,16 +880,25 @@ export default function TasksPage() {
                 )}
               </div>
               <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as TaskStatus | "all")}>
-                <SelectTrigger className="w-36">
-                  <SelectValue placeholder={t("Status")} />
+                <SelectTrigger className="h-8 w-[7.5rem] justify-center gap-1.5 px-2 text-xs">
+                  {activeStatusMeta ? (
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <ToneDot tone={activeStatusMeta.tone} />
+                      <span className={cn("truncate", toneText[activeStatusMeta.tone])}>{activeStatusMeta.label}</span>
+                    </span>
+                  ) : (
+                    <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+                  )}
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="all">{t("All statuses")}</SelectItem>
+                    <SelectItem value="all" className="justify-center pl-8 text-center">
+                      {t("All statuses")}
+                    </SelectItem>
                     {STATUS_OPTIONS.map((s) => (
-                      <SelectItem key={s.value} value={s.value}>
+                      <StatusSelectItem key={s.value} value={s.value} tone={statusMeta("task", s.value).tone}>
                         {s.label}
-                      </SelectItem>
+                      </StatusSelectItem>
                     ))}
                   </SelectGroup>
                 </SelectContent>
@@ -1027,6 +1038,7 @@ export default function TasksPage() {
                       label={t("Status")}
                       activeField={sortField}
                       direction={sortDirection}
+                      align="center"
                       onSort={sortTasksBy}
                     />
                     <TableHead className="text-center">{t("Goal progress")}</TableHead>
@@ -1118,7 +1130,7 @@ function SortableTaskHead({
   label: string;
   activeField: TaskSortField;
   direction: SortDirection;
-  align?: "left" | "right";
+  align?: "left" | "center" | "right";
   className?: string;
   onSort: (field: TaskSortField) => void;
 }) {
@@ -1140,6 +1152,7 @@ function SortableTaskHead({
         type="button"
         className={cn(
           "group/sort inline-flex h-full w-full items-center gap-1 outline-none focus-visible:underline",
+          align === "center" && "justify-center",
           align === "right" && "justify-end",
         )}
         aria-label={actionLabel}
@@ -1324,7 +1337,7 @@ const TaskRow = React.memo(function TaskRow({
       <TableCell className="max-w-40 truncate text-muted-foreground" title={task.goal}>
         {task.goal}
       </TableCell>
-      <TableCell>
+      <TableCell className="text-center">
         <StatusBadge domain="task" value={task.status} dot />
       </TableCell>
       <TableCell className="text-center text-muted-foreground text-xs tabular-nums">
@@ -2032,7 +2045,7 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
                   )}
                 </TableHead>
                 <TableHead>{t("Task")}</TableHead>
-                <TableHead>{t("Original status")}</TableHead>
+                <TableHead className="text-center">{t("Original status")}</TableHead>
                 <TableHead>{t("Category")}</TableHead>
                 <TableHead>{t("Archived at")}</TableHead>
                 <TableHead>{t("Compressed size")}</TableHead>
@@ -2075,7 +2088,7 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-center">
                       <StatusBadge domain="task" value={archive.original_status} dot />
                     </TableCell>
                     <TableCell className="text-muted-foreground">
@@ -3512,12 +3525,10 @@ function CreateTaskSheet({
             />
             <Field>
               <FieldLabel htmlFor="task-mode">{t("Task mode")}</FieldLabel>
-              <NativeSelect
-                id="task-mode"
-                className="w-64"
+              <Select
                 value={taskMode}
-                onChange={(event) => {
-                  const mode = event.target.value as TaskMode;
+                onValueChange={(value) => {
+                  const mode = value as TaskMode;
                   setTaskMode(mode);
                   if (mode === "triage") {
                     setSeedFirstIntent(false);
@@ -3529,10 +3540,17 @@ function CreateTaskSheet({
                   }
                 }}
               >
-                <NativeSelectOption value="goal">{t("Standard task")}</NativeSelectOption>
-                <NativeSelectOption value="coverage">{t("Coverage task")}</NativeSelectOption>
-                <NativeSelectOption value="triage">{t("Finding triage")}</NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger id="task-mode" className="h-8 w-64 max-w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    <SelectItem value="goal">{t("Standard task")}</SelectItem>
+                    <SelectItem value="coverage">{t("Coverage task")}</SelectItem>
+                    <SelectItem value="triage">{t("Finding triage")}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               <FieldDescription>
                 {taskMode === "coverage"
                   ? t("Coverage mode adds a completion gate over operator-approved coverage frontier cells.")
@@ -3855,16 +3873,24 @@ function CreateTaskSheet({
                     </div>
                     <div className="grid gap-2">
                       <Label htmlFor="target-gate-mode">{t("Network target gate")}</Label>
-                      <NativeSelect
-                        id="target-gate-mode"
-                        className="w-72"
+                      <Select
                         value={targetGateMode}
-                        onChange={(e) => setTargetGateMode(e.target.value as "auto" | "on" | "off")}
+                        onValueChange={(value) => setTargetGateMode(value as "auto" | "on" | "off")}
                       >
-                        <NativeSelectOption value="auto">{t("Auto (on when the task is scoped)")}</NativeSelectOption>
-                        <NativeSelectOption value="on">{t("On (approve every outbound target)")}</NativeSelectOption>
-                        <NativeSelectOption value="off">{t("Off (no target approvals)")}</NativeSelectOption>
-                      </NativeSelect>
+                        <SelectTrigger id="target-gate-mode" className="h-8 w-72 max-w-full text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent
+                          position="popper"
+                          className="max-w-[min(22rem,var(--radix-select-content-available-width))]"
+                        >
+                          <SelectGroup>
+                            <SelectItem value="auto">{t("Auto (on when the task is scoped)")}</SelectItem>
+                            <SelectItem value="on">{t("On (approve every outbound target)")}</SelectItem>
+                            <SelectItem value="off">{t("Off (no target approvals)")}</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                       <p className="text-muted-foreground text-xs">
                         {t(
                           'The gate checks the targets an agent call declares, and it is the only place where the "block" rules above are evaluated against network targets: with it off, those rules never stop a connection. A declared target that no approval pin covers waits about five minutes for your decision, then the call is refused — a timeout cannot approve. "Auto" leaves the backend default: on when the task links a company or carries any asset rule, off otherwise, so an allow-only list also turns it on. In sandbox mode the gate sees the call, not the worker\'s sockets, which the sandbox egress list governs; the gate also switches on the panel-hosted shared browser. Editable mid-run from the task overview.',

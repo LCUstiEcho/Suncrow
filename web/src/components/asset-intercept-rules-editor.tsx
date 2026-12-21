@@ -4,12 +4,10 @@ import { PlusIcon, Trash2Icon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 import type { AssetInterceptKind, AssetInterceptRuleInput } from "@/lib/types";
 
-// Uses NativeSelect (a native <select>) instead of shadcn Select: this editor is used inside a Sheet drawer,
-// the shadcn Select dropdown portals to body and an outside click would trigger the drawer's "close on outside click" and close it by mistake; a native dropdown has no such issue.
 export const ASSET_INTERCEPT_KIND_OPTIONS: {
   value: AssetInterceptKind;
   label: string;
@@ -50,27 +48,31 @@ export function AssetInterceptRulesEditor({
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: rows have no stable id, controlling by index is fine
           <div key={i} className="flex items-center gap-2">
-            <NativeSelect
-              size="sm"
-              className="w-[84px] shrink-0"
-              value={r.action}
-              onChange={(e) => update(i, { action: e.target.value as "block" | "allow" })}
-            >
-              <NativeSelectOption value="block">{t("Block")}</NativeSelectOption>
-              <NativeSelectOption value="allow">{t("Allow")}</NativeSelectOption>
-            </NativeSelect>
-            <NativeSelect
-              size="sm"
-              className="w-[120px] shrink-0"
-              value={r.kind}
-              onChange={(e) => update(i, { kind: e.target.value as AssetInterceptKind })}
-            >
-              {ASSET_INTERCEPT_KIND_OPTIONS.map((o) => (
-                <NativeSelectOption key={o.value} value={o.value}>
-                  {o.label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <Select value={r.action} onValueChange={(value) => update(i, { action: value as "block" | "allow" })}>
+              <SelectTrigger size="sm" className="h-8 w-20 shrink-0 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  <SelectItem value="block">{t("Block")}</SelectItem>
+                  <SelectItem value="allow">{t("Allow")}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Select value={r.kind} onValueChange={(value) => update(i, { kind: value as AssetInterceptKind })}>
+              <SelectTrigger size="sm" className="h-8 w-36 shrink-0 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  {ASSET_INTERCEPT_KIND_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
             <Input
               className="flex-1"
               placeholder={ph}

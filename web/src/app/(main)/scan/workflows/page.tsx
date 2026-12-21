@@ -45,6 +45,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -1182,6 +1190,7 @@ function WorkflowDialog({
   const [preset, setPreset] = React.useState("web-baseline");
   const [contentItems, setContentItems] = React.useState<ScanContent[]>([]);
   const resolvedThemeMode = usePreferencesStore((state) => state.resolvedThemeMode);
+  const dialogContentRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -1512,7 +1521,10 @@ function WorkflowDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[92dvh] max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:w-[95vw] sm:max-w-[1500px]">
+      <DialogContent
+        ref={dialogContentRef}
+        className="flex h-[92dvh] max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:w-[95vw] sm:max-w-[1500px]"
+      >
         <DialogHeader className="border-b px-5 py-4">
           <DialogTitle>
             {seed ? t("Create new version of {name}", { name: seed.name }) : t("New scan workflow")}
@@ -1626,13 +1638,29 @@ function WorkflowDialog({
                   />
                 </Field>
                 <Field label={t("Engine")}>
-                  <Input
-                    list="scan-engine-names"
-                    value={selected.engine}
-                    onChange={(event) => changeEngine(event.target.value)}
-                    className="h-8 font-mono text-xs"
-                    placeholder="subfinder"
-                  />
+                  <Combobox
+                    items={engineOptions}
+                    value={selected.engine || null}
+                    onValueChange={(value) => changeEngine(value ? String(value) : "")}
+                    inputValue={selected.engine}
+                    onInputValueChange={(value) => changeEngine(value)}
+                  >
+                    <ComboboxInput
+                      aria-label={t("Engine")}
+                      className="h-8 w-full font-mono text-xs"
+                      placeholder="subfinder"
+                    />
+                    <ComboboxContent portalContainer={dialogContentRef}>
+                      <ComboboxEmpty>{t("No matching engines")}</ComboboxEmpty>
+                      <ComboboxList>
+                        {(engine) => (
+                          <ComboboxItem key={engine} value={engine} className="font-mono text-xs">
+                            {engine}
+                          </ComboboxItem>
+                        )}
+                      </ComboboxList>
+                    </ComboboxContent>
+                  </Combobox>
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
                   <Field label={t("Input")}>
@@ -1807,12 +1835,6 @@ function WorkflowDialog({
                 {t("Select a stage to edit its fields.")}
               </div>
             )}
-
-            <datalist id="scan-engine-names">
-              {engineOptions.map((engine) => (
-                <option key={engine} value={engine} />
-              ))}
-            </datalist>
 
             <details className="rounded-lg border bg-muted/20 p-2">
               <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-xs">

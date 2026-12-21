@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
@@ -507,20 +507,26 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                       className="h-8 w-60 pl-8"
                     />
                   </div>
-                  <NativeSelect
-                    value={sourceFilter}
-                    onChange={(event) => setSourceFilter(event.target.value)}
-                    className="w-44"
+                  <Select
+                    value={sourceFilter || "all"}
+                    onValueChange={(value) => setSourceFilter(value === "all" ? "" : value)}
                   >
-                    <NativeSelectOption value="">
-                      {t("Source")}: {t("All")}
-                    </NativeSelectOption>
-                    {sources.map((source) => (
-                      <NativeSelectOption key={source} value={source}>
-                        {source}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                    <SelectTrigger className="h-8 w-40 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="all">
+                          {t("Source")}: {t("All")}
+                        </SelectItem>
+                        {sources.map((source) => (
+                          <SelectItem key={source} value={source}>
+                            {source}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
@@ -627,36 +633,48 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                       className="h-8 w-72 pl-8"
                     />
                   </div>
-                  <NativeSelect
-                    value={packCategory}
-                    onChange={(event) => {
-                      setPackCategory(event.target.value);
+                  <Select
+                    value={packCategory || "all"}
+                    onValueChange={(value) => {
+                      setPackCategory(value === "all" ? "" : value);
                       setPackPage(1);
                     }}
-                    className="w-48"
                   >
-                    <NativeSelectOption value="">{t("All categories")}</NativeSelectOption>
-                    {packFacets.categories.map((facet) => (
-                      <NativeSelectOption key={facet.value} value={facet.value}>
-                        {facet.value} ({facet.count.toLocaleString()})
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                  <NativeSelect
-                    value={packCompany}
-                    onChange={(event) => {
-                      setPackCompany(event.target.value);
+                    <SelectTrigger className="h-8 w-44 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="all">{t("All categories")}</SelectItem>
+                        {packFacets.categories.map((facet) => (
+                          <SelectItem key={facet.value} value={facet.value}>
+                            {facet.value} ({facet.count.toLocaleString()})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={packCompany || "all"}
+                    onValueChange={(value) => {
+                      setPackCompany(value === "all" ? "" : value);
                       setPackPage(1);
                     }}
-                    className="w-52"
                   >
-                    <NativeSelectOption value="">{t("All companies")}</NativeSelectOption>
-                    {packFacets.companies.map((facet) => (
-                      <NativeSelectOption key={facet.value} value={facet.value}>
-                        {facet.value} ({facet.count.toLocaleString()})
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                    <SelectTrigger className="h-8 w-48 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="all">{t("All companies")}</SelectItem>
+                        {packFacets.companies.map((facet) => (
+                          <SelectItem key={facet.value} value={facet.value}>
+                            {facet.value} ({facet.count.toLocaleString()})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   {hasPackFilters ? (
                     <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={clearPackFilters}>
                       {t("Clear filters")}
@@ -779,30 +797,42 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>{t("Field")}</Label>
-                <NativeSelect
-                  className="w-full"
+                <Select
                   value={draft.field}
-                  onChange={(e) => setDraft({ ...draft, field: e.target.value as RuleDraft["field"] })}
+                  onValueChange={(value) => setDraft({ ...draft, field: value as RuleDraft["field"] })}
                 >
-                  <NativeSelectOption value="title">title</NativeSelectOption>
-                  <NativeSelectOption value="webserver">webserver</NativeSelectOption>
-                  <NativeSelectOption value="technology">technology</NativeSelectOption>
-                  <NativeSelectOption value="url">url</NativeSelectOption>
-                  <NativeSelectOption value="favicon">favicon (mmh3)</NativeSelectOption>
-                </NativeSelect>
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="title">title</SelectItem>
+                      <SelectItem value="webserver">webserver</SelectItem>
+                      <SelectItem value="technology">technology</SelectItem>
+                      <SelectItem value="url">url</SelectItem>
+                      <SelectItem value="favicon">favicon (mmh3)</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid gap-2">
                 <Label>{t("Match")}</Label>
-                <NativeSelect
-                  className="w-full"
+                <Select
                   value={draft.match_type}
-                  onChange={(e) => setDraft({ ...draft, match_type: e.target.value as RuleDraft["match_type"] })}
+                  onValueChange={(value) => setDraft({ ...draft, match_type: value as RuleDraft["match_type"] })}
                 >
-                  <NativeSelectOption value="contains">contains</NativeSelectOption>
-                  <NativeSelectOption value="equals">equals</NativeSelectOption>
-                  <NativeSelectOption value="prefix">prefix</NativeSelectOption>
-                  <NativeSelectOption value="regex">regex</NativeSelectOption>
-                </NativeSelect>
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="contains">contains</SelectItem>
+                      <SelectItem value="equals">equals</SelectItem>
+                      <SelectItem value="prefix">prefix</SelectItem>
+                      <SelectItem value="regex">regex</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="grid gap-2">

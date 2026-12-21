@@ -52,8 +52,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -1897,23 +1896,30 @@ export function AssetPlanePanel({
                       {firstItem}–{lastItem} / {total}
                     </span>
                     <div className="ml-auto flex items-center gap-2">
-                      <NativeSelect
-                        size="sm"
-                        className="w-fit"
-                        selectClassName="text-xs"
+                      <Select
                         value={String(pageSize)}
-                        onChange={(event) => {
-                          setPageSize(Number(event.target.value));
+                        onValueChange={(value) => {
+                          setPageSize(Number(value));
                           setPage(0);
                         }}
-                        aria-label={planeText("每页数量", "Page size")}
                       >
-                        {PAGE_SIZES.map((size) => (
-                          <NativeSelectOption key={size} value={String(size)}>
-                            {planeText(`${size} 条/页`, `${size} / page`)}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-24 text-xs"
+                          aria-label={planeText("每页数量", "Page size")}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                          <SelectGroup>
+                            {PAGE_SIZES.map((size) => (
+                              <SelectItem key={size} value={String(size)}>
+                                {planeText(`${size} 条/页`, `${size} / page`)}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                       {lastPage > 0 && (
                         <>
                           <Button
@@ -1979,18 +1985,20 @@ export function AssetPlanePanel({
                   {planeText("还没有可归属的企业。", "No companies exist yet.")}
                 </p>
               ) : (
-                <NativeSelect
-                  value={bulkOwnerCompanyId}
-                  onChange={(event) => setBulkOwnerCompanyId(event.target.value)}
-                  disabled={bulkMutating}
-                >
-                  <NativeSelectOption value="">{planeText("选择企业", "Select a company")}</NativeSelectOption>
-                  {companies.map((company) => (
-                    <NativeSelectOption key={company.id} value={String(company.id)}>
-                      {company.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                <Select value={bulkOwnerCompanyId} onValueChange={setBulkOwnerCompanyId} disabled={bulkMutating}>
+                  <SelectTrigger className="w-full text-xs">
+                    <SelectValue placeholder={planeText("选择企业", "Select a company")} />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      {companies.map((company) => (
+                        <SelectItem key={company.id} value={String(company.id)}>
+                          {company.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               )}
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
@@ -2300,20 +2308,23 @@ export function AssetPlanePanel({
             </div>
             <div className="space-y-1.5">
               <span className="text-muted-foreground text-xs">{planeText("目标归属", "Target owner")}</span>
-              <NativeSelect
-                className="w-full"
-                value={reassignTarget}
-                onChange={(event) => setReassignTarget(event.target.value)}
-              >
-                {plane !== "intranet" && (
-                  <NativeSelectOption value="unassigned">{planeText("未归属", "Unassigned")}</NativeSelectOption>
-                )}
-                {companies.map((company) => (
-                  <NativeSelectOption key={company.id} value={`company:${company.id}`}>
-                    {company.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <Select value={reassignTarget} onValueChange={setReassignTarget}>
+                <SelectTrigger className="w-full text-xs">
+                  <SelectValue placeholder={planeText("选择归属", "Select owner")} />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    {plane !== "intranet" && (
+                      <SelectItem value="unassigned">{planeText("未归属", "Unassigned")}</SelectItem>
+                    )}
+                    {companies.map((company) => (
+                      <SelectItem key={company.id} value={`company:${company.id}`}>
+                        {company.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             {companies.length === 0 && (
               <p className="text-amber-600 text-xs dark:text-amber-400">

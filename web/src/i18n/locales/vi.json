@@ -6355,5 +6355,8 @@
   "Failed to run rule review": "Không thể chạy đánh giá bằng quy tắc",
   "No deterministic rule matched this match.": "Không có quy tắc xác định nào khớp với mục này.",
   "No AI suggestion yet. Re-analyze to queue an AI review.": "Chưa có đề xuất AI. Phân tích lại để xếp hàng đánh giá AI.",
-  "AI review is disabled in system settings.": "Đánh giá AI đang bị tắt trong cài đặt hệ thống."
+  "AI review is disabled in system settings.": "Đánh giá AI đang bị tắt trong cài đặt hệ thống.",
+  "Select a snapshot": "Chọn ảnh chụp nhanh",
+  "No matching methods": "Không có phương thức phù hợp",
+  "No matching engines": "Không có công cụ phù hợp"
 }

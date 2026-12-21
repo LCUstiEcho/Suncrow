@@ -25,7 +25,8 @@ import { toast } from "sonner";
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusBadge, ToneDot } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,7 +54,7 @@ import { formatShortDateTime } from "@/lib/format";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { updateQuery } from "@/lib/navigation";
 import { setVisibleInterval } from "@/lib/polling";
-import { statusMeta } from "@/lib/status";
+import { statusMeta, toneText } from "@/lib/status";
 import type {
   ActiveFindingRetest,
   ExportJob,
@@ -1198,6 +1199,10 @@ export default function FindingsPage() {
     </Card>
   );
 
+  const activeFindingStatus = status === "all" ? null : statusMeta("finding", status);
+  const activeReportState = reportState === "all" ? null : REPORT_STATE_META[reportState];
+  const activeVerification = verificationStatus === "all" ? null : VERIFICATION_META[verificationStatus];
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 md:gap-6">
       <PageHeader
@@ -1280,15 +1285,26 @@ export default function FindingsPage() {
             value={status}
             onValueChange={(v) => dispatch({ type: "filterChanged", patch: { status: v as "all" | FindingStatus } })}
           >
-            <SelectTrigger size="sm" className="w-32">
-              <SelectValue placeholder={t("Status")} />
+            <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
+              {activeFindingStatus ? (
+                <>
+                  <ToneDot tone={activeFindingStatus.tone} />
+                  <span className={cn("truncate", toneText[activeFindingStatus.tone])}>
+                    {activeFindingStatus.label}
+                  </span>
+                </>
+              ) : (
+                <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+              )}
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All statuses")}</SelectItem>
+            <SelectContent position="popper">
+              <SelectItem value="all" className="justify-center pl-8 text-center">
+                {t("All statuses")}
+              </SelectItem>
               {FINDING_STATUSES.map((st) => (
-                <SelectItem key={st} value={st}>
+                <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                   {statusMeta("finding", st).label}
-                </SelectItem>
+                </StatusSelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -1299,15 +1315,24 @@ export default function FindingsPage() {
               dispatch({ type: "filterChanged", patch: { reportState: v as "all" | FindingReportState } })
             }
           >
-            <SelectTrigger size="sm" className="w-40">
-              <SelectValue placeholder={t("Report stage")} />
+            <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
+              {activeReportState ? (
+                <>
+                  <ToneDot tone={activeReportState.tone} />
+                  <span className={cn("truncate", toneText[activeReportState.tone])}>{activeReportState.label}</span>
+                </>
+              ) : (
+                <span className="truncate text-muted-foreground">{t("All report stages")}</span>
+              )}
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All report stages")}</SelectItem>
+            <SelectContent position="popper">
+              <SelectItem value="all" className="justify-center pl-8 text-center">
+                {t("All report stages")}
+              </SelectItem>
               {FINDING_REPORT_STATES.map((st) => (
-                <SelectItem key={st} value={st}>
+                <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
                   {REPORT_STATE_META[st].label}
-                </SelectItem>
+                </StatusSelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -1318,15 +1343,24 @@ export default function FindingsPage() {
               dispatch({ type: "filterChanged", patch: { verificationStatus: v as "all" | VerificationStatus } })
             }
           >
-            <SelectTrigger size="sm" className="w-48">
-              <SelectValue placeholder={t("Verification")} />
+            <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
+              {activeVerification ? (
+                <>
+                  <ToneDot tone={activeVerification.tone} />
+                  <span className={cn("truncate", toneText[activeVerification.tone])}>{activeVerification.label}</span>
+                </>
+              ) : (
+                <span className="truncate text-muted-foreground">{t("All verification states")}</span>
+              )}
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All verification states")}</SelectItem>
+            <SelectContent position="popper">
+              <SelectItem value="all" className="justify-center pl-8 text-center">
+                {t("All verification states")}
+              </SelectItem>
               {VERIFICATION_STATUSES.map((st) => (
-                <SelectItem key={st} value={st}>
+                <StatusSelectItem key={st} value={st} tone={VERIFICATION_META[st].tone}>
                   {VERIFICATION_META[st].label}
-                </SelectItem>
+                </StatusSelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -1405,14 +1439,14 @@ export default function FindingsPage() {
                   }}
                   disabled={bulkBusy}
                 >
-                  <SelectTrigger size="sm" className="w-40" aria-label={t("Set the status of the selected findings")}>
+                  <SelectTrigger size="sm" className="w-32" aria-label={t("Set the status of the selected findings")}>
                     <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
                   </SelectTrigger>
                   <SelectContent>
                     {FINDING_STATUSES.map((st) => (
-                      <SelectItem key={st} value={st}>
+                      <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                         {statusMeta("finding", st).label}
-                      </SelectItem>
+                      </StatusSelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -1425,16 +1459,16 @@ export default function FindingsPage() {
                 >
                   <SelectTrigger
                     size="sm"
-                    className="w-44"
+                    className="w-36"
                     aria-label={t("Set the report stage of the selected findings")}
                   >
                     <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
                   </SelectTrigger>
                   <SelectContent>
                     {FINDING_REPORT_STATES.map((st) => (
-                      <SelectItem key={st} value={st}>
+                      <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
                         {REPORT_STATE_META[st].label}
-                      </SelectItem>
+                      </StatusSelectItem>
                     ))}
                   </SelectContent>
                 </Select>

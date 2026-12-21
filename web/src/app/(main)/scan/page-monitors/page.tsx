@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -273,14 +273,20 @@ export default function PageMonitorsPage() {
           <div className="grid gap-3">
             <div className="grid gap-2">
               <Label>{t("Company")}</Label>
-              <NativeSelect className="w-full" value={companyID} onChange={(e) => setCompanyID(e.target.value)}>
-                <NativeSelectOption value="">{t("Select a company")}</NativeSelectOption>
-                {companies.map((c) => (
-                  <NativeSelectOption key={c.id} value={c.id}>
-                    {c.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <Select value={companyID} onValueChange={setCompanyID}>
+                <SelectTrigger className="h-8 w-full text-xs">
+                  <SelectValue placeholder={t("Select a company")} />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    {companies.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="pm-url">{t("URL")}</Label>

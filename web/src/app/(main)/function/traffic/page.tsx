@@ -136,6 +136,7 @@ export default function TrafficPage() {
 
   // HAR 1.2 import/export state
   const harInputRef = React.useRef<HTMLInputElement | null>(null);
+  const sheetContentRef = React.useRef<HTMLDivElement>(null);
 
   // Debounce the text filters so we don't refetch on every keystroke. One shared
   // timer: the reducer applies every input at once and resets the page only if
@@ -938,7 +939,10 @@ export default function TrafficPage() {
             />
           ) : null}
           <Sheet open={selected !== null} onOpenChange={(open) => !open && selectExchange(null)}>
-            <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[48rem]! sm:max-w-[48rem]!">
+            <SheetContent
+              ref={sheetContentRef}
+              className="w-full! max-w-none! gap-0 p-0 sm:w-[48rem]! sm:max-w-[48rem]!"
+            >
               {selected && (
                 <>
                   <SheetHeader className="border-b px-5 py-4">
@@ -1034,6 +1038,7 @@ export default function TrafficPage() {
                             raw={requestWithHost(detail.req, selected)}
                             methods={METHODS}
                             onRecorded={() => dispatch({ type: "reloadRequested" })}
+                            portalContainer={sheetContentRef}
                           />
                         )}
                       </TabsContent>

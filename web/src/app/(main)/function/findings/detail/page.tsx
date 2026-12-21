@@ -16,6 +16,7 @@ import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -457,15 +458,18 @@ function FindingDetailInner() {
                     <StatusBadge domain="severity" value={finding.severity} dot />
                   ) : (
                     <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                      >
                         <StatusBadge domain="severity" value={finding.severity} dot />
                       </SelectTrigger>
-                      <SelectContent position="popper" align="end">
+                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
                         <SelectGroup>
                           {SEVERITIES.map((sv) => (
-                            <SelectItem key={sv} value={sv}>
+                            <StatusSelectItem key={sv} value={sv} tone={statusMeta("severity", sv).tone}>
                               {statusMeta("severity", sv).label}
-                            </SelectItem>
+                            </StatusSelectItem>
                           ))}
                         </SelectGroup>
                       </SelectContent>
@@ -479,15 +483,18 @@ function FindingDetailInner() {
                     <StatusBadge domain="finding" value={finding.status} dot />
                   ) : (
                     <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                      >
                         <StatusBadge domain="finding" value={finding.status} dot />
                       </SelectTrigger>
-                      <SelectContent position="popper" align="end">
+                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
                         <SelectGroup>
                           {FINDING_STATUSES.map((st) => (
-                            <SelectItem key={st} value={st}>
+                            <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                               {statusMeta("finding", st).label}
-                            </SelectItem>
+                            </StatusSelectItem>
                           ))}
                         </SelectGroup>
                       </SelectContent>
@@ -503,15 +510,18 @@ function FindingDetailInner() {
                       value={finding.report_state ?? "none"}
                       onValueChange={(v) => changeReportState(v as FindingReportState)}
                     >
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                      >
                         <ReportStateBadge state={finding.report_state} />
                       </SelectTrigger>
-                      <SelectContent position="popper" align="end">
+                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
                         <SelectGroup>
                           {FINDING_REPORT_STATES.map((st) => (
-                            <SelectItem key={st} value={st}>
+                            <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
                               {REPORT_STATE_META[st].label}
-                            </SelectItem>
+                            </StatusSelectItem>
                           ))}
                         </SelectGroup>
                       </SelectContent>

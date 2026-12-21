@@ -8,6 +8,14 @@ import { HttpCodeBlock } from "@/components/http-code-block";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -72,6 +80,7 @@ export function ReplayPanel({
   raw,
   methods,
   onRecorded,
+  portalContainer,
 }: {
   exchange: TrafficExchange;
   // The recorded request, with Host filled in.
@@ -79,6 +88,7 @@ export function ReplayPanel({
   methods: string[];
   // Called when the replayed exchange was recorded, so the list can refetch.
   onRecorded: () => void;
+  portalContainer?: React.RefObject<HTMLElement | null>;
 }) {
   const [form, setForm] = React.useState<ReplayForm>(() => initialForm(exchange, raw));
   const [sending, setSending] = React.useState(false);
@@ -86,7 +96,6 @@ export function ReplayPanel({
   const [error, setError] = React.useState<{ title: string; message: string } | null>(null);
   // Answers for an older exchange are dropped.
   const generation = React.useRef(0);
-  const methodListId = React.useId();
   const applyRulesId = React.useId();
 
   React.useEffect(() => {
@@ -141,19 +150,25 @@ export function ReplayPanel({
   return (
     <div className="space-y-4 p-5">
       <div className="flex gap-2">
-        <Input
-          aria-label={t("Method")}
-          lang="en"
-          className="w-32 font-mono uppercase"
-          list={methodListId}
-          value={form.method}
-          onChange={(e) => update({ method: e.target.value.toUpperCase() })}
-        />
-        <datalist id={methodListId}>
-          {methods.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
+        <Combobox
+          items={methods}
+          value={form.method || null}
+          onValueChange={(value) => update({ method: value ? String(value).toUpperCase() : "" })}
+          inputValue={form.method}
+          onInputValueChange={(value) => update({ method: value.toUpperCase() })}
+        >
+          <ComboboxInput aria-label={t("Method")} lang="en" className="w-32 font-mono uppercase" />
+          <ComboboxContent portalContainer={portalContainer}>
+            <ComboboxEmpty>{t("No matching methods")}</ComboboxEmpty>
+            <ComboboxList>
+              {(method) => (
+                <ComboboxItem key={method} value={method} className="font-mono">
+                  {method}
+                </ComboboxItem>
+              )}
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
         <Input
           aria-label="URL"
           className="flex-1 font-mono"

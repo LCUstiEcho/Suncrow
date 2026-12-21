@@ -28,6 +28,17 @@ export const toneDot: Record<Tone, string> = {
   slate: "bg-muted-foreground",
 };
 
+export const toneText: Record<Tone, string> = {
+  neutral: "text-muted-foreground",
+  blue: "text-info",
+  green: "text-success",
+  amber: "text-warning",
+  red: "text-destructive",
+  rose: "text-destructive",
+  violet: "text-primary",
+  slate: "text-muted-foreground",
+};
+
 interface StatusMeta {
   label: string;
   tone: Tone;

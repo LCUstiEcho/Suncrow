@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -468,17 +468,20 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             <div className="mt-2 flex flex-wrap items-end gap-2">
               <label className="grid gap-1" htmlFor={ratingID}>
                 <span className="text-[10px] text-muted-foreground">{t("Impact rating (1–5)")}</span>
-                <NativeSelect
-                  id={ratingID}
-                  value={impactRating}
-                  onChange={(event) => setImpactRating(event.target.value)}
-                >
-                  {[1, 2, 3, 4, 5].map((rating) => (
-                    <NativeSelectOption key={rating} value={String(rating)}>
-                      {rating}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                <Select value={impactRating} onValueChange={setImpactRating}>
+                  <SelectTrigger id={ratingID} className="h-8 w-20 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      {[1, 2, 3, 4, 5].map((rating) => (
+                        <SelectItem key={rating} value={String(rating)}>
+                          {rating}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label className="grid min-w-40 flex-1 gap-1" htmlFor={rationaleID}>
                 <span className="text-[10px] text-muted-foreground">{t("Reason for this rating")}</span>
@@ -548,20 +551,34 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             <div className="mt-2 flex flex-wrap items-end gap-2">
               <label className="grid gap-1">
                 <span className="text-[10px] text-muted-foreground">{t("Verdict")}</span>
-                <NativeSelect value={feedbackVerdict} onChange={(event) => setFeedbackVerdict(event.target.value)}>
-                  <NativeSelectOption value="key">{t("Confirmed key")}</NativeSelectOption>
-                  <NativeSelectOption value="false_positive">{t("False positive")}</NativeSelectOption>
-                  <NativeSelectOption value="defer">{t("Defer")}</NativeSelectOption>
-                </NativeSelect>
+                <Select value={feedbackVerdict} onValueChange={setFeedbackVerdict}>
+                  <SelectTrigger className="h-8 w-32 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="key">{t("Confirmed key")}</SelectItem>
+                      <SelectItem value="false_positive">{t("False positive")}</SelectItem>
+                      <SelectItem value="defer">{t("Defer")}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label className="grid gap-1">
                 <span className="text-[10px] text-muted-foreground">{t("Valid for")}</span>
-                <NativeSelect value={feedbackTTL} onChange={(event) => setFeedbackTTL(event.target.value)}>
-                  <NativeSelectOption value="7">{t("7 days")}</NativeSelectOption>
-                  <NativeSelectOption value="14">{t("14 days")}</NativeSelectOption>
-                  <NativeSelectOption value="30">{t("30 days")}</NativeSelectOption>
-                  <NativeSelectOption value="90">{t("90 days")}</NativeSelectOption>
-                </NativeSelect>
+                <Select value={feedbackTTL} onValueChange={setFeedbackTTL}>
+                  <SelectTrigger className="h-8 w-24 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="7">{t("7 days")}</SelectItem>
+                      <SelectItem value="14">{t("14 days")}</SelectItem>
+                      <SelectItem value="30">{t("30 days")}</SelectItem>
+                      <SelectItem value="90">{t("90 days")}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label className="grid min-w-40 flex-1 gap-1" htmlFor={`${rationaleID}-feedback`}>
                 <span className="text-[10px] text-muted-foreground">{t("Why this verdict")}</span>

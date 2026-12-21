@@ -85,8 +85,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -1439,7 +1439,7 @@ export default function AssetsPage() {
       >
         <div ref={companyFilterAnchorRef} className="min-w-0">
           <ComboboxInput
-            className="h-9 w-52 border-border/70 bg-background text-[13px] shadow-xs sm:w-60"
+            className="h-9 w-44 border-border/70 bg-background text-[13px] shadow-xs sm:w-48"
             placeholder={t("Search companies…")}
             showClear
             clearLabel={t("Clear")}
@@ -1470,7 +1470,7 @@ export default function AssetsPage() {
         <ComboboxContent
           anchor={companyFilterAnchorRef}
           align="end"
-          className="w-[19.5rem] overflow-hidden rounded-xl border border-border/70 bg-popover/95 shadow-xl ring-border/60 backdrop-blur sm:w-[22rem]"
+          className="w-72 overflow-hidden rounded-xl border border-border/70 bg-popover/95 shadow-xl ring-border/60 backdrop-blur sm:w-80"
         >
           <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
           <ComboboxList className="max-h-[min(20rem,var(--available-height))] p-1.5">
@@ -2023,18 +2023,20 @@ export default function AssetsPage() {
                   {t("No companies yet")}
                 </p>
               ) : (
-                <NativeSelect
-                  value={bulkOwnerCompanyId}
-                  onChange={(event) => setBulkOwnerCompanyId(event.target.value)}
-                  disabled={bulkMutating}
-                >
-                  <NativeSelectOption value="">{t("Select a company")}</NativeSelectOption>
-                  {companies.map((company) => (
-                    <NativeSelectOption key={company.id} value={String(company.id)}>
-                      {company.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                <Select value={bulkOwnerCompanyId} onValueChange={setBulkOwnerCompanyId} disabled={bulkMutating}>
+                  <SelectTrigger className="w-full text-xs">
+                    <SelectValue placeholder={t("Select a company")} />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      {companies.map((company) => (
+                        <SelectItem key={company.id} value={String(company.id)}>
+                          {company.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               )}
             </div>
             <label className="grid gap-2">
@@ -2753,19 +2755,20 @@ function AssetTable({
               {start}–{end} / {total}
             </span>
             <div className="ml-auto flex items-center gap-2">
-              <NativeSelect
-                size="sm"
-                className="w-fit"
-                selectClassName="text-xs"
-                value={size}
-                onChange={(event) => onSize(Number(event.target.value))}
-              >
-                {PAGE_SIZES.map((value) => (
-                  <NativeSelectOption key={value} value={value}>
-                    {t("{count} / page", { count: value })}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <Select value={String(size)} onValueChange={(value) => onSize(Number(value))}>
+                <SelectTrigger size="sm" className="h-7 w-24 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    {PAGE_SIZES.map((value) => (
+                      <SelectItem key={value} value={String(value)}>
+                        {t("{count} / page", { count: value })}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               {pageCount > 1 && (
                 <>
                   <Button

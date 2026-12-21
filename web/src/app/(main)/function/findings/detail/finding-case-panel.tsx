@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
@@ -499,17 +499,20 @@ export function FindingCasePanel({
                   <label htmlFor="finding-case-new-severity" className="text-xs font-medium text-muted-foreground">
                     {t("Severity")}
                   </label>
-                  <NativeSelect
-                    id="finding-case-new-severity"
-                    value={newSeverity}
-                    onChange={(event) => setNewSeverity(event.target.value as Severity)}
-                  >
-                    {SEVERITIES.map((item) => (
-                      <NativeSelectOption key={item} value={item}>
-                        {t(item[0].toUpperCase() + item.slice(1))}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                  <Select value={newSeverity} onValueChange={(value) => setNewSeverity(value as Severity)}>
+                    <SelectTrigger id="finding-case-new-severity" className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        {SEVERITIES.map((item) => (
+                          <SelectItem key={item} value={item}>
+                            {t(item[0].toUpperCase() + item.slice(1))}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div className="grid gap-1.5">
@@ -578,17 +581,20 @@ export function FindingCasePanel({
                   <label htmlFor="finding-case-severity" className="text-xs font-medium text-muted-foreground">
                     {t("Severity")}
                   </label>
-                  <NativeSelect
-                    id="finding-case-severity"
-                    value={severity}
-                    onChange={(event) => setSeverity(event.target.value as Severity)}
-                  >
-                    {SEVERITIES.map((item) => (
-                      <NativeSelectOption key={item} value={item}>
-                        {t(item[0].toUpperCase() + item.slice(1))}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                  <Select value={severity} onValueChange={(value) => setSeverity(value as Severity)}>
+                    <SelectTrigger id="finding-case-severity" className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        {SEVERITIES.map((item) => (
+                          <SelectItem key={item} value={item}>
+                            {t(item[0].toUpperCase() + item.slice(1))}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div className="grid gap-1.5">
@@ -771,14 +777,23 @@ export function FindingCasePanel({
                           >
                             {t("Decision")}
                           </label>
-                          <NativeSelect
-                            id={`case-review-decision-${member.finding_id}`}
+                          <Select
                             value={reviewDecision}
-                            onChange={(event) => setReviewDecision(event.target.value as FindingCaseDecision)}
+                            onValueChange={(value) => setReviewDecision(value as FindingCaseDecision)}
                           >
-                            <NativeSelectOption value="merged">{t("Same root cause")}</NativeSelectOption>
-                            <NativeSelectOption value="independent">{t("Independent")}</NativeSelectOption>
-                          </NativeSelect>
+                            <SelectTrigger
+                              id={`case-review-decision-${member.finding_id}`}
+                              className="h-8 w-full text-xs"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent position="popper">
+                              <SelectGroup>
+                                <SelectItem value="merged">{t("Same root cause")}</SelectItem>
+                                <SelectItem value="independent">{t("Independent")}</SelectItem>
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
                         </div>
                         <div className="grid gap-1.5">
                           <label

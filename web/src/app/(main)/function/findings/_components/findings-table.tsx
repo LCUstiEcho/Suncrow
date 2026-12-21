@@ -18,6 +18,7 @@ import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -334,8 +335,8 @@ export function FindingsTable({
           <TableHead className="w-20">{t("Severity")}</TableHead>
           <TableHead>{t("Vulnerability")}</TableHead>
           <TableHead className="w-44">{t("Asset")}</TableHead>
-          <TableHead className="w-28">{t("Status")}</TableHead>
-          <TableHead className="w-36">{t("Report")}</TableHead>
+          <TableHead className="w-28 text-center">{t("Status")}</TableHead>
+          <TableHead className="w-36 text-center">{t("Report")}</TableHead>
           <TableHead className="w-32">{t("Task")}</TableHead>
           <TableHead className="w-24">{t("Time")}</TableHead>
           <TableHead className="w-48">{t("Actions")}</TableHead>
@@ -432,17 +433,20 @@ export function FindingsTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
-                <TableCell onClick={(e) => e.stopPropagation()}>
+                <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select value={f.status} onValueChange={(v) => onStatusChange(f, v as FindingStatus)}>
-                      <SelectTrigger size="sm" className="h-7 w-full border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="mx-auto h-7 w-fit max-w-full justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                      >
                         <StatusBadge domain="finding" value={f.status} dot />
                       </SelectTrigger>
-                      <SelectContent position="popper" align="end">
+                      <SelectContent position="popper" align="center" className="min-w-[8rem]">
                         {FINDING_STATUSES.map((st) => (
-                          <SelectItem key={st} value={st}>
+                          <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                             {statusMeta("finding", st).label}
-                          </SelectItem>
+                          </StatusSelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -450,20 +454,23 @@ export function FindingsTable({
                     <StatusBadge domain="finding" value={f.status} dot />
                   )}
                 </TableCell>
-                <TableCell onClick={(e) => e.stopPropagation()}>
+                <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select
                       value={f.report_state ?? "none"}
                       onValueChange={(v) => onReportStateChange(f, v as FindingReportState)}
                     >
-                      <SelectTrigger size="sm" className="h-7 w-full border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="mx-auto h-7 w-fit max-w-full justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                      >
                         <ReportStateBadge state={f.report_state} />
                       </SelectTrigger>
-                      <SelectContent position="popper" align="end">
+                      <SelectContent position="popper" align="center" className="min-w-[8rem]">
                         {FINDING_REPORT_STATES.map((st) => (
-                          <SelectItem key={st} value={st}>
+                          <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
                             {REPORT_STATE_META[st].label}
-                          </SelectItem>
+                          </StatusSelectItem>
                         ))}
                       </SelectContent>
                     </Select>

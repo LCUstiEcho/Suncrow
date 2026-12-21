@@ -9,9 +9,10 @@ import { toast } from "sonner";
 
 import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { StatusBadge } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectTrigger } from "@/components/ui/select";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
@@ -102,15 +103,18 @@ function Row({
         ) : null}
         {f.finding_id && !f.inherited ? (
           <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
-            <SelectTrigger size="sm" className="h-7 w-28 shrink-0 border-none px-1 shadow-none focus-visible:ring-0">
+            <SelectTrigger
+              size="sm"
+              className="h-7 w-fit shrink-0 justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+            >
               <StatusBadge domain="finding" value={f.status} dot />
             </SelectTrigger>
-            <SelectContent position="popper" align="end">
+            <SelectContent position="popper" align="end" className="min-w-[8rem]">
               <SelectGroup>
                 {FINDING_STATUSES.map((st) => (
-                  <SelectItem key={st} value={st}>
+                  <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                     {statusMeta("finding", st).label}
-                  </SelectItem>
+                  </StatusSelectItem>
                 ))}
               </SelectGroup>
             </SelectContent>

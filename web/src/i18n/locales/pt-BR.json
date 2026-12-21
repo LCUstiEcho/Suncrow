@@ -6355,5 +6355,8 @@
   "Failed to run rule review": "Falha ao executar a revisão por regras",
   "No deterministic rule matched this match.": "Nenhuma regra determinística correspondeu a esta correspondência.",
   "No AI suggestion yet. Re-analyze to queue an AI review.": "Ainda não há sugestão de IA. Reanalise para enfileirar uma revisão de IA.",
-  "AI review is disabled in system settings.": "A revisão de IA está desativada nas configurações do sistema."
+  "AI review is disabled in system settings.": "A revisão de IA está desativada nas configurações do sistema.",
+  "Select a snapshot": "Selecione um snapshot",
+  "No matching methods": "Nenhum método correspondente",
+  "No matching engines": "Nenhum mecanismo correspondente"
 }

@@ -6355,5 +6355,8 @@
   "Failed to run rule review": "规则复核失败",
   "No deterministic rule matched this match.": "当前没有确定性规则命中该条目。",
   "No AI suggestion yet. Re-analyze to queue an AI review.": "尚无 AI 建议，点击“重新分析”排队 AI 复核。",
-  "AI review is disabled in system settings.": "AI 复核已在系统设置中关闭。"
+  "AI review is disabled in system settings.": "AI 复核已在系统设置中关闭。",
+  "Select a snapshot": "选择一个快照",
+  "No matching methods": "没有匹配的方法",
+  "No matching engines": "没有匹配的引擎"
 }

@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { t } from "@/i18n";
 import { apiFetch } from "@/lib/api-fetch";
 
@@ -106,18 +106,24 @@ export function AppNetworkTargetsCard({ appId }: { appId: number }) {
         </Badge>
       </div>
       <div className="mb-2 flex items-center gap-1.5">
-        <NativeSelect
+        <Select
           value={targetType}
-          onChange={(event) => setTargetType(event.target.value as AppNetworkTarget["target_type"])}
-          className="w-32 shrink-0"
+          onValueChange={(value) => setTargetType(value as AppNetworkTarget["target_type"])}
           disabled={busy}
         >
-          {TARGET_TYPES.map((type) => (
-            <NativeSelectOption key={type} value={type}>
-              {t(TYPE_LABEL[type])}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+          <SelectTrigger className="h-8 w-32 shrink-0 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            <SelectGroup>
+              {TARGET_TYPES.map((type) => (
+                <SelectItem key={type} value={type}>
+                  {t(TYPE_LABEL[type])}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <Input
           value={value}
           onChange={(event) => setValue(event.target.value)}

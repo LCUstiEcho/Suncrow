@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -1069,15 +1069,18 @@ export default function CollectionPluginsPage() {
                     placeholder={tx("搜索名称、来源主机或 Key ID", "Search name, host or key ID")}
                     className="h-8 w-64"
                   />
-                  <NativeSelect
-                    value={trustFilter}
-                    onChange={(event) => setTrustFilter(event.target.value)}
-                    className="h-8 w-36"
-                  >
-                    <NativeSelectOption value="all">{tx("全部信任级别", "All trust levels")}</NativeSelectOption>
-                    <NativeSelectOption value="signed">{tx("已签名", "Signed")}</NativeSelectOption>
-                    <NativeSelectOption value="unsigned">{tx("未签名", "Unsigned")}</NativeSelectOption>
-                  </NativeSelect>
+                  <Select value={trustFilter} onValueChange={setTrustFilter}>
+                    <SelectTrigger className="h-8 w-36 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="all">{tx("全部信任级别", "All trust levels")}</SelectItem>
+                        <SelectItem value="signed">{tx("已签名", "Signed")}</SelectItem>
+                        <SelectItem value="unsigned">{tx("未签名", "Unsigned")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
@@ -1228,17 +1231,20 @@ export default function CollectionPluginsPage() {
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
-                  <NativeSelect
-                    value={catalogStatus}
-                    onChange={(event) => setCatalogStatus(event.target.value)}
-                    className="h-8 w-32"
-                  >
-                    <NativeSelectOption value="all">{tx("全部状态", "All statuses")}</NativeSelectOption>
-                    <NativeSelectOption value="pending">{tx("待审核", "Pending")}</NativeSelectOption>
-                    <NativeSelectOption value="approved">{tx("已批准", "Approved")}</NativeSelectOption>
-                    <NativeSelectOption value="installed">{tx("已安装", "Installed")}</NativeSelectOption>
-                    <NativeSelectOption value="rejected">{tx("已拒绝", "Rejected")}</NativeSelectOption>
-                  </NativeSelect>
+                  <Select value={catalogStatus} onValueChange={setCatalogStatus}>
+                    <SelectTrigger className="h-8 w-36 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="all">{tx("全部状态", "All statuses")}</SelectItem>
+                        <SelectItem value="pending">{tx("待审核", "Pending")}</SelectItem>
+                        <SelectItem value="approved">{tx("已批准", "Approved")}</SelectItem>
+                        <SelectItem value="installed">{tx("已安装", "Installed")}</SelectItem>
+                        <SelectItem value="rejected">{tx("已拒绝", "Rejected")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <Button size="sm" variant="outline" onClick={() => void loadRegistry()}>
                     <RefreshCwIcon className="size-4" />
                     {tx("刷新", "Refresh")}
@@ -1706,15 +1712,22 @@ export default function CollectionPluginsPage() {
               <div className="space-y-2">
                 <Label htmlFor="collector-key">{tx("签名 Key ID", "Signing key ID")}</Label>
                 {keys.length ? (
-                  <NativeSelect value={keyID} onChange={(event) => setKeyID(event.target.value)} className="w-full">
-                    <NativeSelectOption value="">{tx("选择已登记密钥", "Choose a registered key")}</NativeSelectOption>
-                    {keys.map((key) => (
-                      <NativeSelectOption key={key.key_id} value={key.key_id}>
-                        {key.key_id}
-                        {key.label ? ` · ${key.label}` : ""}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                  <Select value={keyID || "none"} onValueChange={(value) => setKeyID(value === "none" ? "" : value)}>
+                    <SelectTrigger className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="none">{tx("选择已登记密钥", "Choose a registered key")}</SelectItem>
+                        {keys.map((key) => (
+                          <SelectItem key={key.key_id} value={key.key_id}>
+                            {key.key_id}
+                            {key.label ? ` · ${key.label}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 ) : (
                   <Input
                     id="collector-key"
@@ -1774,17 +1787,20 @@ export default function CollectionPluginsPage() {
             <div className="space-y-4">
               <div className="space-y-2">
                 <Label>{tx("目标企业", "Company")}</Label>
-                <NativeSelect
-                  value={companyID}
-                  onChange={(event) => setCompanyID(event.target.value)}
-                  className="w-full"
-                >
-                  {companies.map((company) => (
-                    <NativeSelectOption key={company.id} value={String(company.id)}>
-                      {company.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                <Select value={companyID} onValueChange={setCompanyID}>
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue placeholder={tx("选择企业", "Select a company")} />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      {companies.map((company) => (
+                        <SelectItem key={company.id} value={String(company.id)}>
+                          {company.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="collector-targets">{tx("目标（每行一个）", "Targets (one per line)")}</Label>
@@ -2223,24 +2239,26 @@ export default function CollectionPluginsPage() {
             </div>
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="source-sync-interval">{tx("自动同步周期", "Automatic sync interval")}</Label>
-              <NativeSelect
-                id="source-sync-interval"
-                value={sourceSyncIntervalMinutes}
-                onChange={(event) => setSourceSyncIntervalMinutes(event.target.value)}
-                className="w-full"
-              >
-                <NativeSelectOption value="0">{tx("仅手动同步", "Manual only")}</NativeSelectOption>
-                <NativeSelectOption value="60">{tx("每 1 小时", "Every hour")}</NativeSelectOption>
-                <NativeSelectOption value="360">{tx("每 6 小时", "Every 6 hours")}</NativeSelectOption>
-                <NativeSelectOption value="720">{tx("每 12 小时", "Every 12 hours")}</NativeSelectOption>
-                <NativeSelectOption value="1440">{tx("每天", "Daily")}</NativeSelectOption>
-                <NativeSelectOption value="10080">{tx("每周", "Weekly")}</NativeSelectOption>
-                {!["0", "60", "360", "720", "1440", "10080"].includes(sourceSyncIntervalMinutes) ? (
-                  <NativeSelectOption value={sourceSyncIntervalMinutes}>
-                    {syncIntervalLabel(Number(sourceSyncIntervalMinutes) || 0)}
-                  </NativeSelectOption>
-                ) : null}
-              </NativeSelect>
+              <Select value={sourceSyncIntervalMinutes} onValueChange={setSourceSyncIntervalMinutes}>
+                <SelectTrigger id="source-sync-interval" className="h-8 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    <SelectItem value="0">{tx("仅手动同步", "Manual only")}</SelectItem>
+                    <SelectItem value="60">{tx("每 1 小时", "Every hour")}</SelectItem>
+                    <SelectItem value="360">{tx("每 6 小时", "Every 6 hours")}</SelectItem>
+                    <SelectItem value="720">{tx("每 12 小时", "Every 12 hours")}</SelectItem>
+                    <SelectItem value="1440">{tx("每天", "Daily")}</SelectItem>
+                    <SelectItem value="10080">{tx("每周", "Weekly")}</SelectItem>
+                    {!["0", "60", "360", "720", "1440", "10080"].includes(sourceSyncIntervalMinutes) ? (
+                      <SelectItem value={sourceSyncIntervalMinutes}>
+                        {syncIntervalLabel(Number(sourceSyncIntervalMinutes) || 0)}
+                      </SelectItem>
+                    ) : null}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               <p className="text-[11px] text-muted-foreground">
                 {tx(
                   "自动同步会刷新插件索引和撤销列表；手动同步按钮始终保留。",
@@ -2438,17 +2456,19 @@ export default function CollectionPluginsPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="revoke-severity">{tx("严重性", "Severity")}</Label>
-              <NativeSelect
-                id="revoke-severity"
-                value={revokeSeverity}
-                onChange={(event) => setRevokeSeverity(event.target.value)}
-                className="w-full"
-              >
-                <NativeSelectOption value="critical">Critical</NativeSelectOption>
-                <NativeSelectOption value="high">High</NativeSelectOption>
-                <NativeSelectOption value="medium">Medium</NativeSelectOption>
-                <NativeSelectOption value="low">Low</NativeSelectOption>
-              </NativeSelect>
+              <Select value={revokeSeverity} onValueChange={setRevokeSeverity}>
+                <SelectTrigger id="revoke-severity" className="h-8 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    <SelectItem value="critical">Critical</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="low">Low</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="revoke-digest">{tx("清单摘要（可选）", "Manifest digest (optional)")}</Label>

@@ -356,7 +356,7 @@ export function AssetGovernanceSheet({
                   setSelected(new Set());
                 }}
               >
-                <SelectTrigger size="sm" className="h-8 w-36">
+                <SelectTrigger size="sm" className="h-8 w-32 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

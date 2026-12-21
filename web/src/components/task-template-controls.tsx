@@ -27,8 +27,8 @@ import {
 } from "@/components/ui/combobox";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -276,21 +276,26 @@ function TaskTemplateManager({
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="task-template-category">{t("Task category")}</FieldLabel>
-                  <NativeSelect
-                    id="task-template-category"
-                    className="w-full"
-                    value={draft.categoryID == null ? "" : String(draft.categoryID)}
-                    onChange={(event) =>
-                      patchDraft({ categoryID: event.target.value === "" ? null : Number(event.target.value) })
+                  <Select
+                    value={draft.categoryID == null ? "uncategorized" : String(draft.categoryID)}
+                    onValueChange={(value) =>
+                      patchDraft({ categoryID: value === "uncategorized" ? null : Number(value) })
                     }
                   >
-                    <NativeSelectOption value="">{t("Uncategorized")}</NativeSelectOption>
-                    {categories.map((c) => (
-                      <NativeSelectOption key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                    <SelectTrigger id="task-template-category" className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="uncategorized">{t("Uncategorized")}</SelectItem>
+                        {categories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <FieldDescription>
                     {t("This category is prefilled when the template is applied (still editable).")}
                   </FieldDescription>

@@ -33,7 +33,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1097,18 +1097,22 @@ export function AssetPlaneSourcesManager({
             <div className="grid gap-3 sm:grid-cols-2">
               <label htmlFor="asset-plane-source-kind" className="space-y-1.5 text-xs">
                 <span className="font-medium">{planeText("来源类型", "Source kind")}</span>
-                <NativeSelect
-                  id="asset-plane-source-kind"
+                <Select
                   value={form.sourceKind}
                   disabled={Boolean(editing)}
-                  onChange={(event) => setForm((prev) => ({ ...prev, sourceKind: event.target.value as SourceKind }))}
+                  onValueChange={(value) => setForm((prev) => ({ ...prev, sourceKind: value as SourceKind }))}
                 >
-                  {plane === "intranet" && <NativeSelectOption value="ad_directory">AD Directory</NativeSelectOption>}
-                  {plane === "cloud" && (
-                    <NativeSelectOption value="entra_directory">Entra Directory</NativeSelectOption>
-                  )}
-                  {plane === "intranet" && <NativeSelectOption value="internal_scan">Internal Scan</NativeSelectOption>}
-                </NativeSelect>
+                  <SelectTrigger id="asset-plane-source-kind" className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      {plane === "intranet" && <SelectItem value="ad_directory">AD Directory</SelectItem>}
+                      {plane === "cloud" && <SelectItem value="entra_directory">Entra Directory</SelectItem>}
+                      {plane === "intranet" && <SelectItem value="internal_scan">Internal Scan</SelectItem>}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label htmlFor="asset-plane-source-name" className="space-y-1.5 text-xs">
                 <span className="font-medium">{planeText("显示名称", "Display name")}</span>
@@ -1273,20 +1277,26 @@ export function AssetPlaneSourcesManager({
                   </label>
                   <label htmlFor="asset-plane-entra-environment" className="space-y-1.5 text-xs">
                     <span className="font-medium">{planeText("云环境", "Cloud environment")}</span>
-                    <NativeSelect
-                      id="asset-plane-entra-environment"
+                    <Select
                       value={form.cloudEnvironment}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         setForm((prev) => ({
                           ...prev,
-                          cloudEnvironment: event.target.value as SourceFormState["cloudEnvironment"],
+                          cloudEnvironment: value as SourceFormState["cloudEnvironment"],
                         }))
                       }
                     >
-                      <NativeSelectOption value="global">Global</NativeSelectOption>
-                      <NativeSelectOption value="usgovernment">US Government</NativeSelectOption>
-                      <NativeSelectOption value="china">China (21Vianet)</NativeSelectOption>
-                    </NativeSelect>
+                      <SelectTrigger id="asset-plane-entra-environment" className="h-8 w-full text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper">
+                        <SelectGroup>
+                          <SelectItem value="global">Global</SelectItem>
+                          <SelectItem value="usgovernment">US Government</SelectItem>
+                          <SelectItem value="china">China (21Vianet)</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   </label>
                   <label htmlFor="asset-plane-entra-timeout" className="space-y-1.5 text-xs">
                     <span className="font-medium">{planeText("超时（秒）", "Timeout (s)")}</span>
@@ -1466,30 +1476,36 @@ export function AssetPlaneSourcesManager({
             <div className="grid gap-3 sm:grid-cols-2">
               <label htmlFor="asset-plane-scope-kind" className="space-y-1.5 text-xs">
                 <span className="font-medium">{planeText("作用域类型", "Scope kind")}</span>
-                <NativeSelect
-                  id="asset-plane-scope-kind"
-                  value={scopeKind}
-                  onChange={(event) => setScopeKind(event.target.value)}
-                >
-                  <NativeSelectOption value="manual">Manual</NativeSelectOption>
-                  <NativeSelectOption value="site">Site</NativeSelectOption>
-                  <NativeSelectOption value="vlan">VLAN</NativeSelectOption>
-                  <NativeSelectOption value="vrf">VRF</NativeSelectOption>
-                  <NativeSelectOption value="scan_source">Scan source</NativeSelectOption>
-                  <NativeSelectOption value="unknown">Unknown</NativeSelectOption>
-                </NativeSelect>
+                <Select value={scopeKind} onValueChange={setScopeKind}>
+                  <SelectTrigger id="asset-plane-scope-kind" className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="manual">Manual</SelectItem>
+                      <SelectItem value="site">Site</SelectItem>
+                      <SelectItem value="vlan">VLAN</SelectItem>
+                      <SelectItem value="vrf">VRF</SelectItem>
+                      <SelectItem value="scan_source">Scan source</SelectItem>
+                      <SelectItem value="unknown">Unknown</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label htmlFor="asset-plane-scope-status" className="space-y-1.5 text-xs">
                 <span className="font-medium">{planeText("状态", "Status")}</span>
-                <NativeSelect
-                  id="asset-plane-scope-status"
-                  value={scopeStatus}
-                  onChange={(event) => setScopeStatus(event.target.value)}
-                >
-                  <NativeSelectOption value="active">Active</NativeSelectOption>
-                  <NativeSelectOption value="needs_confirmation">Needs confirmation</NativeSelectOption>
-                  <NativeSelectOption value="archived">Archived</NativeSelectOption>
-                </NativeSelect>
+                <Select value={scopeStatus} onValueChange={setScopeStatus}>
+                  <SelectTrigger id="asset-plane-scope-status" className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem value="active">Active</SelectItem>
+                      <SelectItem value="needs_confirmation">Needs confirmation</SelectItem>
+                      <SelectItem value="archived">Archived</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
             </div>
             <label htmlFor="asset-plane-scope-cidrs" className="block space-y-1.5 text-xs">
@@ -1551,19 +1567,22 @@ export function AssetPlaneSourcesManager({
             </div>
             <div className="space-y-1.5">
               <span className="text-muted-foreground text-xs">{planeText("目标归属", "Target owner")}</span>
-              <NativeSelect
-                className="w-full"
-                value={scopeOwnerTarget}
-                onChange={(event) => setScopeOwnerTarget(event.target.value)}
-              >
-                {availableCompanies
-                  .filter((company) => `company:${company.id}` !== ownerScope)
-                  .map((company) => (
-                    <NativeSelectOption key={company.id} value={`company:${company.id}`}>
-                      {company.name}
-                    </NativeSelectOption>
-                  ))}
-              </NativeSelect>
+              <Select value={scopeOwnerTarget} onValueChange={setScopeOwnerTarget}>
+                <SelectTrigger className="w-full text-xs">
+                  <SelectValue placeholder={planeText("选择目标归属", "Select target owner")} />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectGroup>
+                    {availableCompanies
+                      .filter((company) => `company:${company.id}` !== ownerScope)
+                      .map((company) => (
+                        <SelectItem key={company.id} value={`company:${company.id}`}>
+                          {company.name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             {ownerScope === "unassigned" && availableCompanies.length === 0 && (
               <p className="text-amber-600 text-xs dark:text-amber-400">

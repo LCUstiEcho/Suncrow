@@ -315,7 +315,7 @@ export default function AssetCollectionGapsPage() {
               </Badge>
             </CardTitle>
             <Select value={plane || "all"} onValueChange={(value) => setPlane(value === "all" ? "" : value)}>
-              <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectTrigger className="h-8 w-28 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -326,7 +326,7 @@ export default function AssetCollectionGapsPage() {
               </SelectContent>
             </Select>
             <Select value={status || "all"} onValueChange={(value) => setStatus(value === "all" ? "" : value)}>
-              <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectTrigger className="h-8 w-[7.5rem] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -337,7 +337,7 @@ export default function AssetCollectionGapsPage() {
               </SelectContent>
             </Select>
             <Select value={reason || "all"} onValueChange={(value) => setReason(value === "all" ? "" : value)}>
-              <SelectTrigger className="h-8 w-44 text-xs">
+              <SelectTrigger className="h-8 w-40 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

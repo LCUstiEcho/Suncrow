@@ -411,7 +411,7 @@ export function AssetMergeDuplicatesPanel({
                               setChoices((current) => ({ ...current, [conflict.field]: value }))
                             }
                           >
-                            <SelectTrigger size="sm" className="ml-auto h-7 w-40 text-[11px]">
+                            <SelectTrigger size="sm" className="ml-auto h-7 w-32 text-[11px]">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>

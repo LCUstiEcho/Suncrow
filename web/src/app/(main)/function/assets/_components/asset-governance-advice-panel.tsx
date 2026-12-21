@@ -329,7 +329,7 @@ export function AssetGovernanceAdvicePanel({
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Select value={selectedOwnerCompany} onValueChange={setOwnerTarget}>
-                  <SelectTrigger size="sm" className="h-8 w-48 text-xs">
+                  <SelectTrigger size="sm" className="h-8 w-44 text-xs">
                     <SelectValue placeholder={planeText("选择目标企业", "Target company")} />
                   </SelectTrigger>
                   <SelectContent>

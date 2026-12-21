@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -427,33 +428,43 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
             <span className="text-muted-foreground">{t("Baseline snapshot")}</span>
-            <select
-              aria-label={t("Baseline snapshot")}
-              value={fromId ?? ""}
-              onChange={(event) => setFromId(event.target.value ? Number(event.target.value) : null)}
-              className="h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Select
+              value={fromId != null ? String(fromId) : ""}
+              onValueChange={(value) => setFromId(value ? Number(value) : null)}
             >
-              {snapshots.map((snapshot) => (
-                <option key={snapshot.id} value={snapshot.id}>
-                  {snapshotOptionLabel(snapshot)}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger aria-label={t("Baseline snapshot")} className="h-9 w-full text-xs">
+                <SelectValue placeholder={t("Select a snapshot")} />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  {snapshots.map((snapshot) => (
+                    <SelectItem key={snapshot.id} value={String(snapshot.id)}>
+                      {snapshotOptionLabel(snapshot)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </label>
           <label className="space-y-1 text-xs">
             <span className="text-muted-foreground">{t("Target snapshot")}</span>
-            <select
-              aria-label={t("Target snapshot")}
-              value={toId ?? ""}
-              onChange={(event) => setToId(event.target.value ? Number(event.target.value) : null)}
-              className="h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Select
+              value={toId != null ? String(toId) : ""}
+              onValueChange={(value) => setToId(value ? Number(value) : null)}
             >
-              {snapshots.map((snapshot) => (
-                <option key={snapshot.id} value={snapshot.id}>
-                  {snapshotOptionLabel(snapshot)}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger aria-label={t("Target snapshot")} className="h-9 w-full text-xs">
+                <SelectValue placeholder={t("Select a snapshot")} />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  {snapshots.map((snapshot) => (
+                    <SelectItem key={snapshot.id} value={String(snapshot.id)}>
+                      {snapshotOptionLabel(snapshot)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </label>
         </div>
         {from && to ? (

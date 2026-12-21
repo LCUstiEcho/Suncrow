@@ -6355,5 +6355,8 @@
   "Failed to run rule review": "Kural incelemesi çalıştırılamadı",
   "No deterministic rule matched this match.": "Bu eşleşmeyle hiçbir deterministik kural eşleşmedi.",
   "No AI suggestion yet. Re-analyze to queue an AI review.": "Henüz yapay zekâ önerisi yok. Yapay zekâ incelemesini kuyruğa almak için yeniden analiz edin.",
-  "AI review is disabled in system settings.": "Yapay zekâ incelemesi sistem ayarlarında devre dışı."
+  "AI review is disabled in system settings.": "Yapay zekâ incelemesi sistem ayarlarında devre dışı.",
+  "Select a snapshot": "Bir anlık görüntü seçin",
+  "No matching methods": "Eşleşen yöntem yok",
+  "No matching engines": "Eşleşen motor yok"
 }
