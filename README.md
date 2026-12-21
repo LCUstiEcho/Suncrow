@@ -375,6 +375,33 @@ stored in a cookie and applied before first paint.
 - An Anthropic or OpenAI-compatible key for AI exploration; it can be added after first login
 - Local build: Go `1.26.12`, Node.js `22` and PostgreSQL 16
 
+### Recommended VM configuration
+
+Suncrow is a set of Go services plus PostgreSQL; the memory-heavy parts are the first image build
+and the per-task sandbox / scan-engine containers. A dedicated x86_64 Linux VM (Ubuntu 22.04+,
+Debian 12 or Kali) running Docker Engine 24+ on an SSD-backed filesystem is the recommended
+deployment target.
+
+| Scenario | vCPU | Memory | Disk | Notes |
+| --- | --- | --- | --- | --- |
+| Evaluation / single operator | 4 | 8 GiB + 4 GiB swap | 80 GiB SSD | One local scan node at the default concurrency of 1; swap absorbs the first build peak |
+| Small team / production (recommended) | 8 | 16 GiB | 160 GiB SSD | Several concurrent tasks, local and remote scan nodes, risk-calendar sync and AI review |
+| Heavy / multi-node | 16 | 32 GiB or more | 320 GiB SSD | Panel and PostgreSQL stay here; offload scan engines to remote nodes as task volume grows |
+
+- **Build headroom:** the first build compiles the web console, the Go binaries and the scan toolbox.
+  Below 4 GiB RAM the update and Kali deploy helpers stop the panel and scan node during the build
+  and rely on swap; `install.sh` warns but keeps running.
+- **Per-task cost:** the Docker sandbox caps each task worker at 2 GiB RAM and 512 PIDs, and each
+  local scan engine defaults to `1g` memory / 2 CPUs. `SUNCROW_SCAN_CONCURRENCY=0` (the default)
+  resolves to 1 on hosts with 4 vCPU or less, or less than 8 GiB RAM; raise it only after adding
+  resources.
+- **Disk:** container images are large (panel ≈ 6 GB, scan engine ≈ 1.5 GB, worker, runner, Sliver
+  and PostgreSQL ≈ 1.5 GB together). Keep at least 20 GiB free for rebuilds and image updates, on
+  top of `./data`, `./keys` and the PostgreSQL volume. The Kali deploy script refuses to start a
+  build with less than 8 GiB free under the checkout.
+- **Network:** outbound HTTPS to the LLM API, the GeoIP database and the optional NVD/KEV/EPSS feeds;
+  a fixed public address is only needed for remote scan nodes and proxy agents.
+
 ### Scripts
 
 | Script | Purpose | Key behavior |

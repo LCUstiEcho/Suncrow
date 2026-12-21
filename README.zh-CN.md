@@ -366,6 +366,21 @@ Suncrow 内置 11 套主题，每套都有亮色和暗色 token。可在 **偏�
 - 用于 AI 探索的 Anthropic 或 OpenAI 兼容 Key，可在首次登录后添加
 - 本地构建：Go `1.26.12`、Node.js `22`、PostgreSQL 16
 
+### 推荐部署 VM 配置
+
+Suncrow 主体是一组 Go 服务加 PostgreSQL，真正吃资源的是首次镜像构建和每个任务的沙箱 / 扫描引擎容器。推荐用一台独立的 x86_64 Linux 虚拟机（Ubuntu 22.04+、Debian 12 或 Kali），安装 Docker Engine 24+，磁盘使用 SSD。
+
+| 场景 | vCPU | 内存 | 磁盘 | 说明 |
+| --- | --- | --- | --- | --- |
+| 体验 / 单人使用 | 4 | 8 GiB + 4 GiB swap | 80 GiB SSD | 本地扫描节点、默认并发 1；swap 用于吸收首次构建峰值 |
+| 小团队 / 生产（推荐） | 8 | 16 GiB | 160 GiB SSD | 多个并发任务、本地 + 远程扫描节点、风险日历同步与 AI 研判 |
+| 重度并发 / 多节点 | 16 | 32 GiB 或更高 | 320 GiB SSD | 控制面与 PostgreSQL 留在这里；任务量上来后把扫描引擎迁到远程节点 |
+
+- **构建余量：** 首次构建会编译 Web 控制台、Go 二进制和扫描工具箱。内存低于 4 GiB 时，更新与 Kali 部署脚本会在构建期间停掉控制面与扫描节点并依赖 swap，`install.sh` 只给出警告。
+- **单任务开销：** Docker 沙箱把每个任务 worker 限制在 2 GiB 内存、512 个 PID；本地扫描引擎默认 `1g` 内存 / 2 CPU。`SUNCROW_SCAN_CONCURRENCY=0`（默认值）在 ≤4 vCPU 或 <8 GiB 内存的主机上取 1，扩容后再调高。
+- **磁盘：** 镜像体积较大（控制面约 6 GB，扫描引擎约 1.5 GB，worker、runner、Sliver、PostgreSQL 合计约 1.5 GB）。每次重建和升级至少预留 20 GiB 余量，此外还要给 `./data`、`./keys` 和 PostgreSQL 数据卷留空间；Kali 部署脚本在 checkout 所在卷可用空间不足 8 GiB 时会直接拒绝构建。
+- **网络：** 需要出站 HTTPS 访问 LLM API、GeoIP 数据库以及可选的 NVD/KEV/EPSS 情报源；只有远程扫描节点和代理 Agent 才需要固定公网地址。
+
 ### 脚本
 
 | 脚本 | 用途 | 关键行为 |
