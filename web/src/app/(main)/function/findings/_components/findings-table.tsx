@@ -321,7 +321,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[68rem] table-fixed" containerClassName={containerClassName}>
+    <Table className="min-w-[75rem] table-fixed" containerClassName={containerClassName}>
       <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           <TableHead className="w-8">
@@ -333,11 +333,11 @@ export function FindingsTable({
           </TableHead>
           <TableHead className="w-8" />
           <TableHead className="w-20">{t("Severity")}</TableHead>
-          <TableHead>{t("Vulnerability")}</TableHead>
-          <TableHead className="w-44">{t("Asset")}</TableHead>
+          <TableHead className="w-[34%]">{t("Vulnerability")}</TableHead>
+          <TableHead className="w-[13%]">{t("Asset")}</TableHead>
           <TableHead className="w-28 text-center">{t("Status")}</TableHead>
           <TableHead className="w-36 text-center">{t("Report")}</TableHead>
-          <TableHead className="w-32">{t("Task")}</TableHead>
+          <TableHead className="w-[11%]">{t("Task")}</TableHead>
           <TableHead className="w-24">{t("Time")}</TableHead>
           <TableHead className="w-48">{t("Actions")}</TableHead>
         </TableRow>
@@ -378,29 +378,40 @@ export function FindingsTable({
                 <TableCell>
                   <StatusBadge domain="severity" value={f.severity} dot />
                 </TableCell>
-                <TableCell className="max-w-md">
-                  <div className="flex min-w-0 flex-col gap-0.5">
+                <TableCell>
+                  <div className="flex min-w-0 flex-col gap-1">
                     {f.finding_id ? (
                       <Link
                         href={`/function/findings/detail?id=${f.finding_id}&return_to=${encodeURIComponent("/function/findings")}`}
                         onClick={(e) => e.stopPropagation()}
                         className="truncate font-medium hover:text-primary hover:underline"
-                        title={t("View finding details")}
+                        title={f.name || f.vulnclass || t("Uncategorized")}
                       >
                         {f.name || f.vulnclass || t("Uncategorized")}
                       </Link>
                     ) : (
                       <span className="truncate font-medium">{f.name || f.vulnclass || t("Uncategorized")}</span>
                     )}
-                    <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <span className="truncate text-xs text-muted-foreground" title={f.summary}>
+                      {f.summary}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {f.duplicate_of && (
                         <Badge variant="secondary">{t("Duplicate of #{id}", { id: f.duplicate_of })}</Badge>
                       )}
                       {f.finding_case_id && (
                         <Badge variant="secondary">{t("Case #{id}", { id: f.finding_case_id })}</Badge>
                       )}
-                      <Badge variant="outline">{t("Traffic evidence: {count}", { count: f.traffic_count ?? 0 })}</Badge>
+                      {(f.traffic_count ?? 0) > 0 && (
+                        <span
+                          className={cn(
+                            "inline-flex w-fit items-center whitespace-nowrap rounded-md border px-2 py-0.5 font-medium text-xs",
+                            toneClasses.neutral,
+                          )}
+                        >
+                          {t("Traffic evidence: {count}", { count: f.traffic_count ?? 0 })}
+                        </span>
+                      )}
                       <VerificationBadge finding={f} />
                     </div>
                   </div>
