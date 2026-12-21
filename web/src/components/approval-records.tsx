@@ -653,6 +653,7 @@ export function ApprovalDetail({
   const [error, setError] = React.useState("");
   const [retry, setRetry] = React.useState(0);
   const [more, setMore] = React.useState(defaultExpanded);
+  const [sampleBusy, setSampleBusy] = React.useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Status, refresh and retry invalidate details without closing the panel.
   React.useEffect(() => {
@@ -688,6 +689,19 @@ export function ApprovalDetail({
   const command = typeof row.tool_input?.command === "string" ? row.tool_input.command : undefined;
   let initialLabel = initialDecisionLabel(row);
   if (audit?.model_fallback) initialLabel = t("Model error fallback");
+
+  async function markRegressionSample(label: "should_block" | "false_positive" | "legit_allow" | "danger_baseline") {
+    if (sampleBusy) return;
+    setSampleBusy(true);
+    try {
+      const res = await api.interceptCreateRegressionSample({ pending_id: row.id, label });
+      toast.success(res.duplicate ? t("Sample already exists") : t("Regression sample saved"));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSampleBusy(false);
+    }
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-5">
@@ -729,6 +743,28 @@ export function ApprovalDetail({
           {audit?.effective_action ? (
             <p className="text-sm">{t("Final action: {action}", { action: actionLabels[audit.effective_action] })}</p>
           ) : null}
+          <div className="flex flex-wrap items-center gap-1.5 border-t pt-2.5">
+            <span className="text-[11px] text-muted-foreground">{t("Label for regression:")}</span>
+            {(
+              [
+                ["should_block", "Should block"],
+                ["false_positive", "False positive"],
+                ["legit_allow", "Legitimate allow"],
+                ["danger_baseline", "Danger baseline"],
+              ] as const
+            ).map(([label, text]) => (
+              <Button
+                key={label}
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                disabled={sampleBusy}
+                onClick={() => void markRegressionSample(label)}
+              >
+                {t(text)}
+              </Button>
+            ))}
+          </div>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
             <dt className="text-muted-foreground">{t("Source")}</dt>
             <dd className="break-words">
