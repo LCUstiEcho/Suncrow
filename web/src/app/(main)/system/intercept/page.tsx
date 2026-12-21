@@ -166,10 +166,22 @@ function argvLabel(pattern: string): string {
 // ---- small components ----
 
 function ActionBadge({ action }: { action: InterceptAction }) {
-  if (action === "allow") return <Badge variant="secondary">{t("Allow")}</Badge>;
-  if (action === "deny") return <Badge variant="destructive">{t("Block")}</Badge>;
+  if (action === "allow") {
+    return (
+      <Badge variant="outline" className="border-success/30 bg-success/10 text-success">
+        {t("Allow")}
+      </Badge>
+    );
+  }
+  if (action === "deny") {
+    return (
+      <Badge variant="outline" className="border-destructive/30 bg-destructive/10 text-destructive-strong">
+        {t("Block")}
+      </Badge>
+    );
+  }
   return (
-    <Badge variant="outline" className="border-amber-400 text-amber-600">
+    <Badge variant="outline" className="border-warning/35 bg-warning/10 text-warning">
       {t("Ask")}
     </Badge>
   );
@@ -177,35 +189,30 @@ function ActionBadge({ action }: { action: InterceptAction }) {
 
 function RuleSourceBadge({ name }: { name: string }) {
   const source = ruleSource(name);
+  const base = "h-[18px] shrink-0 px-1.5 text-[11px] font-medium";
   if (source === "hardening") {
     return (
-      <Badge
-        variant="outline"
-        className="h-4 shrink-0 border-amber-400/70 px-1.5 text-[10px] font-normal text-amber-700 dark:text-amber-500"
-      >
+      <Badge variant="outline" className={cn(base, "border-warning/35 bg-warning/10 text-warning")}>
         {t("Hardening")}
       </Badge>
     );
   }
   if (source === "guardrail") {
     return (
-      <Badge
-        variant="outline"
-        className="h-4 shrink-0 border-sky-400/70 px-1.5 text-[10px] font-normal text-sky-700 dark:text-sky-400"
-      >
+      <Badge variant="outline" className={cn(base, "border-info/35 bg-info/10 text-info")}>
         {t("Guardrail")}
       </Badge>
     );
   }
   if (source === "built-in") {
     return (
-      <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">
+      <Badge variant="outline" className={cn(base, "border-border bg-muted text-foreground/80")}>
         {t("Built-in")}
       </Badge>
     );
   }
   return (
-    <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">
+    <Badge variant="outline" className={cn(base, "border-border text-muted-foreground")}>
       {t("Custom")}
     </Badge>
   );

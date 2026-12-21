@@ -217,6 +217,13 @@ These serve as the fallback; there is no separate default.css file. */
 }
 
 @layer utilities {
+  /* Destructive text on tinted fills. Mixing --destructive toward --foreground darkens the
+     red in light mode and lightens it in dark mode, so presets with a mid-light --destructive
+     keep AA contrast on bg-destructive/10…/20 badges instead of washing out. */
+  .text-destructive-strong {
+    color: color-mix(in oklab, var(--destructive) 62%, var(--foreground));
+  }
+
   .scrollbar-soft {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;

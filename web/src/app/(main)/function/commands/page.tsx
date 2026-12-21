@@ -256,7 +256,7 @@ export default function CommandsPage() {
                             {t("Failed")}
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
+                          <Badge variant="outline" className="border-success/30 bg-success/10 text-xs text-success">
                             {t("Success")}
                           </Badge>
                         )}
@@ -357,7 +357,7 @@ export default function CommandsPage() {
                       {t("Failed")}
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-600">
+                    <Badge variant="outline" className="border-success/30 bg-success/10 text-xs text-success">
                       {t("Success")}
                     </Badge>
                   )}

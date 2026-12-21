@@ -10,9 +10,10 @@ export const toneClasses: Record<Tone, string> = {
   blue: "bg-info/15 text-info border-info/25",
   green: "bg-success/15 text-success border-success/25",
   amber: "bg-warning/15 text-warning border-warning/25",
-  red: "bg-destructive/15 text-destructive border-destructive/25",
-  // rose is used for "Critical" — a solid high-emphasis fill clearly above the soft red outline of "High".
-  rose: "bg-destructive text-destructive-foreground border-destructive",
+  red: "bg-destructive/15 text-destructive-strong border-destructive/25",
+  // rose is used for "Critical": same soft tint family as the other severities, but with a
+  // stronger fill, a stronger border and a semibold label so it still reads as the top level.
+  rose: "bg-destructive/20 text-destructive-strong border-destructive/60 font-semibold",
   violet: "bg-primary/15 text-primary border-primary/25",
   slate: "bg-muted text-muted-foreground border-border",
 };

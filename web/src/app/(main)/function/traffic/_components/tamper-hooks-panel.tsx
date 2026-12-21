@@ -440,7 +440,7 @@ export function TamperHooksPanel({ recentExchanges = [] }: { recentExchanges?: T
                         </TooltipContent>
                       </Tooltip>
                     ) : (
-                      <Badge variant="secondary" className="gap-1 text-xs text-muted-foreground">
+                      <Badge variant="outline" className="gap-1 text-xs text-muted-foreground">
                         <ShieldCheckIcon className="size-3" />
                         {t("None")}
                       </Badge>
