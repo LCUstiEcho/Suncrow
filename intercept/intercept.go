@@ -1371,13 +1371,17 @@ func (i *Interceptor) DecideWithActor(pendingID int64, allowed bool, actor db.Ap
 	if detail.Status != "pending" {
 		return ErrAlreadyDecided
 	}
-	if stale, err := i.pendingPolicyStale(detail); err != nil {
-		return err
-	} else if stale {
-		_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny",
-			"guardrail policy changed after this request was raised; re-evaluation required", "system")
-		i.pending.resolve(pendingID, false)
-		return fmt.Errorf("%w: %w", ErrAlreadyDecided, ErrPolicyChanged)
+	// A denial is always safe to apply even when the policy changed. Only an
+	// approval can release execution under a stale decision.
+	if allowed {
+		if stale, err := i.pendingPolicyStale(detail); err != nil {
+			return err
+		} else if stale {
+			_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny",
+				"guardrail policy changed after this request was raised; re-evaluation required", "system")
+			i.pending.resolve(pendingID, false)
+			return fmt.Errorf("%w: %w", ErrAlreadyDecided, ErrPolicyChanged)
+		}
 	}
 	status := "denied"
 	if allowed {

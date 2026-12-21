@@ -49,7 +49,7 @@ func (d *DB) CreateAlwaysAllowRule(name, pattern string, priority int, createdBy
 		row := tx.QueryRow(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, risk_level, message,
 	timeout_enabled, timeout_seconds, timeout_action, source, created_by, expires_at)
-VALUES ($1, true, $2, 'tool_input', 'argv', $3, 'allow', 'medium', '', false, 60, 'deny', 'always-allow', $4, $5)
+VALUES ($1, true, $2, 'tool_input', 'argv', $3, 'allow', 'medium', '', true, 60, 'deny', 'always-allow', $4, $5)
 RETURNING `+interceptRuleCols, name, priority, pattern, createdBy, expiresAt)
 		r, err := scanInterceptRule(row)
 		out = r
