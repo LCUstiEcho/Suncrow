@@ -4,19 +4,19 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { CheckIcon, ChevronsUpDown, LayersIcon, Settings2Icon } from "lucide-react";
+import { CheckIcon, ChevronsUpDown, Settings2Icon } from "lucide-react";
 
 import { CompanyAvatar } from "@/components/company-avatar";
-import { Button } from "@/components/ui/button";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from "@/components/ui/command";
+  COMPANY_OPTION_ACTIVE_CLASS,
+  COMPANY_OPTION_CLASS,
+  COMPANY_OPTION_HOVER_CLASS,
+  CompanyCountBadge,
+  CompanyOptionAvatar,
+  CompanyScopeTile,
+} from "@/components/company-picker";
+import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { t } from "@/i18n";
@@ -92,9 +92,7 @@ export function CompanySwitcher() {
                   fallbackClassName="text-xs"
                 />
               ) : (
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-sidebar-border/60">
-                  <LayersIcon className="size-4" />
-                </div>
+                <CompanyScopeTile kind="all" size="lg" className="ring-sidebar-border/60" />
               )}
               <div className="grid min-w-0 flex-1 gap-0.5 text-left group-data-[collapsible=icon]:hidden">
                 <span className="truncate font-medium text-[13px] leading-tight">
@@ -105,7 +103,11 @@ export function CompanySwitcher() {
               <ChevronsUpDown className="ml-auto size-3.5 shrink-0 text-sidebar-foreground/45 transition-transform group-data-[collapsible=icon]:hidden group-data-[state=open]/company:rotate-180" />
             </SidebarMenuButton>
           </PopoverTrigger>
-          <PopoverContent className="w-72 overflow-hidden p-0 shadow-xl" align="start" sideOffset={6}>
+          <PopoverContent
+            className="w-72 overflow-hidden rounded-xl border border-border/60 p-0 shadow-xl sm:w-80"
+            align="start"
+            sideOffset={6}
+          >
             <Command>
               <CommandInput placeholder={t("Search company…")} />
               <CommandList className="max-h-80">
@@ -114,48 +116,52 @@ export function CompanySwitcher() {
                   <CommandItem
                     value="__all__ all companies"
                     onSelect={() => select(null)}
-                    className="gap-2.5 rounded-lg px-2 py-2"
+                    className={cn(
+                      COMPANY_OPTION_CLASS,
+                      COMPANY_OPTION_HOVER_CLASS,
+                      companyId === null && COMPANY_OPTION_ACTIVE_CLASS,
+                    )}
                   >
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-                      <LayersIcon className="size-3.5" />
-                    </span>
+                    <CompanyScopeTile kind="all" />
                     <span className="min-w-0 flex-1 truncate">{t("All companies")}</span>
-                    <CheckIcon className={cn("size-4", companyId === null ? "opacity-100" : "opacity-0")} />
+                    <CheckIcon className={cn("size-4 shrink-0", companyId === null ? "opacity-100" : "opacity-0")} />
                   </CommandItem>
                 </CommandGroup>
                 {companies.length > 0 ? (
-                  <>
-                    <CommandSeparator />
-                    <CommandGroup heading={t("Companies")}>
-                      {companies.map((company) => (
-                        <CommandItem
-                          key={company.id}
-                          value={`${company.name} ${company.id}`}
-                          onSelect={() => select(company.id, company.name)}
-                          className="gap-2.5 rounded-lg px-2 py-2"
-                        >
-                          <CompanyAvatar
-                            name={company.name}
-                            logo={company.logo_url ?? company.logo}
-                            shape="square"
-                            className="size-6"
-                            fallbackClassName="text-[10px]"
-                            imageClassName="p-0.5"
-                          />
-                          <span className="min-w-0 flex-1 truncate">{company.name}</span>
-                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
-                            {company.asset_count}
-                          </span>
-                          <CheckIcon className={cn("size-4", companyId === company.id ? "opacity-100" : "opacity-0")} />
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </>
+                  <CommandGroup
+                    className="mt-1 border-border/60 border-t pt-1 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:justify-between **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-[11px] **:[[cmdk-group-heading]]:text-muted-foreground/80 **:[[cmdk-group-heading]]:tracking-wide"
+                    heading={
+                      <span className="flex w-full items-center justify-between">
+                        <span>{t("Companies")}</span>
+                        <span className="font-normal text-muted-foreground/60 tabular-nums">{companies.length}</span>
+                      </span>
+                    }
+                  >
+                    {companies.map((company) => (
+                      <CommandItem
+                        key={company.id}
+                        value={`${company.name} ${company.id}`}
+                        onSelect={() => select(company.id, company.name)}
+                        className={cn(
+                          COMPANY_OPTION_CLASS,
+                          COMPANY_OPTION_HOVER_CLASS,
+                          companyId === company.id && COMPANY_OPTION_ACTIVE_CLASS,
+                        )}
+                      >
+                        <CompanyOptionAvatar company={company} />
+                        <span className="min-w-0 flex-1 truncate">{company.name}</span>
+                        <CompanyCountBadge count={company.asset_count} />
+                        <CheckIcon
+                          className={cn("size-4 shrink-0", companyId === company.id ? "opacity-100" : "opacity-0")}
+                        />
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
                 ) : null}
               </CommandList>
             </Command>
-            <div className="border-t p-2">
-              <Button variant="ghost" size="sm" className="w-full justify-start" asChild>
+            <div className="border-border/60 border-t p-1.5">
+              <Button variant="ghost" size="sm" className="w-full justify-start gap-2 font-normal text-[13px]" asChild>
                 <Link prefetch={false} href="/function/companies">
                   <Settings2Icon className="size-3.5" />
                   {t("Manage companies")}

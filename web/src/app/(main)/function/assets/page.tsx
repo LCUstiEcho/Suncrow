@@ -48,7 +48,12 @@ import { toast } from "sonner";
 
 import { AccessSessionList } from "@/components/access/access-session-list";
 import { AssetDslSearch } from "@/components/asset-dsl-search";
-import { CompanyAvatar } from "@/components/company-avatar";
+import {
+  COMPANY_OPTION_CLASS,
+  CompanyCountBadge,
+  CompanyOptionAvatar,
+  CompanyScopeTile,
+} from "@/components/company-picker";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import {
@@ -1447,22 +1452,11 @@ export default function AssetsPage() {
             aria-label={t("Filter by company")}
             leading={
               selectedCompanyFilter.kind === "company" && selectedCompanyFilter.company ? (
-                <CompanyAvatar
-                  name={selectedCompanyFilter.company.name}
-                  logo={selectedCompanyFilter.company.logo_url}
-                  shape="square"
-                  className="size-5"
-                  imageClassName="p-0"
-                  fallbackClassName="text-[9px]"
-                />
+                <CompanyOptionAvatar company={selectedCompanyFilter.company} compact />
               ) : selectedCompanyFilter.kind === "unassigned" ? (
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted/60 text-muted-foreground ring-1 ring-border/60 ring-inset">
-                  <InboxIcon className="size-3" />
-                </span>
+                <CompanyScopeTile kind="unassigned" size="sm" />
               ) : (
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted/60 text-muted-foreground ring-1 ring-border/60 ring-inset">
-                  <BuildingIcon className="size-3" />
-                </span>
+                <CompanyScopeTile kind="all" size="sm" />
               )
             }
           />
@@ -1470,7 +1464,7 @@ export default function AssetsPage() {
         <ComboboxContent
           anchor={companyFilterAnchorRef}
           align="end"
-          className="w-72 overflow-hidden rounded-xl border border-border/70 bg-popover/95 shadow-xl ring-border/60 backdrop-blur sm:w-80"
+          className="w-72 overflow-hidden rounded-xl border border-border/60 bg-popover p-0 shadow-xl sm:w-80"
         >
           <ComboboxEmpty>{t("No matching companies")}</ComboboxEmpty>
           <ComboboxList className="max-h-[min(20rem,var(--available-height))] p-1.5">
@@ -1492,48 +1486,20 @@ export default function AssetsPage() {
                     <ComboboxItem
                       key={option.id}
                       value={option}
-                      className="gap-2.5 rounded-lg py-1.5 pr-8 pl-1.5 text-[13px] data-highlighted:bg-primary/10 data-highlighted:text-foreground data-selected:bg-primary/[0.07] data-selected:font-medium"
+                      className={cn(
+                        COMPANY_OPTION_CLASS,
+                        "pr-8 data-highlighted:bg-primary/10 data-highlighted:text-foreground data-selected:bg-primary/[0.07] data-selected:font-medium",
+                      )}
                     >
                       {option.kind === "company" && option.company ? (
-                        <CompanyAvatar
-                          name={option.company.name}
-                          logo={option.company.logo_url}
-                          shape="square"
-                          className="size-6"
-                          imageClassName="p-0.5"
-                          fallbackClassName="text-[10px]"
-                        />
+                        <CompanyOptionAvatar company={option.company} />
                       ) : (
-                        <span
-                          className={cn(
-                            "flex size-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset",
-                            option.kind === "all"
-                              ? "bg-primary/10 text-primary ring-primary/15"
-                              : "bg-muted/60 text-muted-foreground ring-border/60",
-                          )}
-                        >
-                          {option.kind === "unassigned" ? (
-                            <InboxIcon className="size-3.5" />
-                          ) : (
-                            <BuildingIcon className="size-3.5" />
-                          )}
-                        </span>
+                        <CompanyScopeTile kind={option.kind === "unassigned" ? "unassigned" : "all"} />
                       )}
                       <span className="min-w-0 flex-1 truncate" title={option.label}>
                         {option.label}
                       </span>
-                      {option.kind === "company" && option.count != null && (
-                        <span
-                          className={cn(
-                            "ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[11px] tabular-nums ring-1 ring-border/50 ring-inset",
-                            (option.count ?? 0) > 0
-                              ? "bg-muted/60 text-foreground/80"
-                              : "bg-muted/30 text-muted-foreground/60",
-                          )}
-                        >
-                          {option.count ?? 0}
-                        </span>
-                      )}
+                      {option.kind === "company" && option.count != null && <CompanyCountBadge count={option.count} />}
                     </ComboboxItem>
                   )}
                 </ComboboxCollection>
