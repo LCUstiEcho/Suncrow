@@ -151,6 +151,61 @@ func TestRiskQueueCountsInactiveIndependentlyOfSelectedState(t *testing.T) {
 	}
 }
 
+func TestRiskQueueFiltersBySeverityKEVAndEPSS(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_filters"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	f := newRiskTriageFixture(t, d, "filters")
+	store := d.RiskCalendar()
+	ctx := context.Background()
+
+	if err := store.SetRiskCVEEPSS(ctx, f.cveID, 0.72, 0.95); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		filter RiskIntelQueueFilter
+		want   int
+	}{
+		{"severity match", RiskIntelQueueFilter{CompanyID: f.companyID, Severity: "high"}, 1},
+		{"severity mismatch", RiskIntelQueueFilter{CompanyID: f.companyID, Severity: "critical"}, 0},
+		{"kev only", RiskIntelQueueFilter{CompanyID: f.companyID, KEVOnly: true}, 1},
+		{"epss above threshold", RiskIntelQueueFilter{CompanyID: f.companyID, MinEPSS: 0.5}, 1},
+		{"epss below threshold", RiskIntelQueueFilter{CompanyID: f.companyID, MinEPSS: 0.9}, 0},
+	}
+	for _, tc := range cases {
+		page, err := store.ListQueue(ctx, tc.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if page.Total != tc.want {
+			t.Fatalf("%s: total=%d want %d", tc.name, page.Total, tc.want)
+		}
+		if tc.want == 1 && (len(page.Items) != 1 || !page.Items[0].EPSSScored ||
+			page.Items[0].EPSS < 0.71 || page.Items[0].EPSS > 0.73 || page.Items[0].Severity != "high") {
+			t.Fatalf("%s: item = %+v", tc.name, page.Items)
+		}
+	}
+
+	unscored := fmt.Sprintf("CVE-2099-unscored-%d", time.Now().UnixNano())
+	if err := store.UpsertRiskCVE(ctx, RiskCVEWrite{
+		CVEID: unscored, Title: "Unscored KEV entry", Product: "Gateway",
+		KEVAddedAt: time.Now().UTC().Format("2006-01-02"), Source: "kev",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM risk_intel_cves WHERE cve_id=$1`, unscored) })
+	ids, err := store.RiskIntelKEVNeedsCVSS(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != unscored {
+		t.Fatalf("KEV enrichment candidates = %v, want [%s]", ids, unscored)
+	}
+}
+
 func TestRiskEvidenceAndFindingLinksAreExplicitAndIdempotent(t *testing.T) {
 	d, err := Open(scratchDSN(t, "risk_links"))
 	if err != nil {

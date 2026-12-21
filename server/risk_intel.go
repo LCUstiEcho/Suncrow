@@ -26,6 +26,8 @@ const (
 	riskIntelStartup   = 25 * time.Second
 	riskIntelHTTPTime  = 60 * time.Second
 	nvdPageSize        = 2000
+	nvdDetailBatchSize = 100
+	nvdEnrichLimit     = 1000
 	epssChunk          = 100
 	riskMatcherVersion = "risk-matcher-v2"
 )
@@ -146,6 +148,43 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 				continue
 			}
 			touched[v.CVEID] = riskCVEMatch{Vendor: v.Vendor, Product: v.Product, CPEs: v.CPEs}
+		}
+	}
+
+	// CISA KEV carries no CVSS or severity. Older KEV entries therefore never
+	// receive a score unless we look them up in NVD explicitly; without this
+	// pass every historic KEV match shows an unknown severity and CVSS 0.
+	if enrichIDs, err := store.RiskIntelKEVNeedsCVSS(ctx, nvdEnrichLimit); err != nil {
+		record(&nvdProblem, "NVD enrichment candidates: "+err.Error())
+	} else if len(enrichIDs) > 0 {
+		enriched, err := fetchNVDByCVEIDs(ctx, enrichIDs)
+		if err != nil {
+			record(&nvdProblem, "NVD enrichment: "+err.Error())
+		}
+		for _, v := range enriched {
+			if v.CVSS <= 0 && v.Severity == "" {
+				continue
+			}
+			if err := store.UpsertRiskCVE(ctx, db.RiskCVEWrite{
+				CVEID: v.CVEID, Severity: v.Severity, CVSS: v.CVSS,
+				DisclosedAt: v.Published, CPEs: v.CPEs, Source: "nvd",
+			}); err != nil {
+				record(&nvdProblem, "NVD enrichment upsert: "+err.Error())
+				continue
+			}
+			prev := touched[v.CVEID]
+			vendor := prev.Vendor
+			if vendor == "" {
+				vendor = v.Vendor
+			}
+			product := prev.Product
+			if product == "" {
+				product = v.Product
+			}
+			touched[v.CVEID] = riskCVEMatch{
+				Vendor: vendor, Product: product,
+				CPEs: uniqueStrings(append(append([]string{}, prev.CPEs...), v.CPEs...)),
+			}
 		}
 	}
 
@@ -327,11 +366,7 @@ func fetchNVD(ctx context.Context, store *db.RiskCalendarStore) ([]nvdEntry, err
 	}
 	end := time.Now().UTC()
 	const layout = "2006-01-02T15:04:05.000"
-	key := strings.TrimSpace(os.Getenv("SUNCROW_NVD_API_KEY"))
-	header := map[string]string{}
-	if key != "" {
-		header["apiKey"] = key
-	}
+	header := nvdRequestHeader()
 
 	var out []nvdEntry
 	for startIndex := 0; ; {
@@ -344,75 +379,17 @@ func fetchNVD(ctx context.Context, store *db.RiskCalendarStore) ([]nvdEntry, err
 		if err != nil {
 			return nil, err
 		}
-		var feed struct {
-			TotalResults    int `json:"totalResults"`
-			Vulnerabilities []struct {
-				CVE struct {
-					ID           string `json:"id"`
-					Published    string `json:"published"`
-					Descriptions []struct {
-						Lang  string `json:"lang"`
-						Value string `json:"value"`
-					} `json:"descriptions"`
-					Metrics struct {
-						V31 []nvdMetric `json:"cvssMetricV31"`
-						V30 []nvdMetric `json:"cvssMetricV30"`
-					} `json:"metrics"`
-					Configurations []struct {
-						Nodes []struct {
-							CpeMatch []struct {
-								Criteria   string `json:"criteria"`
-								Vulnerable bool   `json:"vulnerable"`
-							} `json:"cpeMatch"`
-						} `json:"nodes"`
-					} `json:"configurations"`
-				} `json:"cve"`
-			} `json:"vulnerabilities"`
-		}
-		if err := json.Unmarshal(body, &feed); err != nil {
+		entries, total, err := parseNVDFeed(body)
+		if err != nil {
 			return nil, err
 		}
-		for _, item := range feed.Vulnerabilities {
-			e := nvdEntry{CVEID: item.CVE.ID, Published: normalizeDate(item.CVE.Published)}
-			for _, d := range item.CVE.Descriptions {
-				if d.Lang == "en" {
-					e.Description = strings.TrimSpace(d.Value)
-					break
-				}
-			}
-			e.Title = truncateText(e.Description, 160)
-			metrics := item.CVE.Metrics.V31
-			if len(metrics) == 0 {
-				metrics = item.CVE.Metrics.V30
-			}
-			if len(metrics) > 0 {
-				e.CVSS = metrics[0].CVSSData.BaseScore
-				e.Severity = strings.ToLower(metrics[0].CVSSData.BaseSeverity)
-			}
-			if e.Severity == "" && e.CVSS > 0 {
-				e.Severity = severityFromScore(e.CVSS)
-			}
-			for _, cfg := range item.CVE.Configurations {
-				for _, node := range cfg.Nodes {
-					for _, m := range node.CpeMatch {
-						if m.Vulnerable && strings.HasPrefix(m.Criteria, "cpe:") {
-							e.CPEs = append(e.CPEs, m.Criteria)
-						}
-					}
-				}
-			}
-			e.CPEs = uniqueStrings(e.CPEs)
-			if e.Vendor == "" && len(e.CPEs) > 0 {
-				e.Vendor, e.Product = cpeVendorProduct(e.CPEs[0])
-			}
-			out = append(out, e)
-		}
+		out = append(out, entries...)
 		startIndex += nvdPageSize
-		if startIndex >= feed.TotalResults || len(feed.Vulnerabilities) == 0 {
+		if startIndex >= total || len(entries) == 0 {
 			break
 		}
 		sleep := 6 * time.Second
-		if key != "" {
+		if len(header) > 0 {
 			sleep = 700 * time.Millisecond
 		}
 		select {
@@ -424,11 +401,143 @@ func fetchNVD(ctx context.Context, store *db.RiskCalendarStore) ([]nvdEntry, err
 	return out, nil
 }
 
+// fetchNVDByCVEIDs looks up specific CVE records (up to nvdDetailBatchSize per
+// request) so KEV entries can receive CVSS, severity and CPEs from NVD.
+func fetchNVDByCVEIDs(ctx context.Context, ids []string) ([]nvdEntry, error) {
+	base := envURL("SUNCROW_NVD_FEED_URL", "https://services.nvd.nist.gov/rest/json/cves/2.0")
+	header := nvdRequestHeader()
+	var out []nvdEntry
+	for start := 0; start < len(ids); start += nvdDetailBatchSize {
+		end := start + nvdDetailBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		q := url.Values{}
+		q.Set("cveIds", strings.Join(ids[start:end], ","))
+		body, err := riskHTTPGet(ctx, base+"?"+q.Encode(), header)
+		if err != nil {
+			return out, err
+		}
+		entries, _, err := parseNVDFeed(body)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, entries...)
+		if end < len(ids) {
+			sleep := 6 * time.Second
+			if len(header) > 0 {
+				sleep = 700 * time.Millisecond
+			}
+			select {
+			case <-ctx.Done():
+				return out, ctx.Err()
+			case <-time.After(sleep):
+			}
+		}
+	}
+	return out, nil
+}
+
+type nvdResponse struct {
+	TotalResults    int `json:"totalResults"`
+	Vulnerabilities []struct {
+		CVE nvdCVE `json:"cve"`
+	} `json:"vulnerabilities"`
+}
+
+type nvdCVE struct {
+	ID           string `json:"id"`
+	Published    string `json:"published"`
+	Descriptions []struct {
+		Lang  string `json:"lang"`
+		Value string `json:"value"`
+	} `json:"descriptions"`
+	Metrics struct {
+		V40 []nvdMetric   `json:"cvssMetricV40"`
+		V31 []nvdMetric   `json:"cvssMetricV31"`
+		V30 []nvdMetric   `json:"cvssMetricV30"`
+		V2  []nvdMetricV2 `json:"cvssMetricV2"`
+	} `json:"metrics"`
+	Configurations []struct {
+		Nodes []struct {
+			CpeMatch []struct {
+				Criteria   string `json:"criteria"`
+				Vulnerable bool   `json:"vulnerable"`
+			} `json:"cpeMatch"`
+		} `json:"nodes"`
+	} `json:"configurations"`
+}
+
 type nvdMetric struct {
 	CVSSData struct {
 		BaseScore    float64 `json:"baseScore"`
 		BaseSeverity string  `json:"baseSeverity"`
 	} `json:"cvssData"`
+}
+
+type nvdMetricV2 struct {
+	CVSSData struct {
+		BaseScore float64 `json:"baseScore"`
+	} `json:"cvssData"`
+	BaseSeverity string `json:"baseSeverity"`
+}
+
+func nvdRequestHeader() map[string]string {
+	header := map[string]string{}
+	if key := strings.TrimSpace(os.Getenv("SUNCROW_NVD_API_KEY")); key != "" {
+		header["apiKey"] = key
+	}
+	return header
+}
+
+func parseNVDFeed(body []byte) ([]nvdEntry, int, error) {
+	var feed nvdResponse
+	if err := json.Unmarshal(body, &feed); err != nil {
+		return nil, 0, err
+	}
+	out := make([]nvdEntry, 0, len(feed.Vulnerabilities))
+	for _, item := range feed.Vulnerabilities {
+		e := nvdEntry{CVEID: item.CVE.ID, Published: normalizeDate(item.CVE.Published)}
+		for _, d := range item.CVE.Descriptions {
+			if d.Lang == "en" {
+				e.Description = strings.TrimSpace(d.Value)
+				break
+			}
+		}
+		e.Title = truncateText(e.Description, 160)
+		switch {
+		case len(item.CVE.Metrics.V31) > 0:
+			e.CVSS = item.CVE.Metrics.V31[0].CVSSData.BaseScore
+			e.Severity = strings.ToLower(item.CVE.Metrics.V31[0].CVSSData.BaseSeverity)
+		case len(item.CVE.Metrics.V30) > 0:
+			e.CVSS = item.CVE.Metrics.V30[0].CVSSData.BaseScore
+			e.Severity = strings.ToLower(item.CVE.Metrics.V30[0].CVSSData.BaseSeverity)
+		case len(item.CVE.Metrics.V40) > 0:
+			e.CVSS = item.CVE.Metrics.V40[0].CVSSData.BaseScore
+			e.Severity = strings.ToLower(item.CVE.Metrics.V40[0].CVSSData.BaseSeverity)
+		case len(item.CVE.Metrics.V2) > 0:
+			e.CVSS = item.CVE.Metrics.V2[0].CVSSData.BaseScore
+			e.Severity = strings.ToLower(item.CVE.Metrics.V2[0].BaseSeverity)
+		}
+		if e.Severity == "" && e.CVSS > 0 {
+			e.Severity = severityFromScore(e.CVSS)
+		}
+		for _, cfg := range item.CVE.Configurations {
+			for _, node := range cfg.Nodes {
+				for _, m := range node.CpeMatch {
+					if m.Vulnerable && strings.HasPrefix(m.Criteria, "cpe:") {
+						e.CPEs = append(e.CPEs, m.Criteria)
+					}
+				}
+			}
+		}
+		e.CPEs = uniqueStrings(e.CPEs)
+		if e.Vendor == "" && len(e.CPEs) > 0 {
+			e.Vendor, e.Product = cpeVendorProduct(e.CPEs[0])
+		}
+		out = append(out, e)
+	}
+	return out, feed.TotalResults, nil
 }
 
 func syncEPSS(ctx context.Context, store *db.RiskCalendarStore) error {

@@ -28,6 +28,20 @@ const STATE_TONE: Record<string, string> = {
   closed: "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
 };
 
+const SEVERITY_TONE: Record<string, string> = {
+  critical: "border-rose-500/50 bg-rose-500/10 text-rose-500",
+  high: "border-orange-500/50 bg-orange-500/10 text-orange-500",
+  medium: "border-amber-500/50 bg-amber-500/10 text-amber-500",
+  low: "border-sky-500/50 bg-sky-500/10 text-sky-500",
+};
+
+const SEVERITY_LABEL: Record<string, string> = {
+  critical: t("Critical"),
+  high: t("High"),
+  medium: t("Medium"),
+  low: t("Low"),
+};
+
 function stateLabel(state: string): string {
   if (state === "pending_review") return t("Pending review");
   if (state === "in_review") return t("In review");
@@ -103,6 +117,15 @@ export function AssetRiskIntelSection({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono font-semibold text-xs">{item.cve_id}</span>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "h-4 px-1 text-[9px]",
+                      SEVERITY_TONE[item.severity] ?? "border-border bg-muted/40 text-muted-foreground",
+                    )}
+                  >
+                    {SEVERITY_LABEL[item.severity] ?? t("unknown")}
+                  </Badge>
                   {item.kev ? (
                     <Badge variant="outline" className="h-4 border-rose-500/40 px-1 text-[9px] text-rose-500">
                       KEV
@@ -113,6 +136,14 @@ export function AssetRiskIntelSection({
                   </Badge>
                 </div>
                 <p className="mt-1 truncate text-[11px] text-muted-foreground">{item.title}</p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+                  {item.cvss > 0 ? <span>{t("CVSS {score}", { score: item.cvss.toFixed(1) })}</span> : null}
+                  <span>
+                    {item.epss_scored
+                      ? t("EPSS {percent}%", { percent: (item.epss * 100).toFixed(1) })
+                      : t("EPSS not scored")}
+                  </span>
+                </p>
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
                   {EVIDENCE_LABEL[item.evidence_level] ?? item.evidence_level}
                   {item.linked_finding_count > 0

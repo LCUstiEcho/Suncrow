@@ -482,6 +482,37 @@ LIMIT $1`, limit)
 	return out, rows.Err()
 }
 
+// RiskIntelKEVNeedsCVSS returns KEV entries that still lack a CVSS score or
+// severity. The CISA KEV feed carries neither, so without an NVD lookup older
+// KEV entries would stay at CVSS 0 and hide their real severity from the queue.
+// CVEs with an active asset match are enriched first.
+func (s *RiskCalendarStore) RiskIntelKEVNeedsCVSS(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		return []string{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT c.cve_id FROM risk_intel_cves c
+WHERE c.kev_added_at IS NOT NULL
+  AND (c.cvss <= 0 OR COALESCE(c.severity, '') = '')
+ORDER BY EXISTS (
+  SELECT 1 FROM risk_intel_matches m WHERE m.cve_id = c.cve_id AND m.active
+) DESC, c.kev_added_at DESC NULLS LAST, c.cve_id
+LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // RiskIntelRecentForMatch returns recent disclosures plus every KEV entry so a
 // newly ingested asset can still be matched to intelligence collected earlier.
 func (s *RiskCalendarStore) RiskIntelRecentForMatch(ctx context.Context, since time.Time, limit int) ([]RiskCVEFingerprint, error) {

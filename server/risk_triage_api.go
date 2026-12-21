@@ -64,6 +64,34 @@ func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
 		ReviewVerdict: strings.TrimSpace(q.Get("review_verdict")),
 		ReviewStatus:  strings.TrimSpace(q.Get("review_status")),
 	}
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("severity"))); raw != "" {
+		switch raw {
+		case "critical", "high", "medium", "low":
+			filter.Severity = raw
+		default:
+			writeErr(w, http.StatusBadRequest, "severity must be critical, high, medium or low")
+			return
+		}
+	}
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("kev"))); raw != "" {
+		switch raw {
+		case "1", "true":
+			filter.KEVOnly = true
+		case "0", "false":
+			filter.KEVOnly = false
+		default:
+			writeErr(w, http.StatusBadRequest, "kev must be true or false")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("min_epss")); raw != "" {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || value < 0 || value > 1 {
+			writeErr(w, http.StatusBadRequest, "min_epss must be between 0 and 1")
+			return
+		}
+		filter.MinEPSS = value
+	}
 	if raw := strings.TrimSpace(q.Get("company_id")); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || value < 0 {

@@ -235,3 +235,26 @@ func TestTruncateTextKeepsValidUTF8(t *testing.T) {
 		t.Fatalf("truncateText cut runes incorrectly: %q", got)
 	}
 }
+
+func TestParseNVDFeedReadsCVSSv31AndV2Fallback(t *testing.T) {
+	body := []byte(`{"totalResults":2,"vulnerabilities":[
+		{"cve":{"id":"CVE-2024-0001","published":"2024-01-02T03:04:05.000","descriptions":[{"lang":"en","value":"Example bug"}],"metrics":{"cvssMetricV31":[{"cvssData":{"baseScore":9.8,"baseSeverity":"CRITICAL"}}]},"configurations":[{"nodes":[{"cpeMatch":[{"criteria":"cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*","vulnerable":true}]}]}]}},
+		{"cve":{"id":"CVE-2017-0144","published":"2017-03-14T00:00:00.000","descriptions":[{"lang":"en","value":"Legacy bug"}],"metrics":{"cvssMetricV2":[{"cvssData":{"baseScore":9.3},"baseSeverity":"HIGH"}]}}}
+	]}`)
+	entries, total, err := parseNVDFeed(body)
+	if err != nil {
+		t.Fatalf("parseNVDFeed error: %v", err)
+	}
+	if total != 2 || len(entries) != 2 {
+		t.Fatalf("parseNVDFeed total=%d entries=%d, want 2/2", total, len(entries))
+	}
+	if entries[0].CVSS != 9.8 || entries[0].Severity != "critical" {
+		t.Fatalf("v3.1 score = %v/%q, want 9.8/critical", entries[0].CVSS, entries[0].Severity)
+	}
+	if entries[0].Vendor != "acme" || entries[0].Product != "widget" || len(entries[0].CPEs) != 1 {
+		t.Fatalf("v3.1 CPE fields = %q/%q/%v", entries[0].Vendor, entries[0].Product, entries[0].CPEs)
+	}
+	if entries[1].CVSS != 9.3 || entries[1].Severity != "high" {
+		t.Fatalf("v2 fallback score = %v/%q, want 9.3/high", entries[1].CVSS, entries[1].Severity)
+	}
+}

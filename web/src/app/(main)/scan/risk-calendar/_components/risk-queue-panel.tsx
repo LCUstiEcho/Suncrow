@@ -94,6 +94,25 @@ const EXPLOIT_LABEL: Record<RiskExploitabilityState, string> = {
   failed: t("Verification failed"),
 };
 
+const SEVERITY_LABEL: Record<string, string> = {
+  critical: t("Critical"),
+  high: t("High"),
+  medium: t("Medium"),
+  low: t("Low"),
+};
+
+const SEVERITY_TONE: Record<string, string> = {
+  critical: "border-rose-500/50 bg-rose-500/10 text-rose-500",
+  high: "border-orange-500/50 bg-orange-500/10 text-orange-500",
+  medium: "border-amber-500/50 bg-amber-500/10 text-amber-500",
+  low: "border-sky-500/50 bg-sky-500/10 text-sky-500",
+};
+
+const EXPLOIT_FILTER_MIN_EPSS: Record<string, number> = {
+  epss10: 0.1,
+  epss50: 0.5,
+};
+
 const STATE_TABS: Array<{ value: RiskTriageState | "all" | "inactive"; label: string }> = [
   { value: "pending_review", label: t("Pending review") },
   { value: "in_review", label: t("In review") },
@@ -251,6 +270,18 @@ function stateTone(state: RiskTriageState): string {
   }
 }
 
+function severityText(severity: string): string {
+  return SEVERITY_LABEL[severity] ?? t("unknown");
+}
+
+function severityTone(severity: string): string {
+  return SEVERITY_TONE[severity] ?? "border-border bg-muted/40 text-muted-foreground";
+}
+
+function epssText(epss: number, scored: boolean): string {
+  return scored ? t("EPSS {percent}%", { percent: (epss * 100).toFixed(1) }) : t("EPSS not scored");
+}
+
 function assetLabel(item: RiskIntelQueueItem): string {
   if (item.asset_name) return item.asset_name;
   if (item.asset_url) return item.asset_url;
@@ -292,6 +323,8 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   ]);
   const [reviewStatus, setReviewStatus] = React.useState("all");
   const [query, setQuery] = React.useState("");
+  const [severity, setSeverity] = React.useState("all");
+  const [exploitScore, setExploitScore] = React.useState("all");
   const [page, setPage] = React.useState<RiskIntelQueuePage | null>(null);
   const [summary, setSummary] = React.useState<RiskReviewSummary | null>(null);
   const [reviewBusy, setReviewBusy] = React.useState(false);
@@ -333,6 +366,9 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         companyId,
         state: state === "all" ? "" : state,
         evidence: evidence === "all" ? "" : evidence,
+        severity: severity === "all" ? "" : severity,
+        kevOnly: exploitScore === "kev" ? true : undefined,
+        minEpss: EXPLOIT_FILTER_MIN_EPSS[exploitScore],
         linked: linked === "all" ? undefined : linked === "linked",
         reviewVerdict: reviewVerdict === "all" ? "" : reviewVerdict,
         reviewStatus: reviewStatus === "all" ? "" : reviewStatus,
@@ -352,7 +388,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     } finally {
       setLoading(false);
     }
-  }, [companyId, evidence, linked, query, reviewStatus, reviewVerdict, state]);
+  }, [companyId, evidence, exploitScore, linked, query, reviewStatus, reviewVerdict, severity, state]);
 
   React.useEffect(() => {
     void reloadTick;
@@ -888,6 +924,29 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               className="h-8 pl-8 text-xs"
             />
           </div>
+          <Select value={severity} onValueChange={setSeverity}>
+            <SelectTrigger className="h-8 w-28 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Severity")}</SelectItem>
+              <SelectItem value="critical">{t("Critical")}</SelectItem>
+              <SelectItem value="high">{t("High")}</SelectItem>
+              <SelectItem value="medium">{t("Medium")}</SelectItem>
+              <SelectItem value="low">{t("Low")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={exploitScore} onValueChange={setExploitScore}>
+            <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Exploitability")}</SelectItem>
+              <SelectItem value="kev">{t("KEV")}</SelectItem>
+              <SelectItem value="epss10">{t("EPSS {percent}%", { percent: 10 })}+</SelectItem>
+              <SelectItem value="epss50">{t("EPSS {percent}%", { percent: 50 })}+</SelectItem>
+            </SelectContent>
+          </Select>
           <Select value={evidence} onValueChange={setEvidence}>
             <SelectTrigger className="h-8 w-40 text-xs">
               <SelectValue />
@@ -1041,8 +1100,9 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-[minmax(220px,1.2fr)_minmax(180px,1fr)_140px_130px_90px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+        <div className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_80px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
           <span>{t("CVE / intelligence")}</span>
+          <span>{t("Risk")}</span>
           <span>{t("Affected asset")}</span>
           <span>{t("Evidence")}</span>
           <span>{t("Disposition")}</span>
@@ -1060,10 +1120,10 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             page.items.map((item) => (
               <div
                 key={item.id}
-                className="grid grid-cols-[minmax(220px,1.2fr)_minmax(180px,1fr)_140px_130px_90px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
+                className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_80px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
               >
                 <button type="button" className="min-w-0 text-left" onClick={() => void openDetail(item.id)}>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-semibold">{item.cve_id}</span>
                     {!item.active ? (
                       <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
@@ -1104,6 +1164,22 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{item.title}</div>
                 </button>
+                <div className="min-w-0 space-y-0.5">
+                  <Badge variant="outline" className={cn("h-4 w-fit px-1 text-[9px]", severityTone(item.severity))}>
+                    {severityText(item.severity)}
+                  </Badge>
+                  <div className="text-[10px] tabular-nums text-muted-foreground">
+                    {item.cvss > 0 ? t("CVSS {score}", { score: item.cvss.toFixed(1) }) : "—"}
+                  </div>
+                  <div
+                    className={cn(
+                      "truncate text-[10px] tabular-nums",
+                      item.epss_scored && item.epss >= 0.5 ? "text-rose-500" : "text-muted-foreground",
+                    )}
+                  >
+                    {epssText(item.epss, item.epss_scored)}
+                  </div>
+                </div>
                 <Link href={`/function/assets?plane=${item.plane}&ref=${item.asset_ref_id}`} className="group min-w-0">
                   <div className="truncate font-medium group-hover:text-primary">{assetLabel(item)}</div>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -1363,6 +1439,9 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <DialogHeader>
                 <DialogTitle className="flex flex-wrap items-center gap-2">
                   <span className="font-mono">{detail.match.cve_id}</span>
+                  <Badge variant="outline" className={severityTone(detail.match.severity)}>
+                    {severityText(detail.match.severity)}
+                  </Badge>
                   <Badge variant="outline">{TRIAGE_LABEL[detail.match.triage_state]}</Badge>
                   {detail.match.kev ? (
                     <Badge variant="outline" className="border-rose-500/40 text-rose-500">
@@ -1422,6 +1501,39 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   ) : null}
                 </Card>
               </div>
+
+              <Card className="space-y-2 p-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <ShieldAlertIcon className="size-3.5 text-rose-500" />
+                  {t("Risk overview")}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <Badge variant="outline" className={cn("h-6 px-2", severityTone(detail.match.severity))}>
+                    {severityText(detail.match.severity)}
+                  </Badge>
+                  <span className="rounded-md border px-2 py-1 tabular-nums">
+                    {detail.match.cvss > 0 ? t("CVSS {score}", { score: detail.match.cvss.toFixed(1) }) : "—"}
+                  </span>
+                  <span
+                    className={cn(
+                      "rounded-md border px-2 py-1 tabular-nums",
+                      detail.match.epss_scored && detail.match.epss >= 0.5 ? "border-rose-500/40 text-rose-500" : "",
+                    )}
+                  >
+                    {epssText(detail.match.epss, detail.match.epss_scored)}
+                  </span>
+                  {detail.match.kev ? (
+                    <Badge variant="outline" className="h-6 border-rose-500/40 px-2 text-rose-500">
+                      KEV
+                    </Badge>
+                  ) : null}
+                  {detail.match.kev_due_at ? (
+                    <span className="text-muted-foreground">
+                      {t("KEV due {date}", { date: detail.match.kev_due_at })}
+                    </span>
+                  ) : null}
+                </div>
+              </Card>
 
               <Card className="space-y-3 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

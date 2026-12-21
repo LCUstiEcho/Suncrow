@@ -24,6 +24,9 @@ type RiskIntelQueueFilter struct {
 	State         string
 	Evidence      string
 	Exploit       string
+	Severity      string
+	KEVOnly       bool
+	MinEPSS       float64
 	Query         string
 	ReviewVerdict string
 	ReviewStatus  string
@@ -45,6 +48,7 @@ type RiskIntelQueueItem struct {
 	CVSS                float64          `json:"cvss"`
 	EPSS                float64          `json:"epss"`
 	EPSSPercentile      float64          `json:"epss_percentile"`
+	EPSSScored          bool             `json:"epss_scored"`
 	KEV                 bool             `json:"kev"`
 	KEVDueAt            string           `json:"kev_due_at,omitempty"`
 	EvidenceLevel       string           `json:"evidence_level"`
@@ -179,7 +183,7 @@ func validRiskExploitabilityState(state string) bool {
 
 const riskQueueSelect = `
 SELECT m.id, m.cve_id, c.title, c.description, c.vendor, c.product,
-       c.severity, c.cvss, c.epss, c.epss_percentile,
+       c.severity, c.cvss, c.epss, c.epss_percentile, c.epss_scored,
        c.kev_added_at IS NOT NULL, COALESCE(c.kev_due_at::text, ''),
        m.evidence_level, m.exploitability_state, m.triage_state, m.revision,
        array_to_json(m.match_reasons)::text, m.matcher_version, m.active,
@@ -209,7 +213,7 @@ func scanRiskQueueRows(rows *sql.Rows) ([]RiskIntelQueueItem, error) {
 		var matchReasons string
 		if err := rows.Scan(
 			&item.ID, &item.CVEID, &item.Title, &item.Description, &item.Vendor, &item.Product,
-			&item.Severity, &item.CVSS, &item.EPSS, &item.EPSSPercentile,
+			&item.Severity, &item.CVSS, &item.EPSS, &item.EPSSPercentile, &item.EPSSScored,
 			&item.KEV, &item.KEVDueAt, &item.EvidenceLevel, &item.ExploitabilityState,
 			&item.TriageState, &item.Revision, &matchReasons, &item.MatcherVersion,
 			&item.Active, &item.FirstMatchedAt, &item.LastMatchedAt, &item.ClearedAt,
@@ -260,6 +264,15 @@ func riskQueueWhere(filter RiskIntelQueueFilter, includeState bool) (string, []a
 	}
 	if filter.Exploit != "" {
 		add(filter.Exploit, "m.exploitability_state=$%d")
+	}
+	if filter.Severity != "" {
+		add(filter.Severity, "c.severity=$%d")
+	}
+	if filter.KEVOnly {
+		conds = append(conds, "c.kev_added_at IS NOT NULL")
+	}
+	if filter.MinEPSS > 0 {
+		add(filter.MinEPSS, "c.epss_scored AND c.epss >= $%d")
 	}
 	if filter.Query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(filter.Query)
@@ -328,7 +341,7 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+where, args...).Scan(&page.T
 	}
 	queryArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 	rows, err := s.db.QueryContext(ctx, riskQueueSelect+where+
-		fmt.Sprintf(" ORDER BY CASE m.triage_state WHEN 'in_review' THEN 0 WHEN 'pending_review' THEN 1 ELSE 2 END, c.kev_added_at IS NULL, c.cvss DESC, m.id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), queryArgs...)
+		fmt.Sprintf(" ORDER BY CASE m.triage_state WHEN 'in_review' THEN 0 WHEN 'pending_review' THEN 1 ELSE 2 END, c.kev_added_at IS NULL, c.epss DESC, c.cvss DESC, m.id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), queryArgs...)
 	if err != nil {
 		return nil, err
 	}

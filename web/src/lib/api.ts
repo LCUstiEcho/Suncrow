@@ -3621,6 +3621,9 @@ export const api = {
       state?: string;
       evidence?: string;
       exploitability?: string;
+      severity?: string;
+      kevOnly?: boolean;
+      minEpss?: number;
       query?: string;
       linked?: boolean;
       reviewVerdict?: string;
@@ -3635,6 +3638,9 @@ export const api = {
     if (params.state) q.set("state", params.state);
     if (params.evidence) q.set("evidence", params.evidence);
     if (params.exploitability) q.set("exploitability", params.exploitability);
+    if (params.severity) q.set("severity", params.severity);
+    if (params.kevOnly) q.set("kev", "true");
+    if (params.minEpss !== undefined) q.set("min_epss", String(params.minEpss));
     if (params.query) q.set("q", params.query);
     if (params.linked !== undefined) q.set("linked", params.linked ? "true" : "false");
     if (params.reviewVerdict) q.set("review_verdict", params.reviewVerdict);
