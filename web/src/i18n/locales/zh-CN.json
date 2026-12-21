@@ -6358,5 +6358,9 @@
   "AI review is disabled in system settings.": "AI 复核已在系统设置中关闭。",
   "Select a snapshot": "选择一个快照",
   "No matching methods": "没有匹配的方法",
-  "No matching engines": "没有匹配的引擎"
+  "No matching engines": "没有匹配的引擎",
+  "Risk level": "风险等级",
+  "Risk distribution": "风险分布",
+  "All risk levels": "全部风险等级",
+  "How damaging the matched operation would be if it ran; independent of the policy.": "表示命中操作实际执行时的危害程度，与拦截策略（阻止 / 审批 / 允许）无关。"
 }

@@ -437,6 +437,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV16(); err != nil {
 		return fmt.Errorf("seed intercept rules v16: %w", err)
 	}
+	if err := d.backfillInterceptRiskLevels(); err != nil {
+		return fmt.Errorf("backfill intercept risk levels: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}

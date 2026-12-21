@@ -6358,5 +6358,9 @@
   "AI review is disabled in system settings.": "A revisão de IA está desativada nas configurações do sistema.",
   "Select a snapshot": "Selecione um snapshot",
   "No matching methods": "Nenhum método correspondente",
-  "No matching engines": "Nenhum mecanismo correspondente"
+  "No matching engines": "Nenhum mecanismo correspondente",
+  "Risk level": "Nível de risco",
+  "Risk distribution": "Distribuição de risco",
+  "All risk levels": "Todos os níveis de risco",
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Gravidade da operação correspondente se ela fosse executada; independente da política de interceptação."
 }

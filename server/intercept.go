@@ -150,7 +150,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
+	rule, err := pg.CreateInterceptRule(req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -178,7 +178,7 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	rule, err := pg.UpdateInterceptRule(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
+	rule, err := pg.UpdateInterceptRule(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -585,7 +585,7 @@ func (s *Server) interceptAlwaysAllow(w http.ResponseWriter, r *http.Request) {
 	}
 	// Timeout fields take the rule form's defaults.
 	rule, err := pg.CreateInterceptRule("always-allow: "+strings.Join(prefix, " "), "tool_input", "argv", string(pattern),
-		"allow", "", alwaysAllowPriority, true, true, 60, "deny")
+		"allow", "", "medium", alwaysAllowPriority, true, true, 60, "deny")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -827,6 +827,7 @@ type interceptRuleReq struct {
 	MatchType      string `json:"match_type"`
 	Pattern        string `json:"pattern"`
 	Action         string `json:"action"`
+	RiskLevel      string `json:"risk_level"`
 	Message        string `json:"message"`
 	TimeoutEnabled bool   `json:"timeout_enabled"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
@@ -871,6 +872,11 @@ func validateInterceptRuleReq(req interceptRuleReq) error {
 	case "allow", "deny", "ask":
 	default:
 		return fmt.Errorf("action must be allow, deny or ask")
+	}
+	switch req.RiskLevel {
+	case "", "low", "medium", "high", "critical":
+	default:
+		return fmt.Errorf("risk_level must be low, medium, high or critical")
 	}
 	if req.MatchType == "regex" {
 		if _, err := regexp.Compile(req.Pattern); err != nil {

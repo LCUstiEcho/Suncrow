@@ -409,7 +409,7 @@ func TestTargetGateSeamAllowsWithoutDBWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	const sentinel = "SUNCROW_TARGET_SEAM_PROBE"
-	rule, err := f.m.pg.CreateInterceptRule("target seam probe", "tool_input", "string", sentinel, "deny", "", 1000000, true, false, 0, "deny")
+	rule, err := f.m.pg.CreateInterceptRule("target seam probe", "tool_input", "string", sentinel, "deny", "", "medium", 1000000, true, false, 0, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}

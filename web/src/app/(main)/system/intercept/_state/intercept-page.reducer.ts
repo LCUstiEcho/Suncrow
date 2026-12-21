@@ -8,7 +8,9 @@ import {
 } from "@/lib/reducers/request";
 import { selectionReducer } from "@/lib/reducers/selection";
 import { mergePatch, setSlice } from "@/lib/reducers/slice";
-import type { InterceptAction, InterceptRule, Tool } from "@/lib/types";
+import type { InterceptAction, InterceptRiskLevel, InterceptRule, Tool } from "@/lib/types";
+
+import { ruleRiskLevel } from "./intercept-rule-view";
 
 export type RuleForm = {
   name: string;
@@ -18,6 +20,7 @@ export type RuleForm = {
   match_type: "string" | "regex" | "argv";
   pattern: string;
   action: InterceptAction;
+  risk_level: InterceptRiskLevel;
   message: string;
   timeout_enabled: boolean;
   timeout_seconds: number;
@@ -32,6 +35,7 @@ export const defaultForm = (): RuleForm => ({
   match_type: "string",
   pattern: "",
   action: "deny",
+  risk_level: "medium",
   message: "",
   timeout_enabled: true,
   timeout_seconds: 60,
@@ -100,6 +104,7 @@ function formFromRule(rule: InterceptRule): RuleForm {
     match_type: rule.match_type,
     pattern: rule.pattern,
     action: rule.action,
+    risk_level: ruleRiskLevel(rule),
     message: rule.message,
     timeout_enabled: rule.timeout_enabled,
     timeout_seconds: rule.timeout_seconds,

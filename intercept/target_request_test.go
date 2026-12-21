@@ -355,7 +355,7 @@ func TestWaitBoundReturnsPendingCode(t *testing.T) {
 func askRule(t *testing.T, d *db.DB, timeoutEnabled bool, seconds int, action string) Decision {
 	t.Helper()
 	rule, err := d.CreateInterceptRule(fmt.Sprintf("target merge %d", time.Now().UnixNano()), "tool_name", "string",
-		"NoSuchToolForTargetMerge", "ask", "", 0, false, timeoutEnabled, seconds, action)
+		"NoSuchToolForTargetMerge", "ask", "", "medium", 0, false, timeoutEnabled, seconds, action)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,7 +24,7 @@ func TestInterceptDecidedBy(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	scope := "approval-decided-by"
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE task_id=$1`, scope) })
-	rule, err := d.CreateInterceptRule("decided-by fixture", "tool_name", "string", "Bash", "deny", "fixture", 1, false, false, 0, "deny")
+	rule, err := d.CreateInterceptRule("decided-by fixture", "tool_name", "string", "Bash", "deny", "fixture", "medium", 1, false, false, 0, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}

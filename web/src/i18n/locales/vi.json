@@ -6358,5 +6358,9 @@
   "AI review is disabled in system settings.": "Đánh giá AI đang bị tắt trong cài đặt hệ thống.",
   "Select a snapshot": "Chọn ảnh chụp nhanh",
   "No matching methods": "Không có phương thức phù hợp",
-  "No matching engines": "Không có công cụ phù hợp"
+  "No matching engines": "Không có công cụ phù hợp",
+  "Risk level": "Mức độ rủi ro",
+  "Risk distribution": "Phân bố rủi ro",
+  "All risk levels": "Tất cả mức độ rủi ro",
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Mức độ tổn hại nếu thao tác khớp được thực thi; độc lập với chính sách chặn."
 }

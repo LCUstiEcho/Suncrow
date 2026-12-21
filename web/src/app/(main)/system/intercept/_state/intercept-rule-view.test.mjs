@@ -1,4 +1,4 @@
-import { filterRules, ruleSource, ruleStats } from "./intercept-rule-view.ts";
+import { filterRules, ruleRiskLevel, ruleSource, ruleStats } from "./intercept-rule-view.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -11,6 +11,7 @@ const rule = (overrides) => ({
   match_type: "string",
   pattern: "pattern",
   action: "deny",
+  risk_level: "medium",
   message: "",
   timeout_enabled: false,
   timeout_seconds: 30,
@@ -35,6 +36,24 @@ test("ruleStats counts enabled rules per action", () => {
   assert.deepEqual(stats.byAction.deny, { total: 2, enabled: 1 });
   assert.deepEqual(stats.byAction.ask, { total: 2, enabled: 2 });
   assert.deepEqual(stats.byAction.allow, { total: 1, enabled: 0 });
+  assert.deepEqual(stats.byRisk.medium, { total: 5, enabled: 3 });
+  assert.deepEqual(stats.byRisk.critical, { total: 0, enabled: 0 });
+});
+
+test("ruleStats buckets by risk level and unknown levels fall back to medium", () => {
+  const stats = ruleStats([
+    rule({ id: 1, risk_level: "critical", enabled: true }),
+    rule({ id: 2, risk_level: "critical", enabled: false }),
+    rule({ id: 3, risk_level: "high", enabled: true }),
+    rule({ id: 4, risk_level: undefined, enabled: true }),
+  ]);
+
+  assert.deepEqual(stats.byRisk.critical, { total: 2, enabled: 1 });
+  assert.deepEqual(stats.byRisk.high, { total: 1, enabled: 1 });
+  assert.deepEqual(stats.byRisk.medium, { total: 1, enabled: 1 });
+  assert.deepEqual(stats.byRisk.low, { total: 0, enabled: 0 });
+  assert.equal(ruleRiskLevel({ risk_level: "bogus" }), "medium");
+  assert.equal(ruleRiskLevel({ risk_level: "low" }), "low");
 });
 
 test("ruleSource classifies built-in, guardrail, hardening and custom names", () => {
@@ -53,7 +72,7 @@ test("filterRules preserves the original priority-sorted index", () => {
     rule({ id: 3, name: "third", action: "ask" }),
   ];
 
-  const rows = filterRules(rules, { query: "", action: "ask", status: "all" });
+  const rows = filterRules(rules, { query: "", action: "ask", status: "all", risk: "all" });
 
   assert.deepEqual(
     rows.map((row) => row.index),
@@ -73,15 +92,15 @@ test("filterRules matches query against name, pattern and message case-insensiti
   ];
 
   assert.deepEqual(
-    filterRules(rules, { query: "rm", action: "all", status: "all" }).map((row) => row.rule.id),
+    filterRules(rules, { query: "rm", action: "all", status: "all", risk: "all" }).map((row) => row.rule.id),
     [1],
   );
   assert.deepEqual(
-    filterRules(rules, { query: "NMAP", action: "all", status: "all" }).map((row) => row.rule.id),
+    filterRules(rules, { query: "NMAP", action: "all", status: "all", risk: "all" }).map((row) => row.rule.id),
     [2],
   );
   assert.deepEqual(
-    filterRules(rules, { query: "approval", action: "all", status: "all" }).map((row) => row.rule.id),
+    filterRules(rules, { query: "approval", action: "all", status: "all", risk: "all" }).map((row) => row.rule.id),
     [3],
   );
 });
@@ -94,11 +113,28 @@ test("filterRules combines action and status filters", () => {
   ];
 
   assert.deepEqual(
-    filterRules(rules, { query: "", action: "deny", status: "disabled" }).map((row) => row.rule.id),
+    filterRules(rules, { query: "", action: "deny", status: "disabled", risk: "all" }).map((row) => row.rule.id),
     [2],
   );
   assert.deepEqual(
-    filterRules(rules, { query: "", action: "all", status: "enabled" }).map((row) => row.rule.id),
+    filterRules(rules, { query: "", action: "all", status: "enabled", risk: "all" }).map((row) => row.rule.id),
+    [1],
+  );
+});
+
+test("filterRules filters by risk level and combines it with action", () => {
+  const rules = [
+    rule({ id: 1, risk_level: "critical", action: "ask" }),
+    rule({ id: 2, risk_level: "high", action: "ask" }),
+    rule({ id: 3, risk_level: "critical", action: "deny" }),
+  ];
+
+  assert.deepEqual(
+    filterRules(rules, { query: "", action: "all", status: "all", risk: "critical" }).map((row) => row.rule.id),
+    [1, 3],
+  );
+  assert.deepEqual(
+    filterRules(rules, { query: "", action: "ask", status: "all", risk: "critical" }).map((row) => row.rule.id),
     [1],
   );
 });

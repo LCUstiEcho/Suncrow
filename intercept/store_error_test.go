@@ -100,7 +100,7 @@ func TestUncompilableRuleFailsClosed(t *testing.T) {
 	d := targetTestDB(t)
 	create := func(name, matchType, pattern, action string, priority int) db.InterceptRule {
 		t.Helper()
-		r, err := d.CreateInterceptRule(name, "tool_input", matchType, pattern, action, "", priority, true, false, 0, "deny")
+		r, err := d.CreateInterceptRule(name, "tool_input", matchType, pattern, action, "", "medium", priority, true, false, 0, "deny")
 		if err != nil {
 			t.Fatal(err)
 		}

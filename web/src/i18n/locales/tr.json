@@ -6358,5 +6358,9 @@
   "AI review is disabled in system settings.": "Yapay zekâ incelemesi sistem ayarlarında devre dışı.",
   "Select a snapshot": "Bir anlık görüntü seçin",
   "No matching methods": "Eşleşen yöntem yok",
-  "No matching engines": "Eşleşen motor yok"
+  "No matching engines": "Eşleşen motor yok",
+  "Risk level": "Risk seviyesi",
+  "Risk distribution": "Risk dağılımı",
+  "All risk levels": "Tüm risk seviyeleri",
+  "How damaging the matched operation would be if it ran; independent of the policy.": "Eşleşen işlem çalıştırılsaydı oluşacak hasar; yakalama politikasından bağımsızdır."
 }

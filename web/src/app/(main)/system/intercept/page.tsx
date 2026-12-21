@@ -22,6 +22,7 @@ import {
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
+import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -39,16 +40,21 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
-import type { InterceptAction, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
+import { statusMeta, toneClasses } from "@/lib/status";
+import type { InterceptAction, InterceptRiskLevel, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import { ConfirmDeleteDialog } from "./_components/confirm-delete-dialog";
 import { RuleStat } from "./_components/rule-stat";
 import { initialInterceptPageState, interceptPageReducer, type RuleForm } from "./_state/intercept-page.reducer";
 import {
   filterRules,
+  RULE_RISK_LEVELS,
   type RuleActionFilter,
+  type RuleRiskFilter,
   type RuleStats,
   type RuleStatusFilter,
+  ruleRiskLevel,
   ruleSource,
   ruleStats,
 } from "./_state/intercept-rule-view";
@@ -208,67 +214,99 @@ function RulesOverview({
   stats,
   actionFilter,
   statusFilter,
+  riskFilter,
   queryActive,
   onClear,
   onAction,
   onStatus,
+  onRisk,
 }: {
   stats: RuleStats;
   actionFilter: RuleActionFilter;
   statusFilter: RuleStatusFilter;
+  riskFilter: RuleRiskFilter;
   queryActive: boolean;
   onClear: () => void;
   onAction: (action: RuleActionFilter) => void;
   onStatus: (status: RuleStatusFilter) => void;
+  onRisk: (risk: RuleRiskFilter) => void;
 }) {
   const enabledCount = (action: InterceptAction) => t("{count} enabled", { count: stats.byAction[action].enabled });
+  const unfiltered = !queryActive && riskFilter === "all";
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-      <RuleStat
-        label={t("Total rules")}
-        value={stats.total}
-        hint={t("Matched in priority order")}
-        icon={<LayersIcon className="h-4 w-4" />}
-        tone="neutral"
-        active={!queryActive && actionFilter === "all" && statusFilter === "all"}
-        onClick={onClear}
-      />
-      <RuleStat
-        label={t("Enabled")}
-        value={stats.enabled}
-        hint={t("{count} disabled", { count: stats.disabled })}
-        icon={<ShieldCheckIcon className="h-4 w-4" />}
-        tone="emerald"
-        active={!queryActive && actionFilter === "all" && statusFilter === "enabled"}
-        onClick={() => onStatus(statusFilter === "enabled" ? "all" : "enabled")}
-      />
-      <RuleStat
-        label={t("Block")}
-        value={stats.byAction.deny.total}
-        hint={enabledCount("deny")}
-        icon={<ShieldXIcon className="h-4 w-4" />}
-        tone="red"
-        active={!queryActive && actionFilter === "deny" && statusFilter === "all"}
-        onClick={() => onAction(actionFilter === "deny" ? "all" : "deny")}
-      />
-      <RuleStat
-        label={t("Ask")}
-        value={stats.byAction.ask.total}
-        hint={enabledCount("ask")}
-        icon={<ShieldQuestionIcon className="h-4 w-4" />}
-        tone="amber"
-        active={!queryActive && actionFilter === "ask" && statusFilter === "all"}
-        onClick={() => onAction(actionFilter === "ask" ? "all" : "ask")}
-      />
-      <RuleStat
-        label={t("Allow")}
-        value={stats.byAction.allow.total}
-        hint={enabledCount("allow")}
-        icon={<CircleCheckIcon className="h-4 w-4" />}
-        tone="slate"
-        active={!queryActive && actionFilter === "allow" && statusFilter === "all"}
-        onClick={() => onAction(actionFilter === "allow" ? "all" : "allow")}
-      />
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+        <RuleStat
+          label={t("Total rules")}
+          value={stats.total}
+          hint={t("Matched in priority order")}
+          icon={<LayersIcon className="h-4 w-4" />}
+          tone="neutral"
+          active={unfiltered && actionFilter === "all" && statusFilter === "all"}
+          onClick={onClear}
+        />
+        <RuleStat
+          label={t("Enabled")}
+          value={stats.enabled}
+          hint={t("{count} disabled", { count: stats.disabled })}
+          icon={<ShieldCheckIcon className="h-4 w-4" />}
+          tone="emerald"
+          active={unfiltered && actionFilter === "all" && statusFilter === "enabled"}
+          onClick={() => onStatus(statusFilter === "enabled" ? "all" : "enabled")}
+        />
+        <RuleStat
+          label={t("Block")}
+          value={stats.byAction.deny.total}
+          hint={enabledCount("deny")}
+          icon={<ShieldXIcon className="h-4 w-4" />}
+          tone="red"
+          active={unfiltered && actionFilter === "deny" && statusFilter === "all"}
+          onClick={() => onAction(actionFilter === "deny" ? "all" : "deny")}
+        />
+        <RuleStat
+          label={t("Ask")}
+          value={stats.byAction.ask.total}
+          hint={enabledCount("ask")}
+          icon={<ShieldQuestionIcon className="h-4 w-4" />}
+          tone="amber"
+          active={unfiltered && actionFilter === "ask" && statusFilter === "all"}
+          onClick={() => onAction(actionFilter === "ask" ? "all" : "ask")}
+        />
+        <RuleStat
+          label={t("Allow")}
+          value={stats.byAction.allow.total}
+          hint={enabledCount("allow")}
+          icon={<CircleCheckIcon className="h-4 w-4" />}
+          tone="slate"
+          active={unfiltered && actionFilter === "allow" && statusFilter === "all"}
+          onClick={() => onAction(actionFilter === "allow" ? "all" : "allow")}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-[11px] text-muted-foreground">{t("Risk distribution")}</span>
+        {RULE_RISK_LEVELS.map((level) => {
+          const meta = statusMeta("severity", level);
+          const counts = stats.byRisk[level];
+          const active = !queryActive && riskFilter === level;
+          return (
+            <button
+              key={level}
+              type="button"
+              onClick={() => onRisk(active ? "all" : level)}
+              aria-pressed={active}
+              title={`${meta.label} · ${t("{count} enabled", { count: counts.enabled })}`}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-all hover:brightness-105 focus-visible:outline-none focus-visible:ring-2",
+                toneClasses[meta.tone],
+                active ? "ring-2 ring-foreground/40" : "",
+              )}
+            >
+              {meta.label}
+              <span className="tabular-nums opacity-80">{counts.total}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -602,18 +640,20 @@ export default function InterceptPage() {
   const [query, setQuery] = React.useState("");
   const [actionFilter, setActionFilter] = React.useState<RuleActionFilter>("all");
   const [statusFilter, setStatusFilter] = React.useState<RuleStatusFilter>("all");
+  const [riskFilter, setRiskFilter] = React.useState<RuleRiskFilter>("all");
   const stats = React.useMemo(() => ruleStats(rules), [rules]);
   const rows = React.useMemo(
-    () => filterRules(rules, { query, action: actionFilter, status: statusFilter }),
-    [rules, query, actionFilter, statusFilter],
+    () => filterRules(rules, { query, action: actionFilter, status: statusFilter, risk: riskFilter }),
+    [rules, query, actionFilter, statusFilter, riskFilter],
   );
   const queryActive = query.trim() !== "";
-  const filtersActive = queryActive || actionFilter !== "all" || statusFilter !== "all";
+  const filtersActive = queryActive || actionFilter !== "all" || statusFilter !== "all" || riskFilter !== "all";
 
   function clearFilters() {
     setQuery("");
     setActionFilter("all");
     setStatusFilter("all");
+    setRiskFilter("all");
   }
 
   function filterByAction(action: RuleActionFilter) {
@@ -624,6 +664,10 @@ export default function InterceptPage() {
   function filterByStatus(status: RuleStatusFilter) {
     setStatusFilter((current) => (current === status ? "all" : status));
     setActionFilter("all");
+  }
+
+  function filterByRisk(risk: RuleRiskFilter) {
+    setRiskFilter((current) => (current === risk ? "all" : risk));
   }
 
   // ---- tool scope dialog ----
@@ -893,10 +937,12 @@ export default function InterceptPage() {
                   stats={stats}
                   actionFilter={actionFilter}
                   statusFilter={statusFilter}
+                  riskFilter={riskFilter}
                   queryActive={queryActive}
                   onClear={clearFilters}
                   onAction={filterByAction}
                   onStatus={filterByStatus}
+                  onRisk={filterByRisk}
                 />
               </div>
             ) : null}
@@ -943,6 +989,19 @@ export default function InterceptPage() {
                   <SelectItem value="disabled">{t("Disabled")}</SelectItem>
                 </SelectContent>
               </Select>
+              <Select value={riskFilter} onValueChange={(v) => setRiskFilter(v as RuleRiskFilter)}>
+                <SelectTrigger size="sm" className="w-[136px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("All risk levels")}</SelectItem>
+                  {RULE_RISK_LEVELS.map((level) => (
+                    <SelectItem key={level} value={level}>
+                      {statusMeta("severity", level).label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {t("{shown} of {total} rules", { shown: rows.length, total: rules.length })}
               </span>
@@ -983,6 +1042,7 @@ export default function InterceptPage() {
                       </TableHead>
                       <TableHead className="w-[72px]">{t("Priority")}</TableHead>
                       <TableHead>{t("Name")}</TableHead>
+                      <TableHead className="w-[80px]">{t("Risk level")}</TableHead>
                       <TableHead className="w-[90px]">{t("Target")}</TableHead>
                       <TableHead className="w-[80px]">{t("Type")}</TableHead>
                       <TableHead>{t("Pattern")}</TableHead>
@@ -1017,6 +1077,13 @@ export default function InterceptPage() {
                               </button>
                               <RuleSourceBadge name={rule.name} />
                             </div>
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge
+                              domain="severity"
+                              value={ruleRiskLevel(rule)}
+                              className="px-1.5 py-0 text-[10px]"
+                            />
                           </TableCell>
                           <TableCell>
                             <span className="text-xs text-muted-foreground">
@@ -1138,6 +1205,24 @@ export default function InterceptPage() {
                 value={form.priority}
                 onChange={(e) => set({ priority: parseInt(e.target.value) || 0 })}
               />
+            </Field>
+
+            <Field label={t("Risk level")}>
+              <Select value={form.risk_level} onValueChange={(v) => set({ risk_level: v as InterceptRiskLevel })}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {RULE_RISK_LEVELS.map((level) => (
+                    <SelectItem key={level} value={level}>
+                      {statusMeta("severity", level).label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {t("How damaging the matched operation would be if it ran; independent of the policy.")}
+              </p>
             </Field>
 
             <Separator />

@@ -351,7 +351,7 @@ func newGateDB(t *testing.T) *gateDB {
 // rule adds an intercept rule that matches marker in the tool input.
 func (g *gateDB) rule(action, marker string) db.InterceptRule {
 	g.t.Helper()
-	r, err := g.d.CreateInterceptRule("guard test "+marker, "tool_input", "string", marker, action, action+" by the guard test", 100000, true, false, 0, "deny")
+	r, err := g.d.CreateInterceptRule("guard test "+marker, "tool_input", "string", marker, action, action+" by the guard test", "medium", 100000, true, false, 0, "deny")
 	if err != nil {
 		g.t.Fatal(err)
 	}

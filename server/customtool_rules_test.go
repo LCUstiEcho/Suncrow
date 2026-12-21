@@ -14,7 +14,7 @@ func TestCustomToolTestEndpointAppliesRules(t *testing.T) {
 	g := newGateServer(t)
 	marker := fmt.Sprintf("panel-test-marker-%d", time.Now().UnixNano())
 	rule, err := g.m.pg.CreateInterceptRule("test-endpoint deny", "tool_input", "string", marker, "deny",
-		"the test endpoint is forbidden", 50, true, true, 60, "deny")
+		"the test endpoint is forbidden", "medium", 50, true, true, 60, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}

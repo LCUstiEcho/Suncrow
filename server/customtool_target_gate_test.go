@@ -523,7 +523,7 @@ func TestDenyRuleWinsBeforeRenderedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	const sentinel = "SUNCROW_RENDERED_DENY_PROBE"
-	rule, err := pg.CreateInterceptRule("rendered deny probe", "tool_input", "string", sentinel, "deny", "", 1000000, true, false, 0, "deny")
+	rule, err := pg.CreateInterceptRule("rendered deny probe", "tool_input", "string", sentinel, "deny", "", "medium", 1000000, true, false, 0, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}

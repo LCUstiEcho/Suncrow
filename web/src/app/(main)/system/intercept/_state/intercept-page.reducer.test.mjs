@@ -13,6 +13,7 @@ const _rule = {
   match_type: "regex",
   pattern: "rm -rf",
   action: "ask",
+  risk_level: "medium",
   message: "careful",
   timeout_enabled: false,
   timeout_seconds: 30,
@@ -44,4 +45,11 @@ test("the header scope bar knows when its read has settled", () => {
   const recovered = reduce([{ type: "scopeSaved", tools: [] }], failed);
   assert.equal(recovered.scopeLoaded, true);
   assert.equal(recovered.scopeError, false);
+});
+
+test("editing a rule copies its risk level; new rules default to medium", () => {
+  const opened = reduce([{ type: "editRuleOpened", rule: { ..._rule, risk_level: "high" } }]);
+  assert.equal(opened.editor.form.risk_level, "high");
+  const fresh = reduce([{ type: "newRuleOpened" }]);
+  assert.equal(fresh.editor.form.risk_level, "medium");
 });
