@@ -3446,8 +3446,6 @@ export interface Stats {
 
 // ---- Intercept Rules ----
 export type InterceptAction = "allow" | "deny" | "ask";
-// How damaging the matched operation would be if it ran, independent of the policy.
-export type InterceptRiskLevel = "critical" | "high" | "medium" | "low";
 export type InterceptMatchTarget = "tool_name" | "tool_input" | "api_docs";
 // argv: pattern is a JSON array of tokens, the prefix of a Bash command (program and subcommands; flags are not constrained).
 export type InterceptMatchType = "string" | "regex" | "argv";
@@ -3461,7 +3459,6 @@ export interface InterceptRule {
   match_type: InterceptMatchType;
   pattern: string;
   action: InterceptAction;
-  risk_level: InterceptRiskLevel;
   message: string;
   timeout_enabled: boolean;
   timeout_seconds: number;
