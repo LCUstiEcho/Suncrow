@@ -25,6 +25,8 @@ export type RuleForm = {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  repeatable: boolean;
+  repeat_reason: string;
 };
 
 export const defaultForm = (): RuleForm => ({
@@ -40,6 +42,8 @@ export const defaultForm = (): RuleForm => ({
   timeout_enabled: true,
   timeout_seconds: 60,
   timeout_action: "deny",
+  repeatable: false,
+  repeat_reason: "",
 });
 
 export type RuleEditor = {
@@ -109,6 +113,8 @@ function formFromRule(rule: InterceptRule): RuleForm {
     timeout_enabled: rule.timeout_enabled,
     timeout_seconds: rule.timeout_seconds,
     timeout_action: rule.timeout_action,
+    repeatable: Boolean(rule.repeatable),
+    repeat_reason: "",
   };
 }
 

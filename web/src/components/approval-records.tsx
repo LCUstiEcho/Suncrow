@@ -36,6 +36,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -44,9 +45,11 @@ import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type {
+  InterceptAlwaysAllowPreview,
   InterceptApprovalFilter,
   InterceptApprovalRow,
   InterceptAudit,
+  InterceptBatchHighRiskItem,
   InterceptDetail,
   InterceptPending,
   InterceptReviewInput,
@@ -487,24 +490,55 @@ function DecisionActions({ row, busy, decide }: { row: InterceptApprovalRow; bus
 // The prefix comes from the server; the request itself stays pending.
 function AlwaysAllowAction({ id, prefix }: { id: number; prefix?: string }) {
   const [busy, setBusy] = React.useState(false);
-  async function create() {
+  const [open, setOpen] = React.useState(false);
+  const [preview, setPreview] = React.useState<InterceptAlwaysAllowPreview | null>(null);
+  const [expires, setExpires] = React.useState("0");
+  const [confirmPrefix, setConfirmPrefix] = React.useState("");
+
+  async function loadPreview() {
     setBusy(true);
     try {
-      const res = await api.interceptAlwaysAllow(id);
-      toast.success(
-        res.created
-          ? t("Rule created, the request is still pending approval")
-          : t("Rule already exists, the request is still pending approval"),
-      );
+      const next = await api.interceptAlwaysAllowPreview(id);
+      setPreview(next);
+      setExpires("0");
+      setConfirmPrefix("");
+      setOpen(true);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
+  async function create() {
+    if (!preview) return;
+    const exactPrefix = preview.prefix.join(" ");
+    if (preview.high_impact && confirmPrefix !== exactPrefix) return;
+    setBusy(true);
+    try {
+      const res = await api.interceptAlwaysAllow(id, {
+        expires_in_seconds: Number(expires),
+        confirm: preview.high_impact ? true : undefined,
+        confirm_prefix: preview.high_impact ? confirmPrefix : undefined,
+      });
+      toast.success(
+        res.created
+          ? t("Rule created, the request is still pending approval")
+          : t("Rule already exists, the request is still pending approval"),
+      );
+      setOpen(false);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const exactPrefix = preview?.prefix.join(" ") ?? "";
+  const confirmationMatches = !preview?.high_impact || confirmPrefix === exactPrefix;
   return (
     <div className="flex flex-col gap-1">
-      <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => void create()}>
+      <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => void loadPreview()}>
         {prefix ? t('Always allow "{prefix} *"', { prefix }) : t("Always allow")}
       </Button>
       <p className="text-muted-foreground text-xs">
@@ -512,6 +546,88 @@ function AlwaysAllowAction({ id, prefix }: { id: number; prefix?: string }) {
           "The prefix does not constrain flags, and it does not cover what the program does next (git hooks, npm scripts, docker images).",
         )}
       </p>
+      <AlertDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) setOpen(next);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Create an always-allow rule?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("The rule applies globally to future matching calls. The current request stays pending.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {preview ? (
+            <div className="flex flex-col gap-3">
+              <div className="rounded-lg border bg-muted/30 p-3">
+                <div className="font-mono text-sm">{t("{prefix} *", { prefix: exactPrefix })}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                  <Badge variant="outline">{t("Global scope")}</Badge>
+                  <Badge variant={preview.call_risk.level === "high" ? "destructive" : "secondary"}>
+                    {t("Call risk")}: {riskLabels[preview.call_risk.level]}
+                  </Badge>
+                  <span>
+                    {t("Priority")}: {preview.priority}
+                  </span>
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {t("This prefix does not constrain flags or what the program runs next.")}
+              </p>
+              <Field>
+                <FieldLabel>{t("Expires after")}</FieldLabel>
+                <Select value={expires} onValueChange={setExpires}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="0">{t("No expiry")}</SelectItem>
+                      <SelectItem value="3600">{t("1 hour")}</SelectItem>
+                      <SelectItem value="86400">{t("24 hours")}</SelectItem>
+                      <SelectItem value="604800">{t("7 days")}</SelectItem>
+                      <SelectItem value="2592000">{t("30 days")}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {preview.high_impact ? (
+                <Alert variant="destructive">
+                  <ShieldAlertIcon />
+                  <AlertDescription>
+                    {t("This command is high impact. Type the exact prefix to confirm a global allow rule.")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {preview.high_impact ? (
+                <Field>
+                  <FieldLabel>{t("Exact prefix")}</FieldLabel>
+                  <Input
+                    value={confirmPrefix}
+                    placeholder={exactPrefix}
+                    autoComplete="off"
+                    onChange={(event) => setConfirmPrefix(event.target.value)}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || !preview || !confirmationMatches}
+              onClick={(event) => {
+                event.preventDefault();
+                void create();
+              }}
+            >
+              {t("Create rule")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -851,6 +967,14 @@ type Selection = { selected: Set<number>; toggle: (id: number) => void; toggleAl
 // Server limit on ids per batch-decide call (maxBatchDecide in server/intercept.go).
 const batchDecideMax = 100;
 
+type BatchChunk = { ids: number[]; digest?: string };
+type BatchConfirmation = {
+  decision: "allowed" | "denied";
+  chunks: BatchChunk[];
+  highRisk: InterceptBatchHighRiskItem[];
+  policyRevision?: number;
+};
+
 function ApprovalTable({
   rows,
   busy,
@@ -1015,6 +1139,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
   const [revision, setRevision] = React.useState(0);
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
   const [batchDecision, setBatchDecision] = React.useState<"allowed" | "denied" | null>(null);
+  const [batchConfirmation, setBatchConfirmation] = React.useState<BatchConfirmation | null>(null);
   const [batchErrors, setBatchErrors] = React.useState<{ id: number; error: string }[]>([]);
   const request = React.useRef(0);
   const decisionLock = React.useRef(false);
@@ -1151,58 +1276,106 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
       setSelected(selectedRows.length === pending.length ? new Set() : new Set(pending.map((row) => row.id))),
   };
 
-  // Each id is decided by the server exactly like a single decision. The server
-  // takes at most 100 ids per call (maxBatchDecide in server/intercept.go) and
-  // the pending queue is not paginated, so the selection goes out in sequential
-  // chunks of at most batchDecideMax ids. If a chunk cannot be sent (network
-  // error, 400), sending stops: its ids and the later ones stay selected with
-  // the error, and chunks already decided stay decided. A failed id stays
-  // pending and selected, with its error listed.
+  const finishBatch = async (
+    decision: "allowed" | "denied",
+    decided: number,
+    failed: { id: number; error: string }[],
+  ) => {
+    request.current++;
+    setBatchErrors(failed);
+    setSelected(new Set(failed.map((f) => f.id)));
+    setRevision((v) => v + 1);
+    if (failed.length)
+      toast.error(
+        decision === "allowed"
+          ? t("{decided} allowed, {failed} not decided (see the errors listed above)", {
+              decided,
+              failed: failed.length,
+            })
+          : t("{decided} denied, {failed} not decided (see the errors listed above)", {
+              decided,
+              failed: failed.length,
+            }),
+      );
+    else
+      toast.success(
+        decision === "allowed" ? t("{count} allowed", { count: decided }) : t("{count} denied", { count: decided }),
+      );
+    decisionLock.current = false;
+    setDeciding(false);
+    setBatchDecision(null);
+    setBatchConfirmation(null);
+    await latestLoad.current(true);
+  };
+
+  const commitBatch = async (decision: "allowed" | "denied", chunks: BatchChunk[]) => {
+    let decided = 0;
+    const failed: { id: number; error: string }[] = [];
+    try {
+      for (let index = 0; index < chunks.length; index++) {
+        const chunk = chunks[index];
+        try {
+          const res = await api.interceptBatchDecide(chunk.ids, decision, chunk.digest);
+          decided += res.decided;
+          for (const r of res.results) if (!r.ok) failed.push({ id: r.id, error: r.error || t("Not decided") });
+        } catch (e) {
+          const error = t("Not sent: {error}", { error: (e as Error).message || t("request failed") });
+          for (const rest of chunks.slice(index)) for (const id of rest.ids) failed.push({ id, error });
+          break;
+        }
+      }
+    } finally {
+      await finishBatch(decision, decided, failed);
+    }
+  };
+
+  // Preflight every chunk before making any decision. This prevents an earlier
+  // chunk from being approved while a later chunk only then asks for high-risk
+  // confirmation. The confirmed digest is checked again by the server.
   const batchDecide = async (decision: "allowed" | "denied") => {
     const ids = selectedRows.map((row) => row.id);
     if (!ids.length || decisionLock.current) return;
     decisionLock.current = true;
     setDeciding(true);
-    let decided = 0;
-    const failed: { id: number; error: string }[] = [];
+    const chunks: BatchChunk[] = [];
+    for (let start = 0; start < ids.length; start += batchDecideMax)
+      chunks.push({ ids: ids.slice(start, start + batchDecideMax) });
+    const highRisk: InterceptBatchHighRiskItem[] = [];
+    let policyRevision: number | undefined;
+    let needsConfirmation = false;
     try {
-      for (let start = 0; start < ids.length; start += batchDecideMax) {
-        try {
-          const res = await api.interceptBatchDecide(ids.slice(start, start + batchDecideMax), decision);
-          decided += res.decided;
-          for (const r of res.results) if (!r.ok) failed.push({ id: r.id, error: r.error || t("Not decided") });
-        } catch (e) {
-          const error = t("Not sent: {error}", { error: (e as Error).message || t("request failed") });
-          for (const id of ids.slice(start)) failed.push({ id, error });
-          break;
+      for (const chunk of chunks) {
+        const preflight = await api.interceptBatchDecide(chunk.ids, decision, undefined, true);
+        if (preflight.needs_confirmation) {
+          needsConfirmation = true;
+          chunk.digest = preflight.confirm_digest;
+          policyRevision = preflight.policy_revision;
+          highRisk.push(...(preflight.high_risk ?? []));
         }
       }
-      request.current++;
-      setBatchErrors(failed);
-      setSelected(new Set(failed.map((f) => f.id)));
-      setRevision((v) => v + 1);
-      if (failed.length)
-        toast.error(
-          decision === "allowed"
-            ? t("{decided} allowed, {failed} not decided (see the errors listed above)", {
-                decided,
-                failed: failed.length,
-              })
-            : t("{decided} denied, {failed} not decided (see the errors listed above)", {
-                decided,
-                failed: failed.length,
-              }),
-        );
-      else
-        toast.success(
-          decision === "allowed" ? t("{count} allowed", { count: decided }) : t("{count} denied", { count: decided }),
-        );
-    } finally {
+    } catch (e) {
+      const error = t("Not sent: {error}", { error: (e as Error).message || t("request failed") });
+      await finishBatch(
+        decision,
+        0,
+        ids.map((id) => ({ id, error })),
+      );
+      return;
+    }
+    if (needsConfirmation) {
+      setBatchConfirmation({ decision, chunks, highRisk, policyRevision });
       decisionLock.current = false;
       setDeciding(false);
-      setBatchDecision(null);
-      await latestLoad.current(true);
+      return;
     }
+    await commitBatch(decision, chunks);
+  };
+
+  const confirmHighRiskBatch = async () => {
+    if (!batchConfirmation || decisionLock.current) return;
+    decisionLock.current = true;
+    setDeciding(true);
+    await commitBatch(batchConfirmation.decision, batchConfirmation.chunks);
   };
   const title = taskId ? t("Interception approval") : t("Approval records");
   return (
@@ -1385,34 +1558,77 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
       <AlertDialog
         open={batchDecision != null}
         onOpenChange={(open) => {
-          if (!open && !deciding) setBatchDecision(null);
+          if (!open && !deciding) {
+            setBatchDecision(null);
+            setBatchConfirmation(null);
+          }
         }}
       >
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {batchDecision === "denied"
-                ? t("Deny {count} request(s)?", { count: selectedRows.length })
-                : t("Approve {count} request(s)?", { count: selectedRows.length })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {selectedHigh
-                ? t("{count} of them are high risk.", { count: selectedHigh })
-                : t("None of them is high risk.")}{" "}
-              {t("Each request is decided on its own; one that cannot be decided stays pending and is listed.")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
+          {batchConfirmation ? (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t("Confirm high-risk approval")}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {t(
+                    "{count} selected request(s) are high risk under the server policy. Review them before approving.",
+                    { count: batchConfirmation.highRisk.length },
+                  )}{" "}
+                  {t("Policy revision: {revision}.", { revision: batchConfirmation.policyRevision ?? "?" })}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <div className="max-h-56 overflow-auto rounded-lg border bg-muted/30 p-3">
+                <ul className="flex flex-col gap-2 text-sm">
+                  {batchConfirmation.highRisk.map((item) => (
+                    <li key={item.id} className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono">#{item.id}</span>
+                      <span>{item.tool_name}</span>
+                      {item.rule_name ? <span className="text-muted-foreground">{item.rule_name}</span> : null}
+                      <Badge variant="destructive">
+                        {t("Rule")}: {item.risk_level || t("unknown")}
+                      </Badge>
+                      <Badge variant="outline">
+                        {t("Call")}: {item.call_risk}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {t("If the selection or policy changes before submission, no automatic retry is made.")}
+              </p>
+            </>
+          ) : (
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {batchDecision === "denied"
+                  ? t("Deny {count} request(s)?", { count: selectedRows.length })
+                  : t("Approve {count} request(s)?", { count: selectedRows.length })}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {selectedHigh
+                  ? t("{count} of them are high risk.", { count: selectedHigh })
+                  : t("None of them is high risk.")}{" "}
+                {t("Each request is decided on its own; one that cannot be decided stays pending and is listed.")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deciding}>{t("Cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant={batchDecision === "denied" ? "destructive" : "default"}
-              disabled={deciding || !selectedRows.length}
+              disabled={deciding || (!batchConfirmation && !selectedRows.length)}
               onClick={(event) => {
                 event.preventDefault();
-                if (batchDecision) void batchDecide(batchDecision);
+                if (batchConfirmation) void confirmHighRiskBatch();
+                else if (batchDecision) void batchDecide(batchDecision);
               }}
             >
-              {batchDecision === "denied" ? t("Deny selected") : t("Approve selected")}
+              {batchConfirmation
+                ? t("Confirm high-risk approval")
+                : batchDecision === "denied"
+                  ? t("Deny selected")
+                  : t("Approve selected")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

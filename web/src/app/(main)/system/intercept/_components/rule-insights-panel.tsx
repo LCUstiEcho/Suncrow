@@ -28,6 +28,8 @@ import { api } from "@/lib/api";
 import type {
   InterceptAutoTuningConfig,
   InterceptInsights,
+  InterceptPosture,
+  InterceptRevisionInsight,
   InterceptRule,
   InterceptRuleInsight,
   InterceptRuleInsightRecommendation,
@@ -103,6 +105,8 @@ export function RuleInsightsPanel({
   const [reload, setReload] = React.useState(0);
   const [insights, setInsights] = React.useState<InterceptInsights | null>(null);
   const [autoTuning, setAutoTuning] = React.useState<InterceptAutoTuningConfig | null>(null);
+  const [posture, setPosture] = React.useState<InterceptPosture | null>(null);
+  const [revisions, setRevisions] = React.useState<InterceptRevisionInsight[]>([]);
   const [autoSaving, setAutoSaving] = React.useState(false);
   const [autoError, setAutoError] = React.useState("");
   const [loading, setLoading] = React.useState(true);
@@ -115,18 +119,24 @@ export function RuleInsightsPanel({
   const [previewError, setPreviewError] = React.useState("");
   const previewSeq = React.useRef(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload intentionally invalidates the request.
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
-    Promise.all([api.interceptInsights(Number(days)), api.interceptGetAutoTuning()])
-      .then(([data, cfg]) => {
+    void Promise.allSettled([
+      api.interceptInsights(Number(days)),
+      api.interceptGetAutoTuning(),
+      api.interceptPosture(),
+      api.interceptRevisionInsights(Number(days)),
+    ])
+      .then(([data, cfg, post, rev]) => {
         if (cancelled) return;
-        setInsights(data);
-        setAutoTuning(cfg);
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setError(e.message);
+        if (data.status === "fulfilled") setInsights(data.value);
+        else setError((data.reason as Error).message);
+        if (cfg.status === "fulfilled") setAutoTuning(cfg.value);
+        if (post.status === "fulfilled") setPosture(post.value);
+        if (rev.status === "fulfilled") setRevisions(rev.value.revisions);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -307,6 +317,60 @@ export function RuleInsightsPanel({
               </Select>
             </div>
           </div>
+          {posture ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "h-5 px-1.5 tabular-nums",
+                  posture.cache_drift
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-success/35 bg-success/10 text-success",
+                )}
+                title={t("Database revision {db}, cache revision {cache}", {
+                  db: posture.policy_revision,
+                  cache: posture.cache_policy_revision || "—",
+                })}
+              >
+                {posture.cache_drift
+                  ? t("Policy cache drift: db {db} / cache {cache}", {
+                      db: posture.policy_revision,
+                      cache: posture.cache_policy_revision,
+                    })
+                  : t("Policy rev {rev}", { rev: posture.policy_revision })}
+              </Badge>
+              <Badge variant="outline" className="h-5 px-1.5">
+                {t("Sandbox: {value}", { value: posture.sandbox_env || "—" })}
+              </Badge>
+              <Badge variant="outline" className="h-5 px-1.5">
+                {t("Egress: {value}", { value: posture.egress_mode_env || "—" })}
+              </Badge>
+              <Badge variant="outline" className="h-5 px-1.5">
+                {posture.api_docs_guard_enabled
+                  ? t("API docs gate: on ({ttl}s)", { ttl: posture.api_docs_ttl_seconds })
+                  : t("API docs gate: off")}
+              </Badge>
+              <Badge variant="outline" className="h-5 px-1.5">
+                {posture.llm_judge_enabled ? t("LLM judge: on") : t("LLM judge: off")}
+              </Badge>
+            </div>
+          ) : null}
+          {revisions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-muted-foreground">{t("By policy revision:")}</span>
+              {revisions.slice(0, 4).map((rev) => (
+                <Badge key={rev.policy_revision} variant="secondary" className="h-5 px-1.5 tabular-nums">
+                  {t("rev {revision}: {hits} hits / {allowed} allowed / {denied} denied", {
+                    revision: rev.policy_revision,
+                    hits: rev.hits,
+                    allowed: rev.allowed,
+                    denied: rev.denied,
+                  })}
+                  {rev.repeat > 0 ? t(" · {count} repeat", { count: rev.repeat }) : ""}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">

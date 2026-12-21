@@ -805,6 +805,7 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 		IDs           []int64 `json:"ids"`
 		Decision      string  `json:"decision"` // "allowed" | "denied"
 		ConfirmDigest string  `json:"confirm_digest,omitempty"`
+		DryRun        bool    `json:"dry_run,omitempty"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -867,6 +868,19 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			digest := batchConfirmationDigest(pendingRows, rev)
+			if req.DryRun {
+				writeJSON(w, 200, map[string]any{
+					"dry_run":            true,
+					"needs_confirmation": true,
+					"confirm_digest":     digest,
+					"policy_revision":    rev,
+					"high_risk":          highRisk,
+					"decided":            0,
+					"failed":             0,
+					"results":            []batchDecideResult{},
+				})
+				return
+			}
 			if req.ConfirmDigest == "" {
 				writeJSON(w, http.StatusConflict, map[string]any{
 					"error":              "high-risk approvals require explicit confirmation",
@@ -882,6 +896,17 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if req.DryRun {
+		writeJSON(w, 200, map[string]any{
+			"dry_run":            true,
+			"needs_confirmation": false,
+			"high_risk":          []batchHighRiskItem{},
+			"decided":            0,
+			"failed":             0,
+			"results":            []batchDecideResult{},
+		})
+		return
 	}
 	results := make([]batchDecideResult, 0, len(ids))
 	decided := 0

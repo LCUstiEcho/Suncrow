@@ -3657,9 +3657,45 @@ export interface InterceptBatchDecideResult {
   decided: number;
   failed: number;
   results: { id: number; ok: boolean; error?: string }[];
+  dry_run?: boolean;
   needs_confirmation?: boolean;
   confirm_digest?: string;
-  high_risk?: unknown[];
+  policy_revision?: number;
+  high_risk?: InterceptBatchHighRiskItem[];
+}
+
+export interface InterceptBatchHighRiskItem {
+  id: number;
+  rule_id?: number;
+  rule_name?: string;
+  risk_level: string;
+  tool_name: string;
+  call_risk: string;
+}
+
+export interface InterceptAlwaysAllowPreview {
+  prefix: string[];
+  pattern: string;
+  rule_name: string;
+  priority: number;
+  source: string;
+  call_risk: InterceptRisk;
+  high_impact: boolean;
+  expires_at?: string | null;
+  scope: string;
+}
+
+export interface InterceptAlwaysAllowRequest {
+  preview?: boolean;
+  confirm?: boolean;
+  confirm_prefix?: string;
+  expires_in_seconds?: number;
+}
+
+export interface InterceptAlwaysAllowResult {
+  rule: InterceptRule;
+  created: boolean;
+  preview?: InterceptAlwaysAllowPreview;
 }
 
 // JudgeConfig: global config for model fallback approval (the model decides only when no interception rule matches).

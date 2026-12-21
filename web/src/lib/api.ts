@@ -2953,7 +2953,9 @@ export const api = {
   setInterceptRuleRepeatable: (id: number, repeatable: boolean, reason = "") =>
     post<InterceptRule>(`/intercept/rules/${id}/repeatable`, { repeatable, reason }),
   interceptRuleVersions: (id: number, limit = 50) =>
-    get<{ versions: InterceptRuleVersion[]; policy_revision: number }>(`/intercept/rules/${id}/versions?limit=${limit}`),
+    get<{ versions: InterceptRuleVersion[]; policy_revision: number }>(
+      `/intercept/rules/${id}/versions?limit=${limit}`,
+    ),
   rollbackInterceptRule: (id: number, versionId: number, expectedVersion: number, reason: string) =>
     post<InterceptRule>(`/intercept/rules/${id}/rollback`, {
       version_id: versionId,
@@ -2977,15 +2979,21 @@ export const api = {
   interceptDecide: (id: number, decision: "allowed" | "denied") =>
     post<{ ok: boolean }>(`/intercept/pending/${id}/decide`, { decision }),
   // 200 even on partial failure: each id carries its own ok/error.
-  interceptBatchDecide: (ids: number[], decision: "allowed" | "denied", confirmDigest?: string) =>
+  interceptBatchDecide: (ids: number[], decision: "allowed" | "denied", confirmDigest?: string, dryRun = false) =>
     post<import("@/lib/types").InterceptBatchDecideResult>("/intercept/pending/batch-decide", {
       ids,
       decision,
       confirm_digest: confirmDigest,
+      dry_run: dryRun,
     }),
-  // No body: the server derives the rule from the stored request, which stays pending.
-  interceptAlwaysAllow: (id: number) =>
-    post<{ rule: InterceptRule; created: boolean }>(`/intercept/pending/${id}/always-allow`),
+  // The command comes from the stored request, which stays pending. Callers use
+  // preview first so the user sees the exact prefix and its global scope.
+  interceptAlwaysAllowPreview: (id: number) =>
+    post<import("@/lib/types").InterceptAlwaysAllowPreview>(`/intercept/pending/${id}/always-allow`, {
+      preview: true,
+    }),
+  interceptAlwaysAllow: (id: number, body: import("@/lib/types").InterceptAlwaysAllowRequest = {}) =>
+    post<import("@/lib/types").InterceptAlwaysAllowResult>(`/intercept/pending/${id}/always-allow`, body),
   interceptExecution: (id: number, conversationId?: number) =>
     get<import("@/lib/types").InterceptExecution>(
       `/intercept/history/${id}/execution${conversationId ? `?conversation=${conversationId}` : ""}`,

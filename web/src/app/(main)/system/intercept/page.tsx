@@ -6,6 +6,7 @@ import {
   BotIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  HistoryIcon,
   LayersIcon,
   ListFilterIcon,
   Loader2Icon,
@@ -41,7 +42,15 @@ import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
 import { statusMeta, toneClasses } from "@/lib/status";
-import type { InterceptAction, InterceptRiskLevel, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
+import type {
+  InterceptAction,
+  InterceptRiskLevel,
+  InterceptRule,
+  InterceptRuleVersion,
+  JudgeConfig,
+  JudgeDayUsage,
+  Tool,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { ConfirmDeleteDialog } from "./_components/confirm-delete-dialog";
@@ -613,6 +622,12 @@ export default function InterceptPage() {
   const [pendingToggleIds, setPendingToggleIds] = React.useState<ReadonlySet<number>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = React.useState<InterceptRule | null>(null);
   const [deletePending, setDeletePending] = React.useState(false);
+  const [historyRule, setHistoryRule] = React.useState<InterceptRule | null>(null);
+  const [historyVersions, setHistoryVersions] = React.useState<InterceptRuleVersion[]>([]);
+  const [historyLoading, setHistoryLoading] = React.useState(false);
+  const [historyError, setHistoryError] = React.useState("");
+  const [rollbackReason, setRollbackReason] = React.useState("");
+  const [rollbackPending, setRollbackPending] = React.useState<number | null>(null);
   const [assetCount, setAssetCount] = React.useState<number | null>(null);
 
   // ---- rules overview / filters ----
@@ -720,14 +735,25 @@ export default function InterceptPage() {
       toast.error(t("Pattern cannot be empty"));
       return;
     }
+    const wantsRepeatable =
+      form.action === "ask" && form.repeatable && form.risk_level !== "high" && form.risk_level !== "critical";
+    const repeatChanged = wantsRepeatable !== Boolean(editing?.repeatable);
+    if (wantsRepeatable && repeatChanged && !form.repeat_reason.trim()) {
+      toast.error(t("A reason is required to enable repeat approval"));
+      return;
+    }
     dispatch({ type: "request/started", key: "save" });
     try {
+      let saved: InterceptRule;
       if (editing) {
-        await api.updateInterceptRule(editing.id, form);
+        saved = await api.updateInterceptRule(editing.id, form);
         toast.success(t("Rule updated"));
       } else {
-        await api.createInterceptRule(form);
+        saved = await api.createInterceptRule(form);
         toast.success(t("Rule created"));
+      }
+      if (repeatChanged) {
+        await api.setInterceptRuleRepeatable(saved.id, wantsRepeatable, form.repeat_reason.trim());
       }
       dispatch({ type: "editorChanged", patch: { open: false } });
       void load();
@@ -767,6 +793,42 @@ export default function InterceptPage() {
         next.delete(rule.id);
         return next;
       });
+    }
+  }
+
+  async function openHistory(rule: InterceptRule) {
+    setHistoryRule(rule);
+    setHistoryVersions([]);
+    setHistoryError("");
+    setRollbackReason("");
+    setHistoryLoading(true);
+    try {
+      const res = await api.interceptRuleVersions(rule.id);
+      setHistoryVersions(res.versions);
+    } catch (e) {
+      setHistoryError((e as Error).message);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function handleRollback(version: InterceptRuleVersion) {
+    if (!historyRule) return;
+    const reason = rollbackReason.trim();
+    if (!reason) {
+      toast.error(t("A reason is required to roll back a rule"));
+      return;
+    }
+    setRollbackPending(version.id);
+    try {
+      await api.rollbackInterceptRule(historyRule.id, version.id, historyRule.version ?? 0, reason);
+      toast.success(t("Rule rolled back as a new version"));
+      setHistoryRule(null);
+      void load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setRollbackPending(null);
     }
   }
 
@@ -1081,6 +1143,15 @@ export default function InterceptPage() {
                                 {rule.name}
                               </button>
                               <RuleSourceBadge name={rule.name} />
+                              {rule.repeatable ? (
+                                <Badge
+                                  variant="outline"
+                                  className="h-4 shrink-0 border-info/35 bg-info/10 px-1.5 text-[10px] font-normal text-info"
+                                  title={t("Repeat approval is enabled for this rule")}
+                                >
+                                  {t("Repeatable")}
+                                </Badge>
+                              ) : null}
                             </div>
                           </TableCell>
                           <TableCell>
@@ -1134,6 +1205,16 @@ export default function InterceptPage() {
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center justify-end gap-0.5">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => void openHistory(rule)}
+                                title={t("Version history")}
+                                aria-label={t("Version history")}
+                              >
+                                <HistoryIcon className="h-3.5 w-3.5" />
+                              </Button>
                               <Button
                                 size="icon"
                                 variant="ghost"
@@ -1213,7 +1294,7 @@ export default function InterceptPage() {
               <Input
                 type="number"
                 value={form.priority}
-                onChange={(e) => set({ priority: parseInt(e.target.value) || 0 })}
+                onChange={(e) => set({ priority: Number.parseInt(e.target.value, 10) || 0 })}
               />
             </Field>
 
@@ -1383,11 +1464,44 @@ export default function InterceptPage() {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="deny">{t("Auto-deny")}</SelectItem>
-                          <SelectItem value="allow">{t("Auto-allow")}</SelectItem>
+                          <SelectItem
+                            value="allow"
+                            disabled={form.risk_level === "high" || form.risk_level === "critical"}
+                          >
+                            {t("Auto-allow")}
+                          </SelectItem>
                         </SelectContent>
                       </Select>
                     </Field>
                   </div>
+                )}
+                <Separator />
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{t("Allow repeat approval after one manual approval")}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {t(
+                        "Only applies to this rule when it is low/medium risk, has no stateful obligation, and the exact call context matches. High call risk and any policy change still force a new approval.",
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.repeatable}
+                    disabled={form.risk_level === "high" || form.risk_level === "critical"}
+                    onCheckedChange={(v) => set({ repeatable: v })}
+                    aria-label={t("Allow repeat approval")}
+                  />
+                </div>
+                {form.repeatable && (
+                  <Field label={t("Reason for enabling repeat approval")}>
+                    <Textarea
+                      value={form.repeat_reason}
+                      onChange={(e) => set({ repeat_reason: e.target.value })}
+                      placeholder={t("Why is it safe to reuse an approval for this rule?")}
+                      rows={2}
+                      className="resize-none"
+                    />
+                  </Field>
                 )}
               </>
             )}
@@ -1477,6 +1591,87 @@ export default function InterceptPage() {
             <Button size="sm" onClick={saveScope} disabled={scopeSaving || scopeLoading}>
               {scopeSaving ? t("Saving…") : t("Save")}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={historyRule !== null}
+        onOpenChange={(next) => {
+          if (!next && rollbackPending === null) setHistoryRule(null);
+        }}
+      >
+        <DialogContent
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+          style={{ maxHeight: "min(80vh, 640px)" }}
+        >
+          <DialogHeader className="border-b px-6 py-4">
+            <DialogTitle>{t("Version history")}</DialogTitle>
+            <DialogDescription>{historyRule?.name}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            <Field label={t("Rollback reason")}>
+              <Input
+                value={rollbackReason}
+                onChange={(e) => setRollbackReason(e.target.value)}
+                placeholder={t("Why are you rolling back this rule?")}
+              />
+            </Field>
+            {historyLoading ? (
+              <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+                <Loader2Icon className="h-4 w-4 animate-spin" />
+                {t("Loading…")}
+              </div>
+            ) : historyError ? (
+              <p className="py-4 text-sm text-destructive">{historyError}</p>
+            ) : historyVersions.length === 0 ? (
+              <p className="py-4 text-sm text-muted-foreground">{t("No version history yet.")}</p>
+            ) : (
+              <div className="space-y-2">
+                {historyVersions.map((version) => (
+                  <div key={version.id} className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className="h-5 px-1.5 text-[11px] tabular-nums">
+                          v{version.version}
+                        </Badge>
+                        <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                          {t(version.event)}
+                        </Badge>
+                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                          rev {version.policy_revision}
+                        </span>
+                      </div>
+                      <p className="text-xs">
+                        {version.actor || t("system")}
+                        {version.reason ? ` · ${version.reason}` : ""}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {new Date(version.created_at).toLocaleString(intlLocale)}
+                      </p>
+                      <code
+                        className="block truncate rounded bg-muted px-1.5 py-0.5 text-[11px]"
+                        title={String(version.snapshot.pattern ?? "")}
+                      >
+                        {String(version.snapshot.pattern ?? "")}
+                      </code>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rollbackPending !== null || version.id === historyRule?.version_id}
+                      onClick={() => void handleRollback(version)}
+                    >
+                      {rollbackPending === version.id ? (
+                        <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        t("Roll back to this version")
+                      )}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
