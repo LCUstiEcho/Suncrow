@@ -2954,6 +2954,28 @@ export const api = {
     ),
   interceptPreviewRule: (id: number, pattern: string, days = 30) =>
     post<InterceptRulePreview>(`/intercept/rules/${id}/preview`, { pattern, days }),
+  interceptRegressionSamples: (ruleId?: number, label?: string, limit = 100) => {
+    const query = new URLSearchParams();
+    if (ruleId) query.set("rule_id", String(ruleId));
+    if (label) query.set("label", label);
+    query.set("limit", String(limit));
+    return get<{ samples: import("@/lib/types").InterceptRegressionSample[] }>(
+      `/intercept/regression-samples?${query.toString()}`,
+    ).then((r) => arr(r.samples));
+  },
+  interceptCreateRegressionSample: (body: {
+    pending_id?: number;
+    rule_id?: number;
+    label: import("@/lib/types").InterceptRegressionLabel;
+    tool_name?: string;
+    input?: string;
+    note?: string;
+  }) =>
+    post<{ sample: import("@/lib/types").InterceptRegressionSample; duplicate: boolean }>(
+      "/intercept/regression-samples",
+      body,
+    ),
+  interceptDeleteRegressionSample: (id: number) => del<{ deleted: number }>(`/intercept/regression-samples/${id}`),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>

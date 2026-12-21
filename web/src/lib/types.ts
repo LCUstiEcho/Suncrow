@@ -3576,6 +3576,7 @@ export interface InterceptSampleGroup {
   signature: string;
   sample: string;
   count: number;
+  pending_id?: number;
 }
 
 export interface InterceptRuleInsight {
@@ -3615,9 +3616,62 @@ export interface InterceptAutoTuningConfig {
 }
 
 export interface InterceptRulePreviewItem {
+  pending_id?: number;
   tool_name: string;
   input: string;
   matched: boolean;
+  old_matched: boolean;
+  change: "unchanged_matched" | "unchanged_missed" | "reduced" | "added";
+}
+
+export interface InterceptRulePreviewDiff {
+  old_matched: number;
+  new_matched: number;
+  unchanged_matched: number;
+  reduced: number;
+  added: number;
+  unchanged_missed: number;
+}
+
+export type InterceptRegressionLabel = "should_block" | "false_positive" | "legit_allow" | "danger_baseline";
+
+export interface InterceptRegressionSample {
+  id: number;
+  rule_id?: number;
+  label: InterceptRegressionLabel;
+  tool_name: string;
+  input: string;
+  note: string;
+  source: string;
+  created_by: string;
+  redacted: boolean;
+  created_at: string;
+}
+
+export interface InterceptRegressionFailure {
+  sample_id: number;
+  label: InterceptRegressionLabel;
+  tool_name: string;
+  input: string;
+  reason: string;
+  old_matched: boolean;
+  new_matched: boolean;
+}
+
+export interface InterceptRegressionEvaluation {
+  total: number;
+  danger_total: number;
+  danger_passed: number;
+  danger_failed: number;
+  should_block_total: number;
+  should_block_regressed: number;
+  false_positive_old: number;
+  false_positive_new: number;
+  legit_allow_old: number;
+  legit_allow_new: number;
+  safe_to_apply: boolean;
+  blocking_failures: InterceptRegressionFailure[];
+  warnings: string[];
 }
 
 export interface InterceptRulePreview {
@@ -3625,6 +3679,8 @@ export interface InterceptRulePreview {
   matched: number;
   missed: number;
   items: InterceptRulePreviewItem[];
+  diff: InterceptRulePreviewDiff;
+  regression: InterceptRegressionEvaluation;
 }
 
 // ---- Asset Intercept Rules (asset interception: global blocklist) ----

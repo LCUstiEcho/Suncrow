@@ -360,6 +360,19 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if err := s.checkRuleRegressionChange(pg, id, req); err != nil {
+		if errors.Is(err, errRuleRegressionFailed) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "candidate pattern fails guardrail regression samples; rule was not changed",
+				"code":  "regression_failed",
+			})
+		} else if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "rule not found")
+		} else {
+			writeErr(w, 400, err.Error())
+		}
+		return
+	}
 	rule, err := pg.UpdateInterceptRuleChecked(id, req.Name, req.MatchTarget, req.MatchType, req.Pattern, req.Action, req.Message, req.RiskLevel, req.Priority, req.Enabled, req.TimeoutEnabled, req.TimeoutSeconds, req.TimeoutAction, req.ExpectedVersion, s.ruleChange(r, req.Reason))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -374,9 +387,12 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 }
 
 type interceptPreviewItem struct {
-	ToolName string `json:"tool_name"`
-	Input    string `json:"input"`
-	Matched  bool   `json:"matched"`
+	PendingID int64  `json:"pending_id,omitempty"`
+	ToolName  string `json:"tool_name"`
+	Input     string `json:"input"`
+	Matched   bool   `json:"matched"`
+	OldMatch  bool   `json:"old_matched"`
+	Change    string `json:"change"`
 }
 
 func (s *Server) interceptPreviewRule(w http.ResponseWriter, r *http.Request) {
@@ -429,22 +445,102 @@ func (s *Server) interceptPreviewRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	regressionSamples, err := pg.ListInterceptRegressionSamples(rule.ID, "", 500)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	regression, err := intercept.EvaluateRuleRegressions(*rule, req.Pattern, regressionSamples)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	var oldMatcher func(string, []byte) bool
+	if strings.TrimSpace(rule.Pattern) != "" {
+		if m, err := intercept.PreviewRulePattern(*rule, rule.Pattern); err == nil {
+			oldMatcher = m
+		}
+	}
 	items := make([]interceptPreviewItem, 0, len(samples))
 	matched := 0
+	diff := map[string]int{"old_matched": 0, "new_matched": 0, "unchanged_matched": 0, "reduced": 0, "added": 0, "unchanged_missed": 0}
 	for _, sample := range samples {
+		oldHit := oldMatcher != nil && oldMatcher(sample.ToolName, sample.Input)
 		hit := matcher(sample.ToolName, sample.Input)
 		if hit {
 			matched++
 		}
+		change := "unchanged_missed"
+		switch {
+		case oldHit && hit:
+			change = "unchanged_matched"
+		case oldHit && !hit:
+			change = "reduced"
+		case !oldHit && hit:
+			change = "added"
+		}
+		if oldHit {
+			diff["old_matched"]++
+		}
+		if hit {
+			diff["new_matched"]++
+		}
+		diff[change]++
 		items = append(items, interceptPreviewItem{
-			ToolName: sample.ToolName,
-			Input:    truncateText(string(sample.Input), 600),
-			Matched:  hit,
+			PendingID: sample.PendingID,
+			ToolName:  sample.ToolName,
+			Input:     truncateText(string(sample.Input), 600),
+			Matched:   hit,
+			OldMatch:  oldHit,
+			Change:    change,
 		})
 	}
 	writeJSON(w, 200, map[string]any{
 		"total": len(items), "matched": matched, "missed": len(items) - matched, "items": items,
+		"diff": diff, "regression": regression,
 	})
+}
+
+var errRuleRegressionFailed = errors.New("regression samples failed")
+
+// checkRuleRegressionChange blocks a pattern/match-type change that breaks a
+// saved danger baseline or should-block sample. Only previewed, deterministic
+// rule patterns are evaluated; stateful api_docs rules are skipped.
+func (s *Server) checkRuleRegressionChange(pg *db.DB, id int64, req interceptRuleReq) error {
+	rules, err := pg.ListInterceptRules()
+	if err != nil {
+		return err
+	}
+	var current *db.InterceptRule
+	for i := range rules {
+		if rules[i].ID == id {
+			current = &rules[i]
+			break
+		}
+	}
+	if current == nil {
+		return sql.ErrNoRows
+	}
+	patternChanged := req.Pattern != current.Pattern || req.MatchType != current.MatchType
+	if !patternChanged || current.MatchTarget == intercept.APIDocsMatchTarget || req.MatchTarget == intercept.APIDocsMatchTarget {
+		return nil
+	}
+	samples, err := pg.ListInterceptRegressionSamples(id, "", 500)
+	if err != nil {
+		return err
+	}
+	candidate := *current
+	candidate.Pattern = req.Pattern
+	candidate.MatchType = req.MatchType
+	candidate.MatchTarget = req.MatchTarget
+	eval, err := intercept.EvaluateRuleRegressionsForChange(*current, candidate, samples)
+	if err != nil {
+		return err
+	}
+	if !eval.SafeToApply {
+		return errRuleRegressionFailed
+	}
+	return nil
 }
 
 func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {

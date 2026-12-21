@@ -5,11 +5,13 @@ import * as React from "react";
 import {
   ActivityIcon,
   EyeIcon,
+  FlagIcon,
   Loader2Icon,
   PlayIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   ShieldQuestionIcon,
+  Trash2Icon,
   TrendingUpIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +33,8 @@ import type {
   InterceptAutoTuningConfig,
   InterceptInsights,
   InterceptPosture,
+  InterceptRegressionLabel,
+  InterceptRegressionSample,
   InterceptRevisionInsight,
   InterceptRule,
   InterceptRuleInsight,
@@ -60,6 +64,31 @@ const RECOMMENDATION_TONE: Record<InterceptRuleInsightRecommendation, string> = 
   active: "border-border bg-muted/50 text-muted-foreground",
   idle: "border-border text-muted-foreground",
 };
+
+const REGRESSION_LABELS: ReadonlyArray<{ value: InterceptRegressionLabel; label: string; hint: string }> = [
+  { value: "should_block", label: "Should block", hint: "This call must keep being matched when the rule is narrowed" },
+  { value: "false_positive", label: "False positive", hint: "Known harmless call that this rule should stop matching" },
+  { value: "legit_allow", label: "Legitimate allow", hint: "Authorized normal call that must stay outside the rule" },
+  {
+    value: "danger_baseline",
+    label: "Danger baseline",
+    hint: "Mandatory dangerous sample; any candidate that misses it is blocked",
+  },
+];
+
+const PREVIEW_CHANGE_LABEL = {
+  added: "New match",
+  reduced: "Removed match",
+  unchanged_matched: "Still matches",
+  unchanged_missed: "No match",
+} as const;
+
+const PREVIEW_CHANGE_TONE = {
+  added: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  reduced: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  unchanged_matched: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  unchanged_missed: "border-border bg-muted/50 text-muted-foreground",
+} as const;
 
 function InsightStat({
   label,
@@ -128,6 +157,14 @@ export function RuleInsightsPanel({
   const [previewLoading, setPreviewLoading] = React.useState(false);
   const [previewError, setPreviewError] = React.useState("");
   const previewSeq = React.useRef(0);
+  const [sampleRule, setSampleRule] = React.useState<InterceptRule | null>(null);
+  const [samplePendingId, setSamplePendingId] = React.useState<number | null>(null);
+  const [sampleLabel, setSampleLabel] = React.useState<InterceptRegressionLabel>("should_block");
+  const [sampleNote, setSampleNote] = React.useState("");
+  const [savedSamples, setSavedSamples] = React.useState<InterceptRegressionSample[]>([]);
+  const [samplesLoading, setSamplesLoading] = React.useState(false);
+  const [sampleSaving, setSampleSaving] = React.useState(false);
+  const [sampleError, setSampleError] = React.useState("");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload intentionally invalidates the request.
   React.useEffect(() => {
@@ -256,9 +293,66 @@ export function RuleInsightsPanel({
 
   function usePreviewInEditor() {
     if (!previewRule || !previewResult || previewedPattern !== previewPattern) return;
+    if (!previewResult.regression.safe_to_apply) return;
     const nextRule = { ...previewRule, pattern: previewPattern };
     closePreview();
     onEdit(nextRule);
+  }
+
+  async function loadSavedSamples(ruleId: number) {
+    setSamplesLoading(true);
+    setSampleError("");
+    try {
+      setSavedSamples(await api.interceptRegressionSamples(ruleId, undefined, 100));
+    } catch (e) {
+      setSampleError((e as Error).message);
+    } finally {
+      setSamplesLoading(false);
+    }
+  }
+
+  function openSampleDialog(rule: InterceptRule, pendingId?: number) {
+    setSampleRule(rule);
+    setSamplePendingId(pendingId ?? null);
+    setSampleLabel("should_block");
+    setSampleNote("");
+    setSampleError("");
+    setSavedSamples([]);
+    void loadSavedSamples(rule.id);
+  }
+
+  async function saveSample() {
+    if (!sampleRule || sampleSaving) return;
+    setSampleSaving(true);
+    setSampleError("");
+    try {
+      const res = await api.interceptCreateRegressionSample({
+        pending_id: samplePendingId ?? undefined,
+        rule_id: sampleRule.id,
+        label: sampleLabel,
+        note: sampleNote.trim(),
+      });
+      toast.success(res.duplicate ? t("Sample already exists") : t("Regression sample saved"));
+      setSamplePendingId(null);
+      setSampleNote("");
+      await loadSavedSamples(sampleRule.id);
+    } catch (e) {
+      setSampleError((e as Error).message);
+    } finally {
+      setSampleSaving(false);
+    }
+  }
+
+  async function removeSample(id: number) {
+    if (!sampleRule) return;
+    setSampleError("");
+    try {
+      await api.interceptDeleteRegressionSample(id);
+      setSavedSamples((prev) => prev.filter((item) => item.id !== id));
+      toast.success(t("Regression sample deleted"));
+    } catch (e) {
+      setSampleError((e as Error).message);
+    }
   }
 
   const activeRules = React.useMemo(() => (insights?.rules ?? []).filter((row) => row.hits > 0), [insights]);
@@ -527,12 +621,22 @@ export function RuleInsightsPanel({
                       <TableCell className="max-w-[360px]">
                         {(row.sample_groups?.length
                           ? row.sample_groups
-                          : row.samples?.map((sample) => ({ signature: sample, sample, count: 1 }))
+                          : row.samples?.map((sample) => ({
+                              signature: sample,
+                              sample,
+                              count: 1,
+                              pending_id: undefined,
+                            }))
                         )?.length ? (
                           <div className="flex flex-col gap-1">
                             {(row.sample_groups?.length
                               ? row.sample_groups
-                              : (row.samples ?? []).map((sample) => ({ signature: sample, sample, count: 1 }))
+                              : (row.samples ?? []).map((sample) => ({
+                                  signature: sample,
+                                  sample,
+                                  count: 1,
+                                  pending_id: undefined,
+                                }))
                             )
                               .slice(0, 2)
                               .map((group, index) => (
@@ -547,6 +651,17 @@ export function RuleInsightsPanel({
                                     <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] tabular-nums">
                                       ×{group.count}
                                     </Badge>
+                                  ) : null}
+                                  {rule && group.pending_id ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+                                      title={t("Save as regression sample")}
+                                      onClick={() => openSampleDialog(rule, group.pending_id)}
+                                    >
+                                      <FlagIcon className="h-3 w-3" />
+                                    </Button>
                                   ) : null}
                                 </div>
                               ))}
@@ -591,6 +706,16 @@ export function RuleInsightsPanel({
                             onClick={() => rule && onEdit(rule)}
                           >
                             {t("Edit rule")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                            disabled={!rule}
+                            title={t("Regression samples")}
+                            onClick={() => rule && openSampleDialog(rule)}
+                          >
+                            <FlagIcon className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </TableCell>
@@ -769,6 +894,137 @@ export function RuleInsightsPanel({
       </Dialog>
 
       <Dialog
+        open={sampleRule !== null}
+        onOpenChange={(next) => {
+          if (!next && !sampleSaving) setSampleRule(null);
+        }}
+      >
+        <DialogContent className="flex max-h-[min(88dvh,46rem)] w-[calc(100%-2rem)] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle className="flex items-center gap-2">
+              <FlagIcon className="h-4 w-4" />
+              {t("Regression samples")}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {t(
+                "Label real requests so candidate patterns can be checked before a rule edit. Inputs are redacted before they are stored.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {sampleRule ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">
+              <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2">
+                <span className="truncate text-sm font-medium" title={sampleRule.name}>
+                  {sampleRule.name}
+                </span>
+                <StatusBadge
+                  domain="severity"
+                  value={sampleRule.risk_level}
+                  className="w-fit shrink-0 px-1.5 py-0 text-[10px]"
+                />
+              </div>
+
+              {samplePendingId ? (
+                <div className="space-y-2 rounded-lg border p-3">
+                  <div className="text-xs font-medium">{t("Label pending request #{id}", { id: samplePendingId })}</div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {REGRESSION_LABELS.map((item) => (
+                      <Button
+                        key={item.value}
+                        type="button"
+                        size="sm"
+                        variant={sampleLabel === item.value ? "default" : "outline"}
+                        className="h-auto justify-start px-2.5 py-1.5 text-left text-xs"
+                        title={t(item.hint)}
+                        onClick={() => setSampleLabel(item.value)}
+                      >
+                        {t(item.label)}
+                      </Button>
+                    ))}
+                  </div>
+                  <Input
+                    value={sampleNote}
+                    maxLength={500}
+                    onChange={(event) => setSampleNote(event.target.value)}
+                    placeholder={t("Optional note (for example: confirmed false positive by owner)")}
+                    className="h-8 text-xs"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setSamplePendingId(null)}>
+                      {t("Cancel selection")}
+                    </Button>
+                    <Button size="sm" disabled={sampleSaving} onClick={() => void saveSample()}>
+                      {sampleSaving ? <Loader2Icon className="h-3.5 w-3.5 animate-spin" /> : null}
+                      {t("Save sample")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                  {t("Use the flag icon on a recent request below to label it as a regression sample.")}
+                </p>
+              )}
+
+              {sampleError ? <p className="text-xs text-destructive">{sampleError}</p> : null}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium">{t("Saved samples for this rule")}</span>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">{savedSamples.length}</span>
+                </div>
+                <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border p-2">
+                  {samplesLoading ? (
+                    <div className="flex items-center justify-center py-4 text-xs text-muted-foreground">
+                      <Loader2Icon className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      {t("Loading…")}
+                    </div>
+                  ) : savedSamples.length === 0 ? (
+                    <p className="py-3 text-center text-xs text-muted-foreground">
+                      {t("No saved regression samples for this rule yet.")}
+                    </p>
+                  ) : (
+                    savedSamples.map((sample) => (
+                      <div key={sample.id} className="rounded-md border bg-muted/20 p-2">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                            {t(REGRESSION_LABELS.find((item) => item.value === sample.label)?.label ?? sample.label)}
+                          </Badge>
+                          <span className="font-mono text-[11px] text-muted-foreground">{sample.tool_name}</span>
+                          <span className="ml-auto text-[10px] text-muted-foreground">
+                            {new Date(sample.created_at).toLocaleString(intlLocale)}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                            title={t("Delete sample")}
+                            onClick={() => void removeSample(sample.id)}
+                          >
+                            <Trash2Icon className="h-3 w-3" />
+                          </Button>
+                        </div>
+                        {sample.note ? <p className="mt-1 text-[11px] text-muted-foreground">{sample.note}</p> : null}
+                        <pre className="mt-1 max-h-16 overflow-y-auto whitespace-pre-wrap break-all rounded bg-background/60 px-1.5 py-1 font-mono text-[10px]">
+                          {sample.input}
+                        </pre>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex shrink-0 items-center justify-end border-t px-6 py-3">
+            <Button variant="outline" size="sm" onClick={() => setSampleRule(null)} disabled={sampleSaving}>
+              {t("Close")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
         open={previewRule !== null}
         onOpenChange={(next) => {
           if (!next) closePreview();
@@ -848,6 +1104,87 @@ export function RuleInsightsPanel({
                 {previewError ? <span className="text-xs text-destructive">{previewError}</span> : null}
               </div>
 
+              {previewResult ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 font-normal">
+                      {t("New {count}", { count: previewResult.diff.added })}
+                    </Badge>
+                    <Badge variant="outline" className="h-5 px-1.5 font-normal">
+                      {t("Removed {count}", { count: previewResult.diff.reduced })}
+                    </Badge>
+                    <Badge variant="outline" className="h-5 px-1.5 font-normal">
+                      {t("Unchanged matches {count}", { count: previewResult.diff.unchanged_matched })}
+                    </Badge>
+                    <Badge variant="outline" className="h-5 px-1.5 font-normal">
+                      {t("Unchanged misses {count}", { count: previewResult.diff.unchanged_missed })}
+                    </Badge>
+                  </div>
+                  <div
+                    className={cn(
+                      "rounded-lg border p-2.5 text-xs",
+                      previewResult.regression.safe_to_apply
+                        ? "border-emerald-500/40 bg-emerald-500/5"
+                        : "border-destructive/50 bg-destructive/5",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">
+                        {previewResult.regression.safe_to_apply
+                          ? t("Regression samples passed")
+                          : t("Blocked by regression samples")}
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {t(
+                          "Danger baselines {passed}/{total} · should-block {sbPassed}/{sbTotal} · false positives {fpOld}→{fpNew} · legitimate {legitOld}→{legitNew}",
+                          {
+                            passed: previewResult.regression.danger_passed,
+                            total: previewResult.regression.danger_total,
+                            sbPassed:
+                              previewResult.regression.should_block_total -
+                              previewResult.regression.should_block_regressed,
+                            sbTotal: previewResult.regression.should_block_total,
+                            fpOld: previewResult.regression.false_positive_old,
+                            fpNew: previewResult.regression.false_positive_new,
+                            legitOld: previewResult.regression.legit_allow_old,
+                            legitNew: previewResult.regression.legit_allow_new,
+                          },
+                        )}
+                      </span>
+                    </div>
+                    {previewResult.regression.warnings.map((warning) => (
+                      <p key={warning} className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                        {warning}
+                      </p>
+                    ))}
+                    {previewResult.regression.blocking_failures.length > 0 ? (
+                      <div className="mt-2 space-y-1.5">
+                        {previewResult.regression.blocking_failures.map((failure) => (
+                          <div
+                            key={failure.sample_id}
+                            className="rounded border border-destructive/30 bg-background/70 p-1.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="destructive" className="h-4 px-1.5 text-[10px]">
+                                {t(
+                                  REGRESSION_LABELS.find((item) => item.value === failure.label)?.label ??
+                                    failure.label,
+                                )}
+                              </Badge>
+                              <span className="font-mono text-[11px]">{failure.tool_name}</span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-destructive">{failure.reason}</p>
+                            <pre className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-all rounded bg-muted/50 px-1.5 py-1 font-mono text-[10px]">
+                              {failure.input}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
                 {!previewResult ? (
                   <p className="p-6 text-center text-xs text-muted-foreground">
@@ -860,18 +1197,16 @@ export function RuleInsightsPanel({
                 ) : (
                   <div className="divide-y">
                     {previewResult.items.map((item, index) => (
-                      <div key={`${item.tool_name}-${index}`} className="space-y-1 px-3 py-2">
+                      <div key={`${item.pending_id ?? item.tool_name}-${index}`} className="space-y-1 px-3 py-2">
                         <div className="flex items-center gap-2">
                           <Badge
                             variant="outline"
                             className={cn(
                               "h-4 shrink-0 px-1.5 text-[10px] font-medium",
-                              item.matched
-                                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                              PREVIEW_CHANGE_TONE[item.change],
                             )}
                           >
-                            {item.matched ? t("Still matches") : t("No longer matches")}
+                            {t(PREVIEW_CHANGE_LABEL[item.change])}
                           </Badge>
                           <span className="font-mono text-[11px] text-muted-foreground">{item.tool_name}</span>
                         </div>
@@ -892,7 +1227,12 @@ export function RuleInsightsPanel({
             </Button>
             <Button
               size="sm"
-              disabled={!previewResult || previewedPattern !== previewPattern || !previewPattern.trim()}
+              disabled={
+                !previewResult ||
+                previewedPattern !== previewPattern ||
+                !previewPattern.trim() ||
+                !previewResult.regression.safe_to_apply
+              }
               onClick={usePreviewInEditor}
             >
               {t("Use in editor")}

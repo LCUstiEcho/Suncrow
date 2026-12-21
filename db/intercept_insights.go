@@ -36,6 +36,7 @@ type InterceptSampleGroup struct {
 	Signature string `json:"signature"`
 	Sample    string `json:"sample"`
 	Count     int    `json:"count"`
+	PendingID int64  `json:"pending_id,omitempty"`
 }
 
 // InterceptInsights is the aggregate response of GET /api/intercept/insights.
@@ -220,6 +221,7 @@ WITH period AS (
 ),
 normalized AS (
     SELECT p.rule_id,
+           p.id,
            md5(regexp_replace(p.tool_input::text, '[[:space:]]+', ' ', 'g')) AS sig,
            left(regexp_replace(p.tool_input::text, '[[:space:]]+', ' ', 'g'), 240) AS sample,
            p.created_at
@@ -230,16 +232,17 @@ normalized AS (
       AND COALESCE(p.decision_source, '') <> 'repeat'
 ),
 grouped AS (
-    SELECT rule_id, sig, min(sample) AS sample, count(*) AS n, max(created_at) AS last_seen
+    SELECT rule_id, sig, min(sample) AS sample, count(*) AS n, max(created_at) AS last_seen,
+           (array_agg(id ORDER BY created_at DESC))[1] AS pending_id
     FROM normalized
     GROUP BY rule_id, sig
 ),
 ranked AS (
-    SELECT rule_id, sig, sample, n,
+    SELECT rule_id, sig, sample, n, pending_id,
            row_number() OVER (PARTITION BY rule_id ORDER BY n DESC, last_seen DESC, sig) AS rn
     FROM grouped
 )
-SELECT rule_id, sig, sample, n
+SELECT rule_id, sig, sample, n, pending_id
 FROM ranked
 WHERE rn <= 3
 ORDER BY rule_id, rn`, days)
@@ -251,7 +254,7 @@ ORDER BY rule_id, rn`, days)
 	for rows.Next() {
 		var id int64
 		var g InterceptSampleGroup
-		if err := rows.Scan(&id, &g.Signature, &g.Sample, &g.Count); err != nil {
+		if err := rows.Scan(&id, &g.Signature, &g.Sample, &g.Count, &g.PendingID); err != nil {
 			return nil, err
 		}
 		out[id] = append(out[id], g)
@@ -261,8 +264,9 @@ ORDER BY rule_id, rn`, days)
 
 // InterceptPromptSample is one recent raw request that triggered a rule.
 type InterceptPromptSample struct {
-	ToolName string          `json:"tool_name"`
-	Input    json.RawMessage `json:"input"`
+	PendingID int64           `json:"pending_id"`
+	ToolName  string          `json:"tool_name"`
+	Input     json.RawMessage `json:"input"`
 }
 
 // ListInterceptPromptSamples returns recent human-approval prompts for a rule
@@ -281,7 +285,7 @@ func (d *DB) ListInterceptPromptSamples(ruleID int64, days, limit int) ([]Interc
 		limit = 50
 	}
 	rows, err := d.Query(`
-SELECT p.tool_name, p.tool_input
+SELECT p.id, p.tool_name, p.tool_input
 FROM intercept_pending p
 WHERE p.rule_id = $1
   AND p.created_at >= now() - make_interval(days => $2::int)
@@ -296,7 +300,7 @@ LIMIT $3`, ruleID, days, limit)
 	out := []InterceptPromptSample{}
 	for rows.Next() {
 		var s InterceptPromptSample
-		if err := rows.Scan(&s.ToolName, &s.Input); err != nil {
+		if err := rows.Scan(&s.PendingID, &s.ToolName, &s.Input); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
