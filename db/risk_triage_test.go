@@ -111,6 +111,55 @@ func TestRiskTriageQueueKeepsHumanStateAcrossRematchAndAuditsTransitions(t *test
 	}
 }
 
+func TestRiskMatchStrengthDerivationAndFilters(t *testing.T) {
+	cases := []struct {
+		name    string
+		reasons []string
+		want    string
+	}{
+		{"exact", []string{"product_token_fallback", "cpe_exact_version"}, RiskMatchStrengthStrong},
+		{"wildcard", []string{"product_token_fallback", "cpe_product_wildcard"}, RiskMatchStrengthMedium},
+		{"weak", []string{"product_token_fallback"}, RiskMatchStrengthWeak},
+		{"unknown", []string{"future_reason"}, RiskMatchStrengthUnknown},
+	}
+	for _, tc := range cases {
+		if got := RiskMatchStrengthFromReasons(tc.reasons); got != tc.want {
+			t.Fatalf("%s: got %s want %s", tc.name, got, tc.want)
+		}
+	}
+
+	d, err := Open(scratchDSN(t, "risk_strength"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	f := newRiskTriageFixture(t, d, "strength")
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	page, err := store.ListQueue(ctx, RiskIntelQueueFilter{CompanyID: f.companyID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].MatchStrength != RiskMatchStrengthStrong {
+		t.Fatalf("initial page=%+v err=%v", page, err)
+	}
+	if err := store.ReplaceRiskCVEMatches(ctx, f.cveID, "test-weak", []RiskIntelMatch{{
+		AssetRefID: f.refID, AssetID: f.assetID, CompanyID: f.companyID,
+		Reasons: []string{"product_token_fallback"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	reliable, err := store.ListQueue(ctx, RiskIntelQueueFilter{CompanyID: f.companyID, Strength: "reliable"})
+	if err != nil || reliable.Total != 0 {
+		t.Fatalf("reliable total=%d err=%v", reliable.Total, err)
+	}
+	weak, err := store.ListQueue(ctx, RiskIntelQueueFilter{CompanyID: f.companyID, Strength: RiskMatchStrengthWeak})
+	if err != nil || weak.Total != 1 || weak.Items[0].MatchStrength != RiskMatchStrengthWeak {
+		t.Fatalf("weak page=%+v err=%v", weak, err)
+	}
+	summary, err := store.RiskReviewSummary(ctx, f.companyID)
+	if err != nil || summary.MatchStrengthCounts[RiskMatchStrengthWeak] != 1 {
+		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+}
+
 func TestRiskQueueCountsInactiveIndependentlyOfSelectedState(t *testing.T) {
 	d, err := Open(scratchDSN(t, "risk_inactive_counts"))
 	if err != nil {

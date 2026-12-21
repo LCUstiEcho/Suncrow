@@ -320,6 +320,165 @@ func TestRiskReviewRunLifecycleBudgetAndIdempotency(t *testing.T) {
 	}
 }
 
+func TestRiskReviewExpiredLeaseResumesWithinAttemptLimit(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_review_resume"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	run, err := store.CreateRiskReviewRun(ctx, RiskReviewRunInput{
+		Trigger: "manual", Mode: "ids", MatchIDs: []int64{11, 12, 13},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= RiskReviewMaxRunAttempts; attempt++ {
+		claimed, err := store.ClaimNextRiskReviewRun(ctx, 0)
+		if err != nil || claimed == nil || claimed.ID != run.ID {
+			t.Fatalf("attempt %d claim=%+v err=%v", attempt, claimed, err)
+		}
+		if claimed.AttemptCount != attempt {
+			t.Fatalf("attempt %d count=%d", attempt, claimed.AttemptCount)
+		}
+		if _, err := d.Exec(`UPDATE risk_review_runs SET lease_expires_at = now() - interval '1 minute' WHERE id=$1`, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.RecoverExpiredRiskReviewRuns(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, err := store.GetRiskReviewRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt < RiskReviewMaxRunAttempts {
+			if after.Status != "queued" || after.ErrorCode != "" {
+				t.Fatalf("attempt %d recovery status=%s code=%s", attempt, after.Status, after.ErrorCode)
+			}
+		} else if after.Status != "failed" || after.ErrorCode != "run_lease_expired" {
+			t.Fatalf("final attempt status=%s code=%s", after.Status, after.ErrorCode)
+		}
+	}
+
+	cancelRun, err := store.CreateRiskReviewRun(ctx, RiskReviewRunInput{
+		Trigger: "manual", Mode: "ids", MatchIDs: []int64{21},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimNextRiskReviewRun(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CancelRiskReviewRun(ctx, cancelRun.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE risk_review_runs SET lease_expires_at = now() - interval '1 minute' WHERE id=$1`, cancelRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecoverExpiredRiskReviewRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := store.GetRiskReviewRun(ctx, cancelRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.Status != "cancelled" || cancelled.CancelledAt == "" {
+		t.Fatalf("cancel recovery status=%s cancelled_at=%q", cancelled.Status, cancelled.CancelledAt)
+	}
+}
+
+func TestRiskReviewInterruptedRunIsReleasedForResume(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_review_interrupt"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	run, err := store.CreateRiskReviewRun(ctx, RiskReviewRunInput{
+		Trigger: "manual", Mode: "ids", MatchIDs: []int64{31, 32},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= RiskReviewMaxRunAttempts; attempt++ {
+		claimed, err := store.ClaimNextRiskReviewRun(ctx, 0)
+		if err != nil || claimed == nil || claimed.ID != run.ID {
+			t.Fatalf("attempt %d claim=%+v err=%v", attempt, claimed, err)
+		}
+		counts := RiskReviewRunCounts{
+			Total: 2, Suggested: 1, ItemOutcomes: map[string]string{"31": "suggested"},
+			RejectCounts: map[string]int{}, TokenUsage: map[string]any{"input_tokens": 12},
+		}
+		status, err := store.ReleaseRiskReviewRunOnInterrupt(ctx, run.ID, counts, "worker shutting down")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt < RiskReviewMaxRunAttempts {
+			if status != "queued" {
+				t.Fatalf("attempt %d release status=%q", attempt, status)
+			}
+			after, err := store.GetRiskReviewRun(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Status != "queued" || after.ErrorCode != "" || after.AttemptCount != attempt {
+				t.Fatalf("attempt %d after release status=%s code=%s attempts=%d",
+					attempt, after.Status, after.ErrorCode, after.AttemptCount)
+			}
+			if after.Suggested != 1 || after.ItemOutcomes["31"] != "suggested" {
+				t.Fatalf("attempt %d progress not preserved: %+v", attempt, after)
+			}
+			if after.LeaseExpiresAt != "" {
+				t.Fatalf("attempt %d lease not cleared: %q", attempt, after.LeaseExpiresAt)
+			}
+			continue
+		}
+		if status != "failed" {
+			t.Fatalf("final release status=%q", status)
+		}
+		after, err := store.GetRiskReviewRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Status != "failed" || after.ErrorCode != "run_interrupted" {
+			t.Fatalf("final after release status=%s code=%s", after.Status, after.ErrorCode)
+		}
+	}
+
+	cancelRun, err := store.CreateRiskReviewRun(ctx, RiskReviewRunInput{
+		Trigger: "manual", Mode: "ids", MatchIDs: []int64{41},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimNextRiskReviewRun(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CancelRiskReviewRun(ctx, cancelRun.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.ReleaseRiskReviewRunOnInterrupt(ctx, cancelRun.ID, RiskReviewRunCounts{}, "worker shutting down")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" {
+		t.Fatalf("cancel wins: release status=%q", status)
+	}
+	cancelled, err := store.GetRiskReviewRun(ctx, cancelRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.Status != "cancelled" || cancelled.CancelledAt == "" {
+		t.Fatalf("cancelled run status=%s cancelled_at=%q", cancelled.Status, cancelled.CancelledAt)
+	}
+	status, err = store.ReleaseRiskReviewRunOnInterrupt(ctx, cancelRun.ID, RiskReviewRunCounts{}, "duplicate release")
+	if err != nil || status != "" {
+		t.Fatalf("release of terminal run status=%q err=%v", status, err)
+	}
+}
+
 func TestRiskVerificationStateMachineAndEvidence(t *testing.T) {
 	d, err := Open(scratchDSN(t, "risk_verification"))
 	if err != nil {

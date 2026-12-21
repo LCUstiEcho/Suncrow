@@ -37,6 +37,14 @@ func TestRiskReviewAutoVerifyCandidatesMetricsAndRetention(t *testing.T) {
 	if len(candidates) != 0 {
 		t.Fatalf("candidate must require an authorization window: %+v", candidates)
 	}
+	summary, err := store.RiskReviewSummary(ctx, f.companyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.VerificationGate.Candidates != 1 || summary.VerificationGate.ScopeReady != 0 ||
+		summary.VerificationGate.Blocked["company_authorization_missing"] != 1 {
+		t.Fatalf("gate before authorization=%+v", summary.VerificationGate)
+	}
 	now := time.Now().UTC()
 	if _, err := d.Authorizations().Create(ctx, f.companyID, CompanyAuthorizationCreate{
 		AuthorizedBy: "p3-test", AuthorizationRef: fmt.Sprintf("p3-%d", now.UnixNano()),
@@ -52,6 +60,14 @@ func TestRiskReviewAutoVerifyCandidatesMetricsAndRetention(t *testing.T) {
 	}
 	if len(candidates) != 0 {
 		t.Fatalf("candidate must require an approved company scope: %+v", candidates)
+	}
+	summary, err = store.RiskReviewSummary(ctx, f.companyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.VerificationGate.Candidates != 1 || summary.VerificationGate.ScopeReady != 0 ||
+		summary.VerificationGate.Blocked["approved_scope_missing"] != 1 {
+		t.Fatalf("gate before approved scope=%+v", summary.VerificationGate)
 	}
 	if _, err := d.Exec(`INSERT INTO company_scope(company_id, kind, domain, raw, reason, approved_by_operator)
 		VALUES ($1, 'domain', 'risk-triage.example', 'risk-triage.example', 'p3-test', TRUE)`, f.companyID); err != nil {
@@ -74,8 +90,16 @@ func TestRiskReviewAutoVerifyCandidatesMetricsAndRetention(t *testing.T) {
 	if len(candidates) != 1 || candidates[0].MatchID != f.matchID || candidates[0].SuggestionID != saved.ID {
 		t.Fatalf("candidates=%+v", candidates)
 	}
+	summary, err = store.RiskReviewSummary(ctx, f.companyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.VerificationGate.Candidates != 1 || summary.VerificationGate.ScopeReady != 1 ||
+		len(summary.VerificationGate.Blocked) != 0 {
+		t.Fatalf("gate ready=%+v", summary.VerificationGate)
+	}
 
-	summary, err := store.RiskReviewSummary(ctx, f.companyID)
+	summary, err = store.RiskReviewSummary(ctx, f.companyID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,12 +12,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/LCUstiEcho/suncrow/db"
 )
+
+const riskReviewMaxOutputTokens = 8192
 
 const riskReviewSystemPrompt = `You are the risk review analyst of an authorized penetration-testing console.
 You only produce advisory review suggestions for existing CVE-to-asset matches. You cannot run tools, browse the internet, change triage state or change evidence.
@@ -321,6 +324,8 @@ func (w *riskReviewWorker) drain(ctx context.Context) {
 
 func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun, cfg riskReviewConfig) {
 	store := w.s.m.PG().RiskCalendar()
+	stopLease := startRiskReviewLeaseHeartbeat(ctx, store, run.ID, riskReviewRunLease)
+	defer stopLease()
 	counts := db.RiskReviewRunCounts{
 		Total: run.Total, Suggested: run.Suggested, Skipped: run.Skipped,
 		Rejected: run.Rejected, Failed: run.Failed, ItemOutcomes: map[string]string{},
@@ -329,8 +334,23 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 	for k, v := range run.ItemOutcomes {
 		counts.ItemOutcomes[k] = v
 	}
-	setOutcome := func(id int64, outcome string) {
-		counts.ItemOutcomes[strconv.FormatInt(id, 10)] = outcome
+	markOutcome := func(id int64, outcome string) bool {
+		key := strconv.FormatInt(id, 10)
+		if _, exists := counts.ItemOutcomes[key]; exists {
+			return false
+		}
+		counts.ItemOutcomes[key] = outcome
+		switch outcome {
+		case "suggested":
+			counts.Suggested++
+		case "skipped":
+			counts.Skipped++
+		case "rejected":
+			counts.Rejected++
+		case "failed":
+			counts.Failed++
+		}
+		return true
 	}
 	for k, v := range run.RejectCounts {
 		counts.RejectCounts[k] = v
@@ -351,6 +371,26 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 			log.Printf("[risk-review] progress run %d: %v", run.ID, err)
 		}
 	}
+	failUnset := func(candidates []int64) {
+		for _, id := range candidates {
+			markOutcome(id, "failed")
+		}
+	}
+	skipUnset := func(candidates []int64) {
+		for _, id := range candidates {
+			markOutcome(id, "skipped")
+		}
+	}
+	finishCompleted := func() {
+		if counts.Failed > 0 && len(problems) == 0 {
+			problems = append(problems, "one or more review items failed")
+		}
+		if len(problems) > 0 {
+			finish("completed", "partial_failures", strings.Join(problems, "; "))
+			return
+		}
+		finish("completed", "", "")
+	}
 	ids := append([]int64(nil), run.MatchIDs...)
 	if run.Mode == "pending" {
 		resolved, err := store.ListRiskReviewMatchIDsForRun(ctx, run.CompanyID, run.LimitCount)
@@ -366,11 +406,20 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 		finish("completed", "", "")
 		return
 	}
+	workIDs := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if _, done := counts.ItemOutcomes[strconv.FormatInt(id, 10)]; !done {
+			workIDs = append(workIDs, id)
+		}
+	}
+	if len(workIDs) == 0 {
+		finishCompleted()
+		return
+	}
 	provider, _, profileID, ok := w.s.riskReviewProvider(cfg)
 	if !ok {
-		for _, id := range ids {
-			setOutcome(id, "failed")
-		}
+		failUnset(ids)
+		progress()
 		finish("failed", "llm_unavailable", "no active LLM profile is configured")
 		return
 	}
@@ -387,144 +436,85 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 	if batchSize <= 0 {
 		batchSize = riskReviewDefaultBatchSize
 	}
-	for start := 0; start < len(ids); start += batchSize {
+	cancelledRun := false
+	budgetExhausted := false
+	var fatalCode, fatalMsg string
+
+	var processChunk func([]db.RiskReviewFacts) string
+	processChunk = func(batch []db.RiskReviewFacts) string {
+		if len(batch) == 0 {
+			return "ok"
+		}
 		if ctx.Err() != nil {
-			for _, id := range ids[start:] {
-				setOutcome(id, "failed")
-			}
-			finish("failed", "run_interrupted", ctx.Err().Error())
-			return
+			fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+			return "fatal"
 		}
 		cancelled, err := store.RiskReviewRunCancelRequested(ctx, run.ID)
 		if err != nil {
-			for _, id := range ids[start:] {
-				setOutcome(id, "failed")
+			if ctx.Err() != nil {
+				fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+			} else {
+				fatalCode, fatalMsg = "run_state_lost", err.Error()
 			}
-			finish("failed", "run_state_lost", err.Error())
-			return
+			return "fatal"
 		}
 		if cancelled {
-			finish("cancelled", "", "")
-			return
+			cancelledRun = true
+			return "cancelled"
 		}
 		if err := store.RenewRiskReviewRunLease(ctx, run.ID, riskReviewRunLease); err != nil {
 			log.Printf("[risk-review] renew lease %d: %v", run.ID, err)
 		}
-		end := start + batchSize
-		if end > len(ids) {
-			end = len(ids)
-		}
-		chunk := ids[start:end]
-		factsList, err := store.RiskReviewFacts(ctx, chunk)
-		if err != nil {
-			for _, id := range ids[start:] {
-				setOutcome(id, "failed")
-			}
-			finish("failed", "facts_failed", err.Error())
-			return
-		}
-		factsByID := make(map[int64]db.RiskReviewFacts, len(factsList))
-		for _, f := range factsList {
-			factsByID[f.MatchID] = f
-		}
-		latest, err := store.LatestRiskReviewDigests(ctx, chunk)
-		if err != nil {
-			for _, id := range ids[start:] {
-				setOutcome(id, "failed")
-			}
-			finish("failed", "facts_failed", err.Error())
-			return
-		}
-		outdatedAI := map[int64]bool{}
-		if cfg.refreshOutdated {
-			outdatedAI, err = store.ActiveRiskReviewOutdatedAIMatches(ctx, chunk)
-			if err != nil {
-				for _, id := range ids[start:] {
-					setOutcome(id, "failed")
-				}
-				finish("failed", "facts_failed", err.Error())
-				return
-			}
-		}
-		eligible := make([]db.RiskReviewFacts, 0, len(chunk))
-		for _, id := range chunk {
-			facts, ok := factsByID[id]
-			if !ok || !facts.Active {
-				counts.Skipped++
-				setOutcome(id, "skipped")
-				continue
-			}
-			digest := facts.Digest()
-			if digest == "" {
-				counts.Skipped++
-				setOutcome(id, "skipped")
-				continue
-			}
-			refreshOutdated := cfg.refreshOutdated && outdatedAI[id]
-			if m := latest[id]; m != nil && m[db.RiskReviewSourceAI] == digest && !refreshOutdated {
-				counts.Skipped++
-				setOutcome(id, "skipped")
-				continue
-			}
-			if !cfg.companyAllowed(facts.CompanyID) {
-				counts.Skipped++
-				setOutcome(id, "skipped")
-				continue
-			}
-			eligible = append(eligible, facts)
-		}
-		if len(eligible) == 0 {
-			progress()
-			continue
-		}
 		claimed, err := store.ClaimRiskReviewDailyBudget(ctx, cfg.dailyLimit)
 		if err != nil {
-			for _, id := range ids[start:] {
-				setOutcome(id, "failed")
+			if ctx.Err() != nil {
+				fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+			} else {
+				fatalCode, fatalMsg = "budget_failed", err.Error()
 			}
-			finish("failed", "budget_failed", err.Error())
-			return
+			return "fatal"
 		}
 		if !claimed {
-			counts.Skipped += len(eligible) + (len(ids) - end)
-			for _, item := range eligible {
-				setOutcome(item.MatchID, "skipped")
-			}
-			for _, id := range ids[start:] {
-				setOutcome(id, "skipped")
-			}
-			progress()
-			finish("completed", "budget_exhausted", "")
-			return
+			budgetExhausted = true
+			return "budget"
 		}
-		valid, rejected, usage, callErr, protocolErr := w.callModel(ctx, provider, cfg, language, run.ID, eligible)
+		valid, rejected, usage, callErr, protocolErr := w.callModel(ctx, provider, cfg, language, run.ID, batch)
 		tokens.addUsage(usage)
 		batchTokens := int64(usage.InputTokens + usage.OutputTokens + usage.CacheReadTokens + usage.CacheWriteTokens)
 		if err := store.AddRiskReviewDailyTokens(ctx, batchTokens); err != nil {
 			log.Printf("[risk-review] budget tokens: %v", err)
 		}
+		progress()
 		if callErr != nil {
-			counts.Failed += len(eligible)
-			for _, item := range eligible {
-				setOutcome(item.MatchID, "failed")
+			// A cancelled context means the worker is shutting down or the
+			// caller gave up, not that the model rejected this batch. Leave the
+			// items unset so the released run can resume them.
+			if ctx.Err() != nil {
+				fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+				return "fatal"
 			}
+			failUnset(matchIDsForFacts(batch))
 			problems = append(problems, truncateRunesLocal(callErr.Error(), 300))
 			progress()
-			continue
+			return "ok"
+		}
+		if protocolErr != nil && len(batch) > 1 {
+			middle := len(batch) / 2
+			if status := processChunk(batch[:middle]); status != "ok" {
+				return status
+			}
+			return processChunk(batch[middle:])
 		}
 		if protocolErr != nil {
-			counts.Failed += len(eligible)
-			for _, item := range eligible {
-				setOutcome(item.MatchID, "failed")
-			}
-			problems = append(problems, truncateRunesLocal(protocolErr.Error(), 300))
+			failUnset(matchIDsForFacts(batch))
+			problems = append(problems, truncateRunesLocal(fmt.Sprintf("%s (batch_size=%d)", protocolErr.Error(), len(batch)), 300))
 			progress()
-			continue
+			return "ok"
 		}
-		counts.Rejected += len(rejected)
 		for _, rej := range rejected {
-			counts.RejectCounts[rej.Code]++
-			setOutcome(rej.MatchID, "rejected")
+			if markOutcome(rej.MatchID, "rejected") {
+				counts.RejectCounts[rej.Code]++
+			}
 		}
 		for _, item := range valid {
 			digest := item.Facts.Digest()
@@ -536,21 +526,175 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 				MissingEvidence: item.MissingEvidence, Citations: item.Citations, VerificationPlan: item.Plan,
 			})
 			if err != nil {
-				counts.Failed++
-				setOutcome(item.Facts.MatchID, "failed")
-				problems = append(problems, "save suggestion: "+truncateRunesLocal(err.Error(), 200))
+				if markOutcome(item.Facts.MatchID, "failed") {
+					problems = append(problems, "save suggestion: "+truncateRunesLocal(err.Error(), 200))
+				}
 				continue
 			}
-			counts.Suggested++
-			setOutcome(item.Facts.MatchID, "suggested")
+			markOutcome(item.Facts.MatchID, "suggested")
 		}
 		progress()
+		return "ok"
 	}
-	if len(problems) > 0 {
-		finish("completed", "partial_failures", strings.Join(problems, "; "))
+
+batchLoop:
+	for start := 0; start < len(workIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(workIDs) {
+			end = len(workIDs)
+		}
+		chunk := workIDs[start:end]
+		factsList, err := store.RiskReviewFacts(ctx, chunk)
+		if err != nil {
+			if ctx.Err() != nil {
+				fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+			} else {
+				fatalCode, fatalMsg = "facts_failed", err.Error()
+			}
+			break batchLoop
+		}
+		factsByID := make(map[int64]db.RiskReviewFacts, len(factsList))
+		for _, f := range factsList {
+			factsByID[f.MatchID] = f
+		}
+		latest, err := store.LatestRiskReviewDigests(ctx, chunk)
+		if err != nil {
+			if ctx.Err() != nil {
+				fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+			} else {
+				fatalCode, fatalMsg = "facts_failed", err.Error()
+			}
+			break batchLoop
+		}
+		outdatedAI := map[int64]bool{}
+		if cfg.refreshOutdated {
+			outdatedAI, err = store.ActiveRiskReviewOutdatedAIMatches(ctx, chunk)
+			if err != nil {
+				if ctx.Err() != nil {
+					fatalCode, fatalMsg = "run_interrupted", ctx.Err().Error()
+				} else {
+					fatalCode, fatalMsg = "facts_failed", err.Error()
+				}
+				break batchLoop
+			}
+		}
+		eligible := make([]db.RiskReviewFacts, 0, len(chunk))
+		for _, id := range chunk {
+			facts, ok := factsByID[id]
+			if !ok || !facts.Active {
+				markOutcome(id, "skipped")
+				continue
+			}
+			digest := facts.Digest()
+			if digest == "" {
+				markOutcome(id, "skipped")
+				continue
+			}
+			refreshOutdated := cfg.refreshOutdated && outdatedAI[id]
+			if m := latest[id]; m != nil && m[db.RiskReviewSourceAI] == digest && !refreshOutdated {
+				markOutcome(id, "skipped")
+				continue
+			}
+			if !cfg.companyAllowed(facts.CompanyID) {
+				markOutcome(id, "skipped")
+				continue
+			}
+			eligible = append(eligible, facts)
+		}
+		if len(eligible) == 0 {
+			progress()
+			continue
+		}
+		switch status := processChunk(eligible); status {
+		case "ok":
+			continue
+		case "budget", "cancelled", "fatal":
+			break batchLoop
+		}
+	}
+	if cancelledRun {
+		finish("cancelled", "", "")
 		return
 	}
-	finish("completed", "", "")
+	if fatalCode != "" {
+		if fatalCode == "run_interrupted" {
+			w.releaseInterruptedRun(ctx, store, run.ID, counts, tokens, fatalMsg)
+			return
+		}
+		failUnset(ids)
+		progress()
+		finish("failed", fatalCode, fatalMsg)
+		return
+	}
+	if budgetExhausted {
+		skipUnset(ids)
+		progress()
+		finish("completed", "budget_exhausted", "")
+		return
+	}
+	finishCompleted()
+}
+
+// releaseInterruptedRun hands a run back to the queue when the worker is
+// interrupted (shutdown, cancelled context). Partial progress is persisted and
+// the run resumes from the unfinished items; the store decides whether the
+// attempt budget is exhausted or an operator cancellation wins.
+func (w *riskReviewWorker) releaseInterruptedRun(ctx context.Context, store *db.RiskCalendarStore, runID int64, counts db.RiskReviewRunCounts, tokens riskReviewTokenTotals, reason string) {
+	counts.TokenUsage = tokens.toMap()
+	relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	status, err := store.ReleaseRiskReviewRunOnInterrupt(relCtx, runID, counts, reason)
+	if err != nil {
+		log.Printf("[risk-review] release interrupted run %d: %v", runID, err)
+		return
+	}
+	log.Printf("[risk-review] run %d interrupted (state=%s): %s", runID, status, reason)
+	wakeRiskReviewSweep()
+}
+
+// startRiskReviewLeaseHeartbeat renews the worker lease while a run is being
+// processed. One model call can outlast the lease, and a stale lease would let
+// another worker recover and re-claim the same run while this worker is still
+// waiting on the provider.
+func startRiskReviewLeaseHeartbeat(ctx context.Context, store *db.RiskCalendarStore, runID int64, lease time.Duration) func() {
+	interval := lease / 3
+	if interval < 10*time.Second {
+		interval = 10 * time.Second
+	}
+	hbCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-ticker.C:
+				renewCtx, cancelRenew := context.WithTimeout(context.WithoutCancel(hbCtx), 5*time.Second)
+				if err := store.RenewRiskReviewRunLease(renewCtx, runID, lease); err != nil {
+					log.Printf("[risk-review] lease heartbeat run %d: %v", runID, err)
+				}
+				cancelRenew()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
+}
+
+func matchIDsForFacts(batch []db.RiskReviewFacts) []int64 {
+	ids := make([]int64, 0, len(batch))
+	for _, item := range batch {
+		ids = append(ids, item.MatchID)
+	}
+	return ids
 }
 
 // callModel performs one batch call with at most one retry for transport or
@@ -568,7 +712,7 @@ func (w *riskReviewWorker) callModel(ctx context.Context, provider llm.Provider,
 	request := llm.CompletionRequest{
 		System:    []string{riskReviewSystemPrompt},
 		Messages:  []llm.Message{llm.UserText(pack)},
-		MaxTokens: 4096,
+		MaxTokens: riskReviewMaxOutputTokens,
 	}
 	attempts := 0
 	maxTokensAdjusted := false
@@ -590,10 +734,7 @@ func (w *riskReviewWorker) callModel(ctx context.Context, provider llm.Provider,
 		}
 		stop = strings.ToLower(strings.TrimSpace(stop))
 		if stop == "max_tokens" || stop == "length" || stop == "max_output_tokens" {
-			protocolErr = riskProtocolErrorf("model output was truncated")
-			if attempts < 2 {
-				continue
-			}
+			protocolErr = &riskReviewProtocolError{Message: "model output was truncated", Truncated: true}
 			return nil, nil, usage, nil, protocolErr
 		}
 		valid, rejected, verr := validateRiskReviewOutput(msg.Text(), batch)

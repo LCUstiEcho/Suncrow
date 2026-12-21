@@ -27,6 +27,7 @@ type RiskIntelQueueFilter struct {
 	Severity      string
 	KEVOnly       bool
 	MinEPSS       float64
+	Strength      string
 	Query         string
 	ReviewVerdict string
 	ReviewStatus  string
@@ -56,6 +57,7 @@ type RiskIntelQueueItem struct {
 	TriageState         string           `json:"triage_state"`
 	Revision            int64            `json:"revision"`
 	MatchReasons        []string         `json:"match_reasons"`
+	MatchStrength       string           `json:"match_strength"`
 	MatcherVersion      string           `json:"matcher_version"`
 	Active              bool             `json:"active"`
 	FirstMatchedAt      string           `json:"first_matched_at"`
@@ -232,6 +234,7 @@ func scanRiskQueueRows(rows *sql.Rows) ([]RiskIntelQueueItem, error) {
 		if item.MatchReasons == nil {
 			item.MatchReasons = []string{}
 		}
+		item.MatchStrength = RiskMatchStrengthFromReasons(item.MatchReasons)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -273,6 +276,15 @@ func riskQueueWhere(filter RiskIntelQueueFilter, includeState bool) (string, []a
 	}
 	if filter.MinEPSS > 0 {
 		add(filter.MinEPSS, "c.epss_scored AND c.epss >= $%d")
+	}
+	switch filter.Strength {
+	case "":
+	case "reliable":
+		conds = append(conds, "NOT ("+riskMatchStrengthSQL("m")+" = 'weak')")
+	case RiskMatchStrengthStrong, RiskMatchStrengthMedium, RiskMatchStrengthWeak:
+		conds = append(conds, riskMatchStrengthSQL("m")+" = '"+filter.Strength+"'")
+	default:
+		conds = append(conds, "FALSE")
 	}
 	if filter.Query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(filter.Query)
@@ -341,7 +353,7 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+where, args...).Scan(&page.T
 	}
 	queryArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 	rows, err := s.db.QueryContext(ctx, riskQueueSelect+where+
-		fmt.Sprintf(" ORDER BY CASE m.triage_state WHEN 'in_review' THEN 0 WHEN 'pending_review' THEN 1 ELSE 2 END, c.kev_added_at IS NULL, c.epss DESC, c.cvss DESC, m.id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), queryArgs...)
+		fmt.Sprintf(" ORDER BY CASE m.triage_state WHEN 'in_review' THEN 0 WHEN 'pending_review' THEN 1 ELSE 2 END, %s, c.kev_added_at IS NULL, c.epss DESC, c.cvss DESC, m.id DESC LIMIT $%d OFFSET $%d", riskMatchStrengthOrderSQL("m"), len(args)+1, len(args)+2), queryArgs...)
 	if err != nil {
 		return nil, err
 	}

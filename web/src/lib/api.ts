@@ -3633,6 +3633,7 @@ export const api = {
       severity?: string;
       kevOnly?: boolean;
       minEpss?: number;
+      strength?: string;
       query?: string;
       linked?: boolean;
       reviewVerdict?: string;
@@ -3650,6 +3651,7 @@ export const api = {
     if (params.severity) q.set("severity", params.severity);
     if (params.kevOnly) q.set("kev", "true");
     if (params.minEpss !== undefined) q.set("min_epss", String(params.minEpss));
+    if (params.strength) q.set("strength", params.strength);
     if (params.query) q.set("q", params.query);
     if (params.linked !== undefined) q.set("linked", params.linked ? "true" : "false");
     if (params.reviewVerdict) q.set("review_verdict", params.reviewVerdict);

@@ -4831,6 +4831,7 @@ export interface RiskCalendarResponse {
 export type RiskTriageState = "pending_review" | "in_review" | "ignored" | "closed";
 export type RiskEvidenceLevel = "fingerprint_matched" | "confirmed_present" | "confirmed_exploited";
 export type RiskExploitabilityState = "not_tested" | "inconclusive" | "verified" | "failed";
+export type RiskMatchStrength = "strong" | "medium" | "weak" | "unknown";
 
 export interface RiskIntelQueueItem {
   id: number;
@@ -4851,6 +4852,7 @@ export interface RiskIntelQueueItem {
   triage_state: RiskTriageState;
   revision: number;
   match_reasons: string[];
+  match_strength: RiskMatchStrength;
   matcher_version: string;
   active: boolean;
   first_matched_at: string;
@@ -4929,6 +4931,7 @@ export interface RiskReviewRun {
   trigger: "auto" | "manual" | "retry";
   mode: "pending" | "ids";
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  attempt_count?: number;
   match_ids?: number[];
   language?: string;
   retry_of?: number;
@@ -4950,6 +4953,7 @@ export interface RiskReviewRun {
 
 export interface RiskReviewSummary {
   verdict_counts: Record<string, number>;
+  match_strength_counts: Record<string, number>;
   stale: number;
   outdated: number;
   active: number;
@@ -4961,6 +4965,17 @@ export interface RiskReviewSummary {
   verify_enabled: boolean;
   verify_auto: boolean;
   metrics: RiskReviewMetrics;
+  verification_gate: RiskVerificationGate;
+}
+
+export interface RiskVerificationGate {
+  state: "disabled" | "auto_disabled" | "idle" | "blocked" | "rate_limited" | "ready";
+  reason_code: string;
+  candidate_count: number;
+  scope_ready_count: number;
+  blocked: Record<string, number>;
+  active_count: number;
+  max_running: number;
 }
 
 export interface RiskReviewMetrics {

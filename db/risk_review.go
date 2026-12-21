@@ -1130,19 +1130,21 @@ VALUES ($1,$2,$3,'triage','closed','pending_review','rule_auto_reopen',NULL,'rul
 
 // RiskReviewSummary is the aggregate payload for GET /review/summary.
 type RiskReviewSummary struct {
-	VerdictCounts map[string]int    `json:"verdict_counts"`
-	Stale         int               `json:"stale"`
-	Outdated      int               `json:"outdated"`
-	Active        int               `json:"active"`
-	Runs          []RiskReviewRun   `json:"recent_runs"`
-	BudgetUsed    int               `json:"budget_used"`
-	RecentErrors  []string          `json:"recent_errors"`
-	Metrics       RiskReviewMetrics `json:"metrics"`
+	VerdictCounts       map[string]int       `json:"verdict_counts"`
+	MatchStrengthCounts map[string]int       `json:"match_strength_counts"`
+	Stale               int                  `json:"stale"`
+	Outdated            int                  `json:"outdated"`
+	Active              int                  `json:"active"`
+	Runs                []RiskReviewRun      `json:"recent_runs"`
+	BudgetUsed          int                  `json:"budget_used"`
+	RecentErrors        []string             `json:"recent_errors"`
+	Metrics             RiskReviewMetrics    `json:"metrics"`
+	VerificationGate    RiskVerificationGate `json:"verification_gate"`
 }
 
 // RiskReviewSummary computes counts from the snapshot without N+1 queries.
 func (s *RiskCalendarStore) RiskReviewSummary(ctx context.Context, companyID int64) (*RiskReviewSummary, error) {
-	out := &RiskReviewSummary{VerdictCounts: map[string]int{}, Runs: []RiskReviewRun{}, RecentErrors: []string{}}
+	out := &RiskReviewSummary{VerdictCounts: map[string]int{}, MatchStrengthCounts: map[string]int{}, Runs: []RiskReviewRun{}, RecentErrors: []string{}}
 	companyCond := ""
 	args := []any{}
 	if companyID > 0 {
@@ -1204,6 +1206,28 @@ WHERE m.active AND s.status = 'active'
 		outdatedArgs...).Scan(&out.Outdated); err != nil {
 		return nil, err
 	}
+	strengthRows, err := s.db.QueryContext(ctx, `
+SELECT `+riskMatchStrengthSQL("m")+` AS strength, COUNT(*)
+FROM risk_intel_matches m
+JOIN asset_refs r ON r.id = m.asset_ref_id
+JOIN asset_owner_scopes sc ON sc.id = r.owner_scope_id
+WHERE m.active`+companyCond+` GROUP BY 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for strengthRows.Next() {
+		var strength string
+		var count int
+		if err := strengthRows.Scan(&strength, &count); err != nil {
+			strengthRows.Close()
+			return nil, err
+		}
+		out.MatchStrengthCounts[strength] = count
+	}
+	strengthRows.Close()
+	if err := strengthRows.Err(); err != nil {
+		return nil, err
+	}
 	runs, err := s.ListRiskReviewRuns(ctx, companyID, 5)
 	if err != nil {
 		return nil, err
@@ -1219,5 +1243,10 @@ WHERE day = (now() AT TIME ZONE 'UTC')::date AND company_id = 0`).Scan(&out.Budg
 		return nil, err
 	}
 	out.Metrics = metrics
+	gate, err := s.RiskVerificationGate(ctx, companyID)
+	if err != nil {
+		return nil, err
+	}
+	out.VerificationGate = *gate
 	return out, nil
 }

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	riskReviewDefaultBatchSize    = 8
+	riskReviewDefaultBatchSize    = 4
 	riskReviewMaxBatchSize        = 20
 	riskReviewDefaultDailyLimit   = 200
 	riskReviewDefaultSweepTick    = 10 * time.Minute

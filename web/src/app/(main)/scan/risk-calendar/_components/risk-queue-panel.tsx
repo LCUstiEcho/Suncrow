@@ -63,6 +63,7 @@ import type {
   RiskIntelMatchDetail,
   RiskIntelQueueItem,
   RiskIntelQueuePage,
+  RiskMatchStrength,
   RiskReviewAction,
   RiskReviewConfidence,
   RiskReviewRun,
@@ -107,6 +108,36 @@ const SEVERITY_TONE: Record<string, string> = {
   medium: "border-amber-500/50 bg-amber-500/10 text-amber-500",
   low: "border-sky-500/50 bg-sky-500/10 text-sky-500",
 };
+
+const MATCH_STRENGTH_LABEL: Record<RiskMatchStrength, string> = {
+  strong: t("Exact version"),
+  medium: t("Wildcard CPE"),
+  weak: t("Product-name fallback"),
+  unknown: t("Unclassified match"),
+};
+
+const MATCH_STRENGTH_TONE: Record<RiskMatchStrength, string> = {
+  strong: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
+  medium: "border-sky-500/40 bg-sky-500/10 text-sky-500",
+  weak: "border-amber-500/40 bg-amber-500/10 text-amber-500",
+  unknown: "border-border bg-muted/40 text-muted-foreground",
+};
+
+const MATCH_REASON_LABEL: Record<string, string> = {
+  cpe_exact_version: t("Exact version CPE match"),
+  cpe_vendor_product_wildcard: t("Vendor and product CPE match without an exact version"),
+  cpe_product_wildcard: t("Product CPE match without an exact version"),
+  product_token_fallback: t("Product-name fallback only"),
+};
+
+const FALSE_POSITIVE_REASONS = [
+  { value: "product_not_present", label: t("The asset does not run this product") },
+  { value: "version_not_affected", label: t("The deployed version is outside the affected range") },
+  { value: "insufficient_match", label: t("The match does not prove the affected version is present") },
+  { value: "other", label: t("Other reason") },
+] as const;
+
+type FalsePositiveReason = (typeof FALSE_POSITIVE_REASONS)[number]["value"];
 
 const EXPLOIT_FILTER_MIN_EPSS: Record<string, number> = {
   epss10: 0.1,
@@ -202,6 +233,21 @@ const REVIEW_ERROR_LABEL: Record<string, string> = {
 function reviewErrorText(code: string): string {
   if (!code) return "";
   return REVIEW_ERROR_LABEL[code] ?? code;
+}
+
+function verificationGateMessage(reasonCode: string, count: number): string {
+  switch (reasonCode) {
+    case "company_authorization_missing":
+      return t("{count} verification candidates have no active company authorization window.", { count });
+    case "approved_scope_missing":
+      return t("{count} verification candidates have no approved company scope.", { count });
+    case "company_scope_missing":
+      return t("{count} verification candidates are not assigned to a company.", { count });
+    case "concurrency_limit":
+      return t("Automatic verification is active, but its concurrency limit is full.");
+    default:
+      return t("Automatic verification is waiting for its authorization prerequisites.");
+  }
 }
 
 function reviewVerdictTone(verdict: RiskReviewVerdict): string {
@@ -324,6 +370,13 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   const [reviewStatus, setReviewStatus] = React.useState("all");
   const [query, setQuery] = React.useState("");
   const [severity, setSeverity] = React.useState("all");
+  const [strength, setStrength] = useQueryState("strength", "reliable", [
+    "reliable",
+    "strong",
+    "medium",
+    "weak",
+    "all",
+  ]);
   const [exploitScore, setExploitScore] = React.useState("all");
   const [page, setPage] = React.useState<RiskIntelQueuePage | null>(null);
   const [summary, setSummary] = React.useState<RiskReviewSummary | null>(null);
@@ -357,6 +410,12 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   const [taskID, setTaskID] = React.useState("");
   const [findingID, setFindingID] = React.useState("");
   const [linkNote, setLinkNote] = React.useState("");
+  const [falsePositiveTarget, setFalsePositiveTarget] = React.useState<RiskIntelQueueItem | null>(null);
+  const [falsePositiveDetail, setFalsePositiveDetail] = React.useState<RiskIntelMatchDetail | null>(null);
+  const [falsePositiveLoading, setFalsePositiveLoading] = React.useState(false);
+  const [falsePositiveReason, setFalsePositiveReason] = React.useState<FalsePositiveReason>("product_not_present");
+  const [falsePositiveNote, setFalsePositiveNote] = React.useState("");
+  const [falsePositiveBusy, setFalsePositiveBusy] = React.useState(false);
 
   const reload = React.useCallback(() => setReloadTick((value) => value + 1), []);
 
@@ -369,6 +428,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         severity: severity === "all" ? "" : severity,
         kevOnly: exploitScore === "kev" ? true : undefined,
         minEpss: EXPLOIT_FILTER_MIN_EPSS[exploitScore],
+        strength: strength === "all" ? "" : strength,
         linked: linked === "all" ? undefined : linked === "linked",
         reviewVerdict: reviewVerdict === "all" ? "" : reviewVerdict,
         reviewStatus: reviewStatus === "all" ? "" : reviewStatus,
@@ -388,7 +448,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     } finally {
       setLoading(false);
     }
-  }, [companyId, evidence, exploitScore, linked, query, reviewStatus, reviewVerdict, severity, state]);
+  }, [companyId, evidence, exploitScore, linked, query, reviewStatus, reviewVerdict, severity, state, strength]);
 
   React.useEffect(() => {
     void reloadTick;
@@ -680,11 +740,77 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     }
   };
 
-  const openVerifyDialog = (suggestion: RiskReviewSuggestion) => {
+  const openFalsePositive = async (item: RiskIntelQueueItem) => {
+    setFalsePositiveTarget(item);
+    setFalsePositiveDetail(null);
+    setFalsePositiveReason("product_not_present");
+    setFalsePositiveNote("");
+    setFalsePositiveLoading(true);
+    try {
+      setFalsePositiveDetail(await api.riskMatch(item.id));
+    } catch (error) {
+      toast.error(t("Failed to load risk match detail"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setFalsePositiveLoading(false);
+    }
+  };
+
+  const submitFalsePositive = async () => {
+    if (!falsePositiveTarget || falsePositiveBusy) return;
+    const selected = FALSE_POSITIVE_REASONS.find((item) => item.value === falsePositiveReason);
+    const note = falsePositiveNote.trim();
+    if (falsePositiveReason === "other" && !note) {
+      toast.error(t("Describe why this match is a false positive"));
+      return;
+    }
+    const reason =
+      falsePositiveReason === "other" ? note : note ? `${selected?.label ?? note} — ${note}` : (selected?.label ?? "");
+    if (!reason) {
+      toast.error(t("A reason is required"));
+      return;
+    }
+    setFalsePositiveBusy(true);
+    try {
+      const suggestions = falsePositiveDetail?.review_suggestions ?? [];
+      const ignoreSuggestion =
+        suggestions.find(
+          (item) => item.status === "active" && !item.stale && suggestionTargetState(item) === "ignored",
+        ) ?? null;
+      if (ignoreSuggestion && falsePositiveDetail) {
+        await api.riskMatchReviewAccept(falsePositiveTarget.id, {
+          suggestion_id: ignoreSuggestion.id,
+          expected_revision: falsePositiveDetail.match.revision,
+          state: "ignored",
+          reason,
+        });
+      } else {
+        await api.riskMatchTriage(falsePositiveTarget.id, {
+          state: "ignored",
+          reason,
+          revision: falsePositiveDetail?.match.revision ?? falsePositiveTarget.revision,
+        });
+      }
+      toast.success(t("Marked as ignored. The match and evidence are retained."));
+      setFalsePositiveTarget(null);
+      setFalsePositiveDetail(null);
+      if (detail?.match.id === falsePositiveTarget.id) void openDetail(falsePositiveTarget.id);
+      reload();
+    } catch (error) {
+      toast.error(t("Failed to mark the match as a false positive"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setFalsePositiveBusy(false);
+    }
+  };
+
+  const openVerifyDialog = (suggestion: RiskReviewSuggestion, sourceDetail: RiskIntelMatchDetail | null = detail) => {
     setVerifyTarget(suggestion);
     setVerifyMode("detect_only");
     const planChecks = suggestion.verification_plan?.checks ?? [];
-    const allowed = detail?.available_checks ?? ["http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"];
+    const allowed = sourceDetail?.available_checks ?? ["http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"];
     const initial = planChecks.filter((check) => allowed.includes(check));
     setVerifyChecks(initial.length ? initial : ["http_fingerprint", "version_probe"]);
     setVerifyConfirm(false);
@@ -756,6 +882,16 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     [ruleSuggestion?.id, aiSuggestion?.id].filter((id): id is number => typeof id === "number"),
   );
   const olderSuggestions = detail ? detail.review_suggestions.filter((item) => !currentLayerIds.has(item.id)) : [];
+  const weakHiddenCount = strength === "reliable" ? (summary?.match_strength_counts?.weak ?? 0) : 0;
+  const authorizationHref = companyId ? `/proxy/coverage?company=${companyId}` : "/proxy/coverage";
+  const verificationGate = summary?.verification_gate;
+  const verificationGateBlocked =
+    Boolean(summary?.verify_auto) &&
+    (verificationGate?.state === "blocked" || verificationGate?.state === "rate_limited");
+  const falsePositiveVerifySuggestion =
+    falsePositiveDetail?.review_suggestions.find(
+      (item) => item.status === "active" && !item.stale && item.recommended_action === "verify",
+    ) ?? null;
 
   const renderSuggestionActions = (suggestion: RiskReviewSuggestion) => {
     if (!detail || suggestion.stale) return null;
@@ -936,6 +1072,18 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <SelectItem value="low">{t("Low")}</SelectItem>
             </SelectContent>
           </Select>
+          <Select value={strength} onValueChange={setStrength}>
+            <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="reliable">{t("Recommended matches")}</SelectItem>
+              <SelectItem value="strong">{t("Strong match only")}</SelectItem>
+              <SelectItem value="medium">{t("Medium match only")}</SelectItem>
+              <SelectItem value="weak">{t("Weak match only")}</SelectItem>
+              <SelectItem value="all">{t("All matches")}</SelectItem>
+            </SelectContent>
+          </Select>
           <Select value={exploitScore} onValueChange={setExploitScore}>
             <SelectTrigger className="h-8 w-32 text-xs">
               <SelectValue />
@@ -1032,9 +1180,32 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         (summary.stale > 0 ||
           summary.outdated > 0 ||
           activeRun ||
+          weakHiddenCount > 0 ||
+          verificationGateBlocked ||
           (summary.metrics?.auto_verifications ?? 0) > 0 ||
           (summary.metrics?.verifications_completed ?? 0) > 0) ? (
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-3 py-2 text-[11px] text-muted-foreground">
+            {verificationGateBlocked && verificationGate ? (
+              <div className="flex w-full flex-wrap items-center gap-2 text-amber-600 dark:text-amber-400">
+                <ShieldAlertIcon className="size-3.5 shrink-0" />
+                <span>{verificationGateMessage(verificationGate.reason_code, verificationGate.candidate_count)}</span>
+                {verificationGate.reason_code !== "concurrency_limit" ? (
+                  <Button asChild variant="outline" size="sm" className="ml-auto h-6 px-2 text-[11px]">
+                    <Link href={authorizationHref}>{t("Configure authorization")}</Link>
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {weakHiddenCount > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="h-5 border-amber-500/40 px-1.5 text-[10px] text-amber-500">
+                  {t("{count} weak matches hidden", { count: weakHiddenCount })}
+                </Badge>
+                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setStrength("weak")}>
+                  {t("View weak matches")}
+                </Button>
+              </div>
+            ) : null}
             {activeRun ? (
               <>
                 <span className="font-medium text-foreground">
@@ -1100,7 +1271,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_80px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+        <div className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] gap-2 border-b bg-muted/20 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
           <span>{t("CVE / intelligence")}</span>
           <span>{t("Risk")}</span>
           <span>{t("Affected asset")}</span>
@@ -1120,11 +1291,17 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             page.items.map((item) => (
               <div
                 key={item.id}
-                className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_80px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
+                className="grid grid-cols-[minmax(210px,1.2fr)_150px_minmax(160px,1fr)_130px_110px_132px] items-center gap-2 border-b px-3 py-2.5 text-xs last:border-b-0 hover:bg-muted/25"
               >
                 <button type="button" className="min-w-0 text-left" onClick={() => void openDetail(item.id)}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-semibold">{item.cve_id}</span>
+                    <Badge
+                      variant="outline"
+                      className={cn("h-4 px-1 text-[9px]", MATCH_STRENGTH_TONE[item.match_strength])}
+                    >
+                      {MATCH_STRENGTH_LABEL[item.match_strength]}
+                    </Badge>
                     {!item.active ? (
                       <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
                         {t("No longer matched")}
@@ -1219,6 +1396,18 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   >
                     <SparklesIcon className="size-3.5" />
                   </Button>
+                  {item.active && (item.triage_state === "pending_review" || item.triage_state === "in_review") ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-amber-600"
+                      title={t("Mark as false positive")}
+                      aria-label={t("Mark as false positive")}
+                      onClick={() => void openFalsePositive(item)}
+                    >
+                      <BanIcon className="size-3.5" />
+                    </Button>
+                  ) : null}
                   {!item.active ? (
                     <span className="px-1 text-[10px] text-muted-foreground">{t("History only")}</span>
                   ) : item.triage_state === "pending_review" ? (
@@ -1426,6 +1615,170 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={Boolean(falsePositiveTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setFalsePositiveTarget(null);
+            setFalsePositiveDetail(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <BanIcon className="size-4 text-amber-500" />
+              {t("Mark as false positive")}
+            </DialogTitle>
+            <DialogDescription>
+              {falsePositiveTarget?.cve_id} · {falsePositiveTarget ? assetLabel(falsePositiveTarget) : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {falsePositiveLoading ? (
+            <div className="space-y-2 py-2">
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </div>
+          ) : falsePositiveDetail ? (
+            <div className="space-y-3 text-xs">
+              <div className="space-y-2 rounded-md border bg-muted/20 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{t("Match evidence")}</span>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "h-5 px-1.5 text-[10px]",
+                      MATCH_STRENGTH_TONE[falsePositiveDetail.match.match_strength],
+                    )}
+                  >
+                    {MATCH_STRENGTH_LABEL[falsePositiveDetail.match.match_strength]}
+                  </Badge>
+                  {falsePositiveDetail.match.linked_finding_count > 0 ? (
+                    <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                      {t("{count} findings", { count: falsePositiveDetail.match.linked_finding_count })}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {falsePositiveDetail.match.match_reasons.map((value) => (
+                    <Badge key={value} variant="secondary" className="text-[9px]" title={value}>
+                      {MATCH_REASON_LABEL[value] ?? value}
+                    </Badge>
+                  ))}
+                </div>
+                {falsePositiveDetail.review_suggestions.filter((item) => item.status === "active").length ? (
+                  <div className="space-y-1.5 border-t pt-2">
+                    {falsePositiveDetail.review_suggestions
+                      .filter((item) => item.status === "active")
+                      .map((suggestion) => (
+                        <div key={suggestion.id} className="text-[11px] leading-relaxed">
+                          <span className="mr-1 font-medium">
+                            {suggestion.source === "ai" ? t("AI layer") : t("Rule layer")}:
+                          </span>
+                          <span className="text-muted-foreground">
+                            {REVIEW_VERDICT_LABEL[suggestion.verdict]} · {suggestionReasonText(suggestion)}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="border-t pt-2 text-[11px] text-muted-foreground">
+                    {t("No review suggestion is available yet.")}
+                  </div>
+                )}
+                {falsePositiveDetail.match.match_strength === "weak" ? (
+                  <div className="rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                    {t(
+                      "This is only a product-name fallback match. Verify the product and version before confirming a false positive.",
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-medium" htmlFor="risk-false-positive-reason">
+                  {t("Why is this a false positive?")}
+                </label>
+                <Select
+                  value={falsePositiveReason}
+                  onValueChange={(value) => setFalsePositiveReason(value as FalsePositiveReason)}
+                >
+                  <SelectTrigger id="risk-false-positive-reason" className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FALSE_POSITIVE_REASONS.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Textarea
+                value={falsePositiveNote}
+                onChange={(event) => setFalsePositiveNote(event.target.value)}
+                placeholder={
+                  falsePositiveReason === "other" ? t("Describe the false-positive reason") : t("Optional note")
+                }
+                maxLength={2000}
+              />
+              <div className="rounded-md border px-3 py-2 text-[11px] text-muted-foreground">
+                {t(
+                  "This is saved as ignored. The match, evidence, and review history are retained and can be reopened.",
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="py-4 text-xs text-muted-foreground">{t("Unable to load match evidence.")}</div>
+          )}
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                const item = falsePositiveTarget;
+                const loaded = falsePositiveDetail;
+                setFalsePositiveTarget(null);
+                if (loaded) {
+                  setDetail(loaded);
+                } else if (item) {
+                  void openDetail(item.id);
+                }
+              }}
+            >
+              {t("Open full evidence")}
+            </Button>
+            {falsePositiveVerifySuggestion && falsePositiveDetail?.verify_enabled ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (!falsePositiveDetail || !falsePositiveVerifySuggestion) return;
+                  setFalsePositiveTarget(null);
+                  setDetail(falsePositiveDetail);
+                  openVerifyDialog(falsePositiveVerifySuggestion, falsePositiveDetail);
+                }}
+              >
+                <ShieldCheckIcon className="size-4" />
+                {t("Start read-only verification")}
+              </Button>
+            ) : null}
+            <Button variant="outline" className="ml-auto" onClick={() => setFalsePositiveTarget(null)}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="outline"
+              className="border-amber-500/40 text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400"
+              onClick={() => void submitFalsePositive()}
+              disabled={falsePositiveBusy || falsePositiveLoading || !falsePositiveDetail}
+            >
+              {falsePositiveBusy ? <Loader2Icon className="size-4 animate-spin" /> : <BanIcon className="size-4" />}
+              {t("Confirm false positive")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={Boolean(detail) || detailLoading} onOpenChange={(open) => !open && setDetail(null)}>
         <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl">
           {detailLoading && !detail ? (
@@ -1448,13 +1801,38 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                       KEV
                     </Badge>
                   ) : null}
+                  {detail.match.active &&
+                  (detail.match.triage_state === "pending_review" || detail.match.triage_state === "in_review") ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-auto h-7 px-2 text-[11px] text-muted-foreground hover:text-amber-600"
+                      onClick={() => {
+                        if (!detail) return;
+                        const item = detail.match;
+                        setDetail(null);
+                        void openFalsePositive(item);
+                      }}
+                    >
+                      <BanIcon className="size-3.5" />
+                      {t("Mark as false positive")}
+                    </Button>
+                  ) : null}
                 </DialogTitle>
                 <DialogDescription>{detail.match.title || detail.match.description}</DialogDescription>
               </DialogHeader>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <Card className="space-y-1.5 p-3 text-xs">
-                  <div className="font-semibold">{t("Matched asset")}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{t("Matched asset")}</span>
+                    <Badge
+                      variant="outline"
+                      className={cn("h-4 px-1 text-[9px]", MATCH_STRENGTH_TONE[detail.match.match_strength])}
+                    >
+                      {MATCH_STRENGTH_LABEL[detail.match.match_strength]}
+                    </Badge>
+                  </div>
                   <Link
                     href={`/function/assets?plane=${detail.match.plane}&ref=${detail.match.asset_ref_id}`}
                     className="inline-flex items-center gap-1 text-primary hover:underline"
@@ -1471,8 +1849,8 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   </div>
                   <div className="flex flex-wrap gap-1 pt-1">
                     {detail.match.match_reasons.map((value) => (
-                      <Badge key={value} variant="secondary" className="text-[9px]">
-                        {value}
+                      <Badge key={value} variant="secondary" className="text-[9px]" title={value}>
+                        {MATCH_REASON_LABEL[value] ?? value}
                       </Badge>
                     ))}
                   </div>

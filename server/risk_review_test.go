@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"iter"
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/norma/llm"
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
@@ -253,6 +256,67 @@ func TestRiskReviewRetryableProviderError(t *testing.T) {
 	for _, text := range permanent {
 		if riskReviewRetryableProviderError(errors.New(text)) {
 			t.Errorf("expected non-retryable: %q", text)
+		}
+	}
+}
+
+type riskReviewTruncatingProvider struct {
+	requests []llm.CompletionRequest
+}
+
+func (p *riskReviewTruncatingProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.requests = append(p.requests, req)
+	return llm.Message{Role: llm.RoleAssistant}, "length", llm.Usage{OutputTokens: 8192}, nil
+}
+
+func (p *riskReviewTruncatingProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		yield(llm.StreamEvent{}, errors.New("test expects complete"))
+	}
+}
+
+func TestRiskReviewCallModelUsesLargerBudgetAndLeavesTruncationForSplit(t *testing.T) {
+	provider := &riskReviewTruncatingProvider{}
+	worker := &riskReviewWorker{}
+	_, _, _, callErr, protocolErr := worker.callModel(
+		context.Background(), provider, riskReviewConfig{}, "zh-CN", 1, []db.RiskReviewFacts{ruleTestFacts()},
+	)
+	if callErr != nil {
+		t.Fatalf("callErr=%v", callErr)
+	}
+	if !riskProtocolErrorTruncated(protocolErr) {
+		t.Fatalf("protocolErr=%T %v, want truncated protocol error", protocolErr, protocolErr)
+	}
+	if len(provider.requests) != 1 {
+		t.Fatalf("requests=%d, want 1: truncation must split instead of retrying the same batch", len(provider.requests))
+	}
+	if provider.requests[0].MaxTokens != riskReviewMaxOutputTokens {
+		t.Fatalf("MaxTokens=%d, want %d", provider.requests[0].MaxTokens, riskReviewMaxOutputTokens)
+	}
+}
+
+func TestRiskVerificationGateState(t *testing.T) {
+	enabled := riskReviewConfig{verifyEnabled: true, verifyAuto: true, verifyMaxRunning: 1}
+	cases := []struct {
+		name       string
+		cfg        riskReviewConfig
+		gate       db.RiskVerificationGate
+		active     int
+		wantState  string
+		wantReason string
+	}{
+		{"disabled", riskReviewConfig{}, db.RiskVerificationGate{Candidates: 1}, 0, "disabled", "risk_verification_disabled"},
+		{"auto disabled", riskReviewConfig{verifyEnabled: true}, db.RiskVerificationGate{Candidates: 1}, 0, "auto_disabled", "auto_verification_disabled"},
+		{"idle", enabled, db.RiskVerificationGate{}, 0, "idle", "no_candidates"},
+		{"authorization missing", enabled, db.RiskVerificationGate{Candidates: 3, Blocked: map[string]int{"company_authorization_missing": 3}}, 0, "blocked", "company_authorization_missing"},
+		{"approved scope missing", enabled, db.RiskVerificationGate{Candidates: 2, Blocked: map[string]int{"approved_scope_missing": 2}}, 0, "blocked", "approved_scope_missing"},
+		{"rate limited", enabled, db.RiskVerificationGate{Candidates: 2, ScopeReady: 2}, 1, "rate_limited", "concurrency_limit"},
+		{"ready", enabled, db.RiskVerificationGate{Candidates: 2, ScopeReady: 2}, 0, "ready", ""},
+	}
+	for _, tc := range cases {
+		state, reason := riskVerificationGateState(tc.cfg, tc.gate, tc.active)
+		if state != tc.wantState || reason != tc.wantReason {
+			t.Fatalf("%s: got %s/%s want %s/%s", tc.name, state, reason, tc.wantState, tc.wantReason)
 		}
 	}
 }

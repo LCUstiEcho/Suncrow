@@ -18,6 +18,7 @@ type RiskReviewRun struct {
 	Trigger           string            `json:"trigger"`
 	Mode              string            `json:"mode"`
 	Status            string            `json:"status"`
+	AttemptCount      int               `json:"attempt_count,omitempty"`
 	RequestedBy       *int64            `json:"requested_by,omitempty"`
 	MatchIDs          []int64           `json:"match_ids,omitempty"`
 	Language          string            `json:"language,omitempty"`
@@ -74,7 +75,7 @@ type RiskReviewRunCounts struct {
 const riskReviewRunSelect = `
 SELECT id, COALESCE(company_id, 0), trigger, mode, status, COALESCE(requested_by, 0),
        COALESCE(array_to_json(match_ids)::text, '[]'), language, ruleset_version, prompt_version,
-       COALESCE(model_profile_id, 0), COALESCE(retry_of, 0), limit_count,
+       COALESCE(model_profile_id, 0), COALESCE(retry_of, 0), limit_count, attempt_count,
        total, suggested, skipped, rejected, reject_counts::text, failed, item_outcomes::text, token_usage::text,
        error_code, error,
        COALESCE(to_char(lease_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
@@ -92,7 +93,7 @@ func scanRiskReviewRun(scanner interface{ Scan(dest ...any) error }) (*RiskRevie
 	var requestedBy, modelProfileID, retryOf, cancelledBy int64
 	if err := scanner.Scan(&out.ID, &out.CompanyID, &out.Trigger, &out.Mode, &out.Status, &requestedBy,
 		&matchIDs, &out.Language, &out.RulesetVersion, &out.PromptVersion,
-		&modelProfileID, &retryOf, &out.LimitCount,
+		&modelProfileID, &retryOf, &out.LimitCount, &out.AttemptCount,
 		&out.Total, &out.Suggested, &out.Skipped, &out.Rejected, &rejectCounts, &out.Failed, &itemOutcomes, &tokenUsage,
 		&out.ErrorCode, &out.Error, &out.LeaseExpiresAt, &out.CancelRequestedAt, &out.CancelledAt,
 		&cancelledBy, &out.CreatedAt, &out.StartedAt, &out.FinishedAt); err != nil {
@@ -265,6 +266,8 @@ func (s *RiskCalendarStore) ListRiskReviewRuns(ctx context.Context, companyID in
 	return out, rows.Err()
 }
 
+const RiskReviewMaxRunAttempts = 3
+
 // ClaimNextRiskReviewRun atomically moves the oldest queued run to running.
 func (s *RiskCalendarStore) ClaimNextRiskReviewRun(ctx context.Context, lease time.Duration) (*RiskReviewRun, error) {
 	if lease <= 0 {
@@ -279,6 +282,7 @@ func (s *RiskCalendarStore) ClaimNextRiskReviewRun(ctx context.Context, lease ti
 UPDATE risk_review_runs
 SET status = 'running',
     started_at = COALESCE(started_at, now()),
+    attempt_count = attempt_count + 1,
     lease_expires_at = now() + ($1 * interval '1 second')
 WHERE id = (
     SELECT id FROM risk_review_runs
@@ -309,19 +313,113 @@ WHERE id = $2 AND status = 'running'`, seconds, id)
 	return err
 }
 
-// RecoverExpiredRiskReviewRuns fails runs whose worker lease expired.
+// RecoverExpiredRiskReviewRuns requeues expired runs while they still have
+// attempts left. Cancellation wins over recovery; only the final exhausted
+// attempt becomes a terminal failure.
 func (s *RiskCalendarStore) RecoverExpiredRiskReviewRuns(ctx context.Context) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE risk_review_runs
-SET status = 'failed', error_code = 'run_lease_expired',
-    error = CASE WHEN error = '' THEN 'run lease expired' ELSE error END,
-    finished_at = now(), lease_expires_at = NULL
-WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()`)
+SET status = CASE
+        WHEN cancel_requested_at IS NOT NULL THEN 'cancelled'
+        WHEN attempt_count >= $1 THEN 'failed'
+        ELSE 'queued'
+    END,
+    error_code = CASE
+        WHEN cancel_requested_at IS NULL AND attempt_count >= $1 THEN 'run_lease_expired'
+        ELSE ''
+    END,
+    error = CASE
+        WHEN cancel_requested_at IS NULL AND attempt_count >= $1
+            THEN 'run lease expired after ' || $1::text || ' attempts'
+        ELSE ''
+    END,
+    cancelled_at = CASE
+        WHEN cancel_requested_at IS NOT NULL THEN COALESCE(cancelled_at, now())
+        ELSE cancelled_at
+    END,
+    finished_at = CASE
+        WHEN cancel_requested_at IS NOT NULL OR attempt_count >= $1 THEN now()
+        ELSE NULL
+    END,
+    lease_expires_at = NULL
+WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()`, RiskReviewMaxRunAttempts)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// ReleaseRiskReviewRunOnInterrupt persists partial progress for a run whose
+// worker is going away (shutdown, cancelled context) and puts the run back in
+// the queue while attempts remain. Operator cancellation wins; the final
+// allowed attempt becomes a terminal failure instead of looping forever.
+// An empty status means the run was no longer running and was left untouched.
+func (s *RiskCalendarStore) ReleaseRiskReviewRunOnInterrupt(ctx context.Context, id int64, c RiskReviewRunCounts, reason string) (string, error) {
+	rejectRaw := map[string]int{}
+	if c.RejectCounts != nil {
+		rejectRaw = c.RejectCounts
+	}
+	tokenRaw := map[string]any{}
+	if c.TokenUsage != nil {
+		tokenRaw = c.TokenUsage
+	}
+	rejectJSON, err := json.Marshal(rejectRaw)
+	if err != nil {
+		return "", err
+	}
+	tokenJSON, err := json.Marshal(tokenRaw)
+	if err != nil {
+		return "", err
+	}
+	itemJSON, err := json.Marshal(riskReviewOutcomeJSON(c.ItemOutcomes))
+	if err != nil {
+		return "", err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "risk review worker interrupted"
+	}
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	var status string
+	err = s.db.QueryRowContext(ctx, `
+UPDATE risk_review_runs
+SET total = $1, suggested = $2, skipped = $3, rejected = $4, reject_counts = $5::jsonb,
+    failed = $6, token_usage = $7::jsonb, item_outcomes = $8::jsonb,
+    status = CASE
+        WHEN cancel_requested_at IS NOT NULL THEN 'cancelled'
+        WHEN attempt_count >= $9 THEN 'failed'
+        ELSE 'queued'
+    END,
+    error_code = CASE
+        WHEN cancel_requested_at IS NULL AND attempt_count >= $9 THEN 'run_interrupted'
+        ELSE ''
+    END,
+    error = CASE
+        WHEN cancel_requested_at IS NULL AND attempt_count >= $9 THEN $10
+        ELSE ''
+    END,
+    cancelled_at = CASE
+        WHEN cancel_requested_at IS NOT NULL THEN COALESCE(cancelled_at, now())
+        ELSE cancelled_at
+    END,
+    finished_at = CASE
+        WHEN cancel_requested_at IS NOT NULL OR attempt_count >= $9 THEN now()
+        ELSE NULL
+    END,
+    lease_expires_at = NULL
+WHERE id = $11 AND status = 'running'
+RETURNING status`, c.Total, c.Suggested, c.Skipped, c.Rejected, string(rejectJSON),
+		c.Failed, string(tokenJSON), string(itemJSON), RiskReviewMaxRunAttempts, reason, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return status, nil
 }
 
 func (s *RiskCalendarStore) UpdateRiskReviewRunProgress(ctx context.Context, id int64, c RiskReviewRunCounts) error {

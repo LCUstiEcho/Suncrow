@@ -25,12 +25,20 @@ type riskReviewRejectedItem struct {
 	Code    string
 }
 
-type riskReviewProtocolError struct{ Message string }
+type riskReviewProtocolError struct {
+	Message   string
+	Truncated bool
+}
 
 func (e *riskReviewProtocolError) Error() string { return e.Message }
 
 func riskProtocolErrorf(format string, args ...any) error {
 	return &riskReviewProtocolError{Message: fmt.Sprintf(format, args...)}
+}
+
+func riskProtocolErrorTruncated(err error) bool {
+	protocolErr, ok := err.(*riskReviewProtocolError)
+	return ok && protocolErr.Truncated
 }
 
 var riskReviewAllowedChecks = []string{"http_fingerprint", "version_probe", "nuclei_tech", "tls_cert"}

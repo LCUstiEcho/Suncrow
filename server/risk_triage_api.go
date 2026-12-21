@@ -63,6 +63,13 @@ func (s *Server) listRiskMatches(w http.ResponseWriter, r *http.Request) {
 		Query:         strings.TrimSpace(q.Get("q")),
 		ReviewVerdict: strings.TrimSpace(q.Get("review_verdict")),
 		ReviewStatus:  strings.TrimSpace(q.Get("review_status")),
+		Strength:      strings.ToLower(strings.TrimSpace(q.Get("strength"))),
+	}
+	switch filter.Strength {
+	case "", "reliable", db.RiskMatchStrengthStrong, db.RiskMatchStrengthMedium, db.RiskMatchStrengthWeak:
+	default:
+		writeErr(w, http.StatusBadRequest, "strength must be reliable, strong, medium or weak")
+		return
 	}
 	if raw := strings.ToLower(strings.TrimSpace(q.Get("severity"))); raw != "" {
 		switch raw {

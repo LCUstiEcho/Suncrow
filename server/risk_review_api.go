@@ -39,6 +39,34 @@ func riskReviewQueryCompanyID(r *http.Request) (int64, bool) {
 	return value, true
 }
 
+func riskVerificationGateState(cfg riskReviewConfig, gate db.RiskVerificationGate, active int) (string, string) {
+	if !cfg.verifyEnabled {
+		return "disabled", "risk_verification_disabled"
+	}
+	if !cfg.verifyAuto {
+		return "auto_disabled", "auto_verification_disabled"
+	}
+	if gate.Candidates == 0 {
+		return "idle", "no_candidates"
+	}
+	if gate.ScopeReady == 0 {
+		for _, reason := range []string{
+			"company_scope_missing",
+			"company_authorization_missing",
+			"approved_scope_missing",
+		} {
+			if gate.Blocked[reason] > 0 {
+				return "blocked", reason
+			}
+		}
+		return "blocked", "verification_prerequisite_missing"
+	}
+	if active >= cfg.verifyMaxRunning {
+		return "rate_limited", "concurrency_limit"
+	}
+	return "ready", ""
+}
+
 func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 	pg := s.m.PG()
 	if pg == nil {
@@ -56,6 +84,8 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.loadRiskReviewConfig()
+	activeVerifications := summary.Metrics.VerificationsQueued + summary.Metrics.VerificationsRunning
+	gateState, gateReason := riskVerificationGateState(cfg, summary.VerificationGate, activeVerifications)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"verdict_counts":  summary.VerdictCounts,
 		"stale":           summary.Stale,
@@ -69,6 +99,15 @@ func (s *Server) riskReviewSummary(w http.ResponseWriter, r *http.Request) {
 		"verify_enabled":  cfg.verifyEnabled,
 		"verify_auto":     cfg.verifyAuto,
 		"metrics":         summary.Metrics,
+		"verification_gate": map[string]any{
+			"state":             gateState,
+			"reason_code":       gateReason,
+			"candidate_count":   summary.VerificationGate.Candidates,
+			"scope_ready_count": summary.VerificationGate.ScopeReady,
+			"blocked":           summary.VerificationGate.Blocked,
+			"active_count":      activeVerifications,
+			"max_running":       cfg.verifyMaxRunning,
+		},
 	})
 }
 
