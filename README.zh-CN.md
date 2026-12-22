@@ -1,19 +1,8 @@
 <p align="center">
   <picture>
-    <source srcset="web/public/logo.svg" type="image/svg+xml">
-    <img src="web/public/logo.png" alt="Suncrow" width="128" height="128">
+    <source srcset="docs/assets/readme-banner.zh-CN.webp" type="image/webp">
+    <img src="docs/assets/readme-banner.zh-CN.png" alt="Suncrow — 带证据链的自主渗透测试，覆盖外网、内网与云资源域。" width="1280" height="320">
   </picture>
-</p>
-
-<h1 align="center">Suncrow</h1>
-
-<p align="center">
-  <strong>带证据链的自主渗透测试，覆盖外网、内网与云资源域。</strong>
-</p>
-
-<p align="center">
-  自托管的攻击面情报、AI 驱动测试、原生扫描面、受控访问操作与可追溯证据链，<br>
-  全部收敛在一个操作员控制台中。
 </p>
 
 <p align="center">

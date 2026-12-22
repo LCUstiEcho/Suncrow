@@ -1,19 +1,8 @@
 <p align="center">
   <picture>
-    <source srcset="web/public/logo.svg" type="image/svg+xml">
-    <img src="web/public/logo.png" alt="Suncrow" width="128" height="128">
+    <source srcset="docs/assets/readme-banner.webp" type="image/webp">
+    <img src="docs/assets/readme-banner.png" alt="Suncrow — evidence-backed autonomous pentesting, from external surface to intranet and cloud." width="1280" height="320">
   </picture>
-</p>
-
-<h1 align="center">Suncrow</h1>
-
-<p align="center">
-  <strong>Evidence-backed autonomous pentesting, from external surface to intranet and cloud.</strong>
-</p>
-
-<p align="center">
-  Self-hosted attack-surface intelligence, AI-driven testing, a native scan plane, guarded access
-  operations and a traceable evidence chain in one operator console.
 </p>
 
 <p align="center">
