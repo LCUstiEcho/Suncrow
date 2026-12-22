@@ -81,3 +81,25 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 		t.Fatalf("worker without proxy must NOT inject trafficTool: %q", noProxy)
 	}
 }
+
+// Nothing in the editable bodies pins the language an agent writes in, so a
+// Chinese model wrote Chinese goals, constraints and scope reasons for an English
+// task. The rule is code-owned and appended after the body, so a DB edit to a
+// prompt cannot drop it.
+func TestAgentPromptsPinOutputLanguage(t *testing.T) {
+	t.Cleanup(func() { SetPromptOverride(nil) })
+	SetPromptOverride(nil)
+	texts := map[string]string{
+		"goals":     goalsQualityTail,
+		"planner":   plannerSystem("capture X", "/data", "/data"),
+		"mainagent": mainAgentSystem("capture X", "/data", ""),
+		"worker":    workerSystem("", "", "/data", "/data"),
+		"auto":      chatSystem("auto", "/data", "/data"),
+		"pentest":   chatSystem("pentest", "/data", "/data"),
+	}
+	for name, text := range texts {
+		if !strings.Contains(text, outputLanguageRule) {
+			t.Errorf("%s prompt does not carry the output language rule", name)
+		}
+	}
+}

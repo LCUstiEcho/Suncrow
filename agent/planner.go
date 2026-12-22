@@ -539,7 +539,7 @@ func plannerSystem(goal, dataDir, workDir string, priorityAvailability ...bool) 
 
 After choosing a candidate from the queue, call record_priority_decision with decision=selected and the concrete reason/action before add_intent. When you deliberately defer a returned candidate that was a plausible next step, record decision=skipped with the goal, evidence, coverage, or budget reason. For a justified target outside the queue, first obtain its scoped score/explanation when available and record decision=outside_queue with the reason. These audit records preserve the score snapshot; they do not grant authorization or execute work.`
 	}
-	return body + priorityRule + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock()
+	return body + priorityRule + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock() + outputLanguageRule
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
