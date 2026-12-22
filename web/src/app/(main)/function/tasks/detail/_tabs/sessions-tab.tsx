@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   BrainIcon,
   ChevronDownIcon,
@@ -592,6 +593,7 @@ export function SessionsTab({
   const esRef = React.useRef<ReturnType<typeof openSSE> | null>(null);
   const activeKeyRef = React.useRef(mainSessionKey(0)); // current session key (for SSE dispatch/unread)
   const atBottomRef = React.useRef(true); // transcript pinned to bottom?
+  const [atBottom, setAtBottom] = React.useState(true);
   const llmToastSeqRef = React.useRef<Set<number>>(new Set());
   const chatStatusRequestRef = React.useRef(0);
   const firstIntentsRef = React.useRef<TaskNode[]>([]);
@@ -1274,7 +1276,9 @@ export function SessionsTab({
     if (!vp) return;
     const onScroll = () => {
       if (approvalFocus.state && !focusHistory.ready) return;
-      atBottomRef.current = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
+      const next = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
+      atBottomRef.current = next;
+      setAtBottom(next);
       if (vp.scrollTop <= 80) loadEarlier(activeKeyRef.current, viewport); // near top → older page
     };
     vp.addEventListener("scroll", onScroll, { passive: true });
@@ -1287,6 +1291,7 @@ export function SessionsTab({
     if (vp && !approvalFocus.state) {
       vp.scrollTop = vp.scrollHeight;
       atBottomRef.current = true;
+      setAtBottom(true);
     }
   }, [activeId, viewport, approvalFocus.state]);
   // new activity → stick to bottom only if the user is already pinned there
@@ -1317,6 +1322,14 @@ export function SessionsTab({
     return () => ro.disconnect();
   }, [activeId, viewport, approvalFocus.state]);
 
+  const scrollToLatest = React.useCallback(() => {
+    const vp = viewport();
+    if (!vp) return;
+    vp.scrollTo({ top: vp.scrollHeight, behavior: "smooth" });
+    atBottomRef.current = true;
+    setAtBottom(true);
+  }, [viewport]);
+
   function stop() {
     if (stopping) return;
     dispatch({ type: "request/started", key: "stop" });
@@ -1336,6 +1349,7 @@ export function SessionsTab({
     )
       return;
     if ((!mentionDraftHasContent(snapshot.draft) && atts.length === 0) || sending || mainBusy) return;
+    scrollToLatest();
     // No optimistic echo: the backend persists+broadcasts the human turn before it
     // returns, so it streams back over SSE (worker="mainagent") with its real DB
     // seq — the transcript renders it from server data like every other step. Clear
@@ -1391,6 +1405,7 @@ export function SessionsTab({
       return;
     }
     const clientMessageId = snapshot.clientMessageId || newClientMessageId("worker");
+    scrollToLatest();
     dispatch({ type: "workerMessageSendStarted", clientMessageId });
     api
       .sendWorkerMessage(taskId, intentId, buildMentionPayload(snapshot.draft, clientMessageId))
@@ -1746,51 +1761,68 @@ export function SessionsTab({
             to block so wide/unbreakable steps (long commands, code, URLs) can't blow
             out the width and defeat the truncation below — the transcript wraps to
             the panel instead of overflowing horizontally. */}
-            <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
-              <div className="min-w-0 max-w-full p-4" ref={contentRef}>
-                {activeState?.loadingMore && (
-                  <div className="flex items-center justify-center gap-2 pb-2 text-xs text-muted-foreground">
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                    {t("Loading earlier history…")}
-                  </div>
-                )}
-                {showLoader ? (
-                  <div className="flex items-center gap-2 pl-9 text-xs text-muted-foreground">
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                    {t("Loading activity stream…")}
-                  </div>
-                ) : activeState?.error ? (
-                  <div className="flex items-center gap-2 pl-9 text-xs text-red-500">
-                    <CircleXIcon className="size-3.5" />
-                    {t("Failed to load: {error}", { error: activeState.error })}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => loadSession(activeKey)}
-                    >
-                      {t("Retry")}
-                    </Button>
-                  </div>
-                ) : activity.length ? (
-                  <Transcript
-                    activity={activity}
-                    live={active.live}
-                    taskId={taskId}
-                    chat={isMain}
-                    focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
-                  />
-                ) : (
-                  <div className="pl-9 text-xs text-muted-foreground">
-                    {isMain
-                      ? t(
-                          "No conversation yet. Message the main agent below to steer exploration or step into the flow.",
-                        )
-                      : t("No activity records.")}
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+              <ScrollArea
+                type="auto"
+                className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
+              >
+                <div className="min-w-0 max-w-full p-4" ref={contentRef}>
+                  {activeState?.loadingMore && (
+                    <div className="flex items-center justify-center gap-2 pb-2 text-xs text-muted-foreground">
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                      {t("Loading earlier history…")}
+                    </div>
+                  )}
+                  {showLoader ? (
+                    <div className="flex items-center gap-2 pl-9 text-xs text-muted-foreground">
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                      {t("Loading activity stream…")}
+                    </div>
+                  ) : activeState?.error ? (
+                    <div className="flex items-center gap-2 pl-9 text-xs text-red-500">
+                      <CircleXIcon className="size-3.5" />
+                      {t("Failed to load: {error}", { error: activeState.error })}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => loadSession(activeKey)}
+                      >
+                        {t("Retry")}
+                      </Button>
+                    </div>
+                  ) : activity.length ? (
+                    <Transcript
+                      activity={activity}
+                      live={active.live}
+                      taskId={taskId}
+                      chat={isMain}
+                      focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+                    />
+                  ) : (
+                    <div className="pl-9 text-xs text-muted-foreground">
+                      {isMain
+                        ? t(
+                            "No conversation yet. Message the main agent below to steer exploration or step into the flow.",
+                          )
+                        : t("No activity records.")}
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+              {!atBottom && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="absolute right-4 bottom-4 z-10 gap-1.5 rounded-full shadow-lg"
+                  onClick={scrollToLatest}
+                >
+                  <ArrowDownIcon className="size-3.5" />
+                  {t("Latest messages")}
+                </Button>
+              )}
+            </div>
             {isMain ? (
               <div className="border-t p-3">
                 {attachments.length > 0 && (

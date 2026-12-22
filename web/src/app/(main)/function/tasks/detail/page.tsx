@@ -441,7 +441,10 @@ function TaskDetailInner() {
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-[18rem] flex-1 items-center gap-1.5">
             <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
-            <Separator orientation="vertical" className="mx-1 h-4" />
+            <Separator
+              orientation="vertical"
+              className="mx-1 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+            />
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <h1
                 className="max-w-[24rem] shrink-0 truncate text-sm font-semibold"
@@ -484,7 +487,10 @@ function TaskDetailInner() {
                 )}
               </>
             )}
-            <Separator orientation="vertical" className="mx-0.5 hidden h-5 sm:block" />
+            <Separator
+              orientation="vertical"
+              className="mx-0.5 hidden data-[orientation=vertical]:h-5 data-[orientation=vertical]:self-center sm:block"
+            />
             {canArchive ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
