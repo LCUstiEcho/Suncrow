@@ -1,0 +1,754 @@
+# 异步导出任务：统一后台导出、铃铛提醒与导出记录设计
+
+状态：设计稿（待实施）
+日期：2026-12-22
+关联代码：`db/export_jobs.go`、`db/migrations/0149_export_jobs.sql`、`server/finding_export_jobs.go`、`server/company_asset_export.go`、`server/assets.go`、`server/assets_xlsx.go`、`server/asset_plane_export.go`、`server/leader.go`、`web/src/app/(main)/_components/target-gate-posture-banner.tsx`、`web/src/app/(main)/profile/page.tsx`
+
+## 1. 结论摘要
+
+把导出统一成「提交即返回、后台执行、完成通知、随时回看」的异步任务：
+
+1. **一套任务表**：复用 `export_jobs`，新增任务类型 `company_assets`（企业整包导出）和 `assets`（资产页筛选导出，`plane` 区分 external / intranet / cloud）。
+2. **一个后台 worker**：不再在 HTTP handler 里 `go run...`，改为挂在现有 `addSingletonRole` 的 leader 机制下的 `export-job-worker`，用 PostgreSQL `FOR UPDATE SKIP LOCKED` 认领 `queued` 任务，进程内限并发执行。重启不丢 `queued` 任务，多副本不会重复执行，取消能传到生成器。
+3. **一份参数快照**：提交时完成校验与归一化并把参数快照写进 `params`；之后用户改筛选、改企业名都不影响已提交任务，重试也按原参数重跑。
+4. **一套状态与结果元数据**：`meta` 记录 `total_count / exported_count / truncated` 等结果事实，替代仅靠响应头 `X-Suncrow-Truncated` 的同步语义。
+5. **一个前端 Provider**：`ExportJobsProvider` 挂在主布局，右上角铃铛和「账户设置 → 导出记录」共享同一份任务列表与轮询，不重复请求。
+6. **一个铃铛**：不新增第二个铃铛。现有安全提醒铃铛升级为「通知」，分区展示「安全提醒」和「导出任务」，未读角标 = 安全提醒数 + 未确认的导出完成/失败数；已读状态后端持久化（`acknowledged_at`）。
+7. **一个记录页**：`/profile` 新增「导出记录」卡片，支持状态筛选、进度条与阶段、取消、重试、下载，7 天保留期提示。
+
+第一批统一范围：
+
+| 入口 | 现状接口 | 新任务 kind |
+| --- | --- | --- |
+| 漏洞发现导出（已是异步，但只在大结果时触发） | `POST /api/export-jobs/findings` | `findings`（沿用） |
+| 企业卡片「导出」快捷按钮、企业详情资产快照导出 | `GET /api/companies/{id}/assets/export?format=xlsx\|csv` | `company_assets` |
+| 资产页主导出弹窗（外网，xlsx / csv / json，当前筛选或整个企业） | `GET /api/assets/export?...` | `assets`（`plane=external`） |
+| 资产页平面面板导出（内网 / 云） | `GET /api/asset-planes/{plane}/items/export?...` | `assets`（`plane=intranet\|cloud`） |
+
+## 2. 目标与非目标
+
+### 2.1 目标
+
+- 用户点击「导出」后请求很快返回，弹窗立即关闭，不阻塞页面；导出在后台执行。
+- 导出完成或失败时右上角铃铛有未读提醒；打开铃铛可以直接下载，或跳到导出记录。
+- 账户设置页能查询最近导出：类型、目标、范围、格式、状态、进度、阶段、时间、截断提示，可取消 / 重试 / 下载。
+- 所有任务接口做归属校验：用户只能看到、下载、取消、重试自己的任务。
+- 任务在进程重启后不会悬空：`queued` 由 worker 自动认领；`running` 中断后自动重新排队一次，再次中断才失败。
+- 导出参数和结果都可解释：历史记录能说明「导的是哪个企业 / 哪个平面 / 当前筛选还是整个企业 / 是否被截断」。
+- 同步导出 GET 接口与现有测试保持兼容，外部调用不受影响。
+
+### 2.2 非目标
+
+- 不引入 Redis / 独立队列服务；当前部署形态是单 `suncrow` 容器（`docker-compose.yml`），且已有 PG advisory lock leader 机制，DB 任务表 + leader worker 足够。
+- 不把流量 HAR、审计日志等导出并入本期；它们可以后续按同一模式接入。
+- 不复用 `notifier`（面向漏洞发现的外发通知渠道，如 webhook / IM）；导出提醒是站内通知，不推送外部渠道。
+- 不做管理员跨用户查全部导出记录；导出记录是个人数据。
+- 不引入对象存储；结果仍存 `export_jobs.result BYTEA`，保留 7 天后清理。
+- 不顺手改造外网资产导出的分页一致性模型（见第 14 节风险与取舍）。
+
+## 3. 现状 review（代码事实）
+
+### 3.1 已有的任务基础设施
+
+| 位置 | 事实 |
+| --- | --- |
+| `db/migrations/0149_export_jobs.sql` | `export_jobs` 已有 `id, kind, format, status(queued/running/succeeded/failed/cancelled), params JSONB, progress 0..100, stage, filename, content_type, result BYTEA, error, created_by, created_at, started_at, heartbeat_at, finished_at` 及三个索引 |
+| `db/export_jobs.go` | `Create` 会顺手清理 7 天前已结束任务；`Get` / `List` 读到 `running` 且心跳超过 2 分钟会直接改成 `failed`；`List` 默认 20 条、最多 100 条，只按 `created_by` + `kind` 过滤；`Retry` 复制旧任务参数新建一行；`Succeed` / `Fail` / `Cancel` 都是条件更新 |
+| `server/finding_export_jobs.go` | 已实现 `GET /api/export-jobs`、`POST /api/export-jobs/findings`（返回 202 后 `go s.runFindingExportJob(job.ID)`）、`GET/POST` 单任务取详情 / 下载 / 取消 / 重试；runner 内 `context.Background()`，只在 5% / 20% / 90% 更新 progress |
+| `server/server.go:1404` | 以上路由的注册位置；`perm.View` 用于创建 / 查询 / 下载 / 重试，`perm.Operate` 用于取消 |
+| `server/leader.go` | 已有 `addSingletonRole(name, run)` + PG advisory lock 选主：单副本立即成为 leader；多副本只有一个实例运行后台角色（`notifier`、`risk-review-worker` 等都挂在这里） |
+| `web/src/app/(main)/function/findings/page.tsx` | 漏洞导出目前是混合模式：总数 ≤ 500 走同步下载，> 500 才创建后台任务；任务列表只出现在导出弹窗内部，完成后会自动触发下载；没有铃铛提醒和独立记录页 |
+| `web/src/lib/api.ts` | `exportJobs(limit = 20)` 硬编码 `kind=findings`；`ExportJob` TS 类型（`web/src/lib/types.ts`）缺少后端已返回的 `params` 字段 |
+| `web/src/app/(main)/_components/target-gate-posture-banner.tsx` | 现有铃铛只展示 target-gate 安全提醒，已读/清除写 localStorage 24h；`posture.kind === "loading"` 时整个铃铛 `return null` |
+| `web/src/app/(main)/profile/page.tsx` | 账户设置页是卡片式布局（资料、改密、登录设备），没有 tab |
+| `web/src/app/(main)/layout.tsx` | 主布局是 `AuthProvider → MentionStatusProvider → SidebarProvider → … → MainContent`，适合挂全局 Provider |
+| `web/src/lib/polling.ts` | 已有 `setVisibleInterval(callback, delay)`：页面不可见时暂停、自动防并发重入 |
+| `web/src/i18n` | 英文 key 即原文；字典为 `zh-CN / fr / pt-BR / tr / vi`，缺失回退英文；`scripts/check-i18n.mjs` 会校验字面量 key |
+| `web/src/lib/mock` | 目前没有任何 `/export-jobs` mock handler；`NEXT_PUBLIC_MOCK=1` 的 Vercel 演示站无法演示导出任务 UI |
+
+### 3.2 要统一的导出链路
+
+**企业资产导出**（`server/company_asset_export.go`）
+
+- 入口：`GET /api/companies/{id}/assets/export?format=xlsx|csv`，`xlsx` 输出 external / intranet / cloud 三个工作表；`csv` 输出三个 CSV 打进一个 ZIP。
+- 处理器直接把字节写进 `http.ResponseWriter`，没有任何进度回调；`xlsx` 已使用 `excelize.StreamWriter` 流式写行，`zip` 直接写响应。
+- 发出响应头后发生错误只能静默 `return`（CSV/ZIP 路径存在这种情况），用户拿到的是截断文件且无错误提示。
+- 只有路由级 `perm.View` 与「企业存在」检查，没有 `authorizeAssetPlaneScope` 调用（现有权限模型是角色能力，不按企业分权）；`unassigned` 等 scope 规则只体现在其它接口。
+- 前端调用点：`web/src/app/(main)/function/companies/page.tsx` 的 `CompanyExportDialog`、`web/src/app/(main)/function/companies/detail/_components/company-asset-snapshots.tsx`，都 `await api.exportCompanyAssets(...)` 拿 blob 后手动触发下载。
+
+**资产页导出**（两个接口、两套解析）
+
+- 外网：`GET /api/assets/export?format=csv|json|xlsx`（`server/assets.go:601`、xlsx 在 `server/assets_xlsx.go:117`）
+  - 支持参数：`type`、`quality`、`dsl`、`task_id`、`company_id`、`unassigned`、`priority_band`、`scored`、`tag`、`freshness`、`relation_kind`、`has_relation`、`archived`、`sort`、`order`；`types` 仅在 `xlsx` 且 company 范围时用于选择工作表。
+  - 限制：`xlsx` 最多 100000 行，`csv/json` 最多 200000 行；超出时响应头 `X-Suncrow-Truncated: 1`。
+  - `xlsx` 规则：`type` 非空时单表；否则必须 `company_id` 且 `types` 选择工作表；否则 400。
+  - `csv/json` 按 500 行分页循环 `queryAssetList`，每页是独立查询，没有快照事务；导出过程中数据变化可能出现漏行/重行（现有同步导出就如此）。
+  - `json` 直接 `json.Marshal(db.Asset)`，字段集合与 CSV 的 23 列不同。
+- 内网 / 云：`GET /api/asset-planes/{plane}/items/export?...`（`server/asset_plane_export.go:112`）
+  - 只有 `intranet`、`cloud` 合法；`ownerScopeForRequest` 解析 `owner_scope / company_id / unassigned`，并调用 `authorizeAssetPlaneScope`（`unassigned` 额外要求 Operate / ApprovePolicy / SystemAdmin）。
+  - 通过 `db.BeginAssetPlaneExport` 打开只读 `REPEATABLE READ` 快照事务分页，保证导出一致性；但该函数内部固定用 `context.Background()`，无法响应取消。
+  - 限制同上（100000 / 200000）；`xlsx` 走单独的 `exportAssetPlaneXLSX`。
+- 前端调用点：`web/src/app/(main)/function/assets/page.tsx`（约 1301 行状态、2088 行弹窗）、`web/src/app/(main)/function/assets/_components/asset-plane-panel.tsx`（约 634、2027 行弹窗）；平面面板的提示文案还在用旧 `planeText`，不走 `t()`。
+
+### 3.3 Review 发现的问题
+
+按严重程度排序，下面这些都要在实施中一起修掉：
+
+| 级别 | 问题 | 证据 / 影响 | 处理 |
+| --- | --- | --- | --- |
+| 高（安全） | 任务详情、下载、取消、重试都没有归属校验 | `getExportJob` / `downloadExportJob` / `cancelExportJob` 按 id 直接操作；`retryExportJob` 用当前用户身份复制任意 id 的参数新建任务。任何持有 `perm.View` 的登录用户猜到 id 即可下载他人导出结果或窃取参数 | 所有单任务接口统一校验归属；`Store` 增加 owner 条件；新增 `owner_user_id` 稳定列（见 5.2） |
+| 高（可靠性） | `queued` 任务在进程重启后永远不会被执行 | runner 是请求内 `go` 协程；进程退出即丢，且没有任何调度器扫描 `queued` | 改成 leader 下的 `export-job-worker` 认领执行 |
+| 高（可靠性） | 长时间生成期间没有心跳 | 漏洞 runner 只在 5% / 20% / 90% 写 progress；`buildFindingsExport` 若超过 2 分钟无写入，任何 `Get` / `List` 会把仍在跑的任务改成 `failed`，之后 `Succeed` 因 `WHERE status='running'` 影响 0 行，结果被丢弃且无日志 | 生成器分页回调 `heartbeat`；心跳独立于进度节流；见 6.3 |
+| 高（可靠性） | 取消无法中断生成过程 | runner 用 `context.Background()`；`BeginAssetPlaneExport` 也固定 `context.Background()`；只有任务结束后的条件更新阻止落库，大导出取消后仍会跑完并占资源 | runner 持 job 级 `context.WithCancel`，每页检查 `Progress`/`ctx`；`AssetPlaneExporter` 增加带 context 的构造与查询 |
+| 中 | 任务并发无上限、无公平性 | 任意多个导出请求同时 `go` 运行；企业整包 / 资产 xlsx 同时占内存、临时文件、DB 连接 | 两车道 worker：重任务车道（assets / company_assets）并发 1，findings 车道并发 1，总槽位 2 |
+| 中 | `Retry` 写死只跑漏洞 runner | `retryExportJob` 无论 task kind 都 `go s.runFindingExportJob(job.ID)` | 认领后按 `job.Kind` 分发；未知 kind 直接失败并报 `unsupported export kind` |
+| 中 | 归属身份用 `created_by = username`，不稳定 | `exportJobCreatedBy` 返回 username，无 username 退 user id，再退 `operator`；改用户名 / 删除重建同名用户会导致历史错位或串号 | 新增 `owner_user_id BIGINT`，旧行按 username 回填；查询兼容旧行；写入同时保留 `created_by` 用于展示 |
+| 中 | 7 天保留依赖「有人新建任务」才触发 | 清理语句只在 `Create` 里执行；没有新任务时过期结果永远占着 BYTEA | worker 启动 + 定时清理；`Create` 里的清理保留不破坏现有测试 |
+| 中 | 同步导出在响应头发出后无法报错 | 企业和平面导出的 xlsx / zip / csv 多处出错后直接 `return`，客户端得到损坏或不完整文件 | 异步路径统一由 builder 返回 error → `Fail(job, 用户可读提示)`；同步接口保留行为但有错误就返回前记录日志（重构时一并理顺） |
+| 中 | 截断只在响应头里 | 异步任务没有响应头，若直接丢弃将出现「后台悄悄少数据」 | 结果写 `meta.total_count / exported_count / truncated`，记录页与铃铛显式提示 |
+| 低 | 漏洞导出「≤500 同步、>500 异步」不一致 | 用户行为不可预期，还保留两套代码路径 | 前端全部走异步任务；同步 `GET /api/exploration/findings/export` 保留给外部调用 / 测试 |
+| 低 | `ExportJob` TS 类型缺 `params` | 前端无法根据 kind / params 渲染任务说明 | 类型补齐并定义 `meta` 结构 |
+| 低 | 铃铛在 posture 加载时返回 `null` | 合入导出通知后会导致铃铛闪烁或消失 | 新铃铛常驻，加载态只是不显示安全提醒分组 |
+
+## 4. 总体方案
+
+```text
+浏览器                                          后端（leader 实例）
+──────                                          ──────────────────────────────────────────────
+导出弹窗  ──POST /api/export-jobs/{kind}──▶  校验参数 → 归一化 → 写 params 快照
+  │                                              ├─ INSERT export_jobs(status=queued)
+  │◀───────────── 202 + job ─────────────────────┘
+  ├─ toast「已加入后台导出」/ 关闭弹窗
+  │
+ExportJobsProvider（主布局常驻）
+  ├─ GET /api/export-jobs?limit=…  （有活动任务 2s，空闲 20s 或聚焦时）
+  ├─ 铃铛：安全提醒 + 导出任务（未读数 / 下载 / 查看全部）
+  └─ /profile#exports：导出记录表
+
+                                               export-job-worker（addSingletonRole）
+                                                 ├─ 每 1s 认领（FOR UPDATE SKIP LOCKED）
+                                                 ├─ 按 kind 分发 runner
+                                                 ├─ Progress / Heartbeat（≤1s 节流，心跳 ≤10s）
+                                                 ├─ ctx 取消 / 超时
+                                                 ├─ Succeed(result + meta) / Fail
+                                                 └─ 定时：requeue 心跳过期的 running、清理 7 天前完成
+```
+
+### 4.1 关键设计取舍
+
+| 决策 | 选择 | 原因 |
+| --- | --- | --- |
+| 执行模型 | DB 队列 + leader 单例 worker 池 | 仓库已有 PG leader 机制与 `SKIP LOCKED` 用法；单副本和多副本都成立；不新增运维组件 |
+| 任务参数 | 提交时归一化为强类型快照，JSON 存 `params` | runner 不再解析 URL 字符串，校验只做一次；筛选变化 / 重试语义稳定 |
+| 结果元数据 | 新增 `meta JSONB` | `params` 是输入快照；`meta` 是执行产生的事实（总数、导出数、是否截断），进度更新不用重写输入 |
+| 通知 | 站内铃铛 + `acknowledged_at` | 跨设备一致；比 localStorage 可靠；不引入新外发渠道 |
+| 小导出 | 也走异步 | 行为一致、只有一条代码路径；请求仅做校验 + 入队，返回很快 |
+
+## 5. 数据模型
+
+### 5.1 迁移 `0166_export_jobs_async.sql`
+
+在 `export_jobs` 上增加：
+
+| 列 | 类型 | 用途 |
+| --- | --- | --- |
+| `owner_user_id` | `BIGINT`（可空） | 稳定归属；新任务写入当前用户 id；旧行按 username 回填 |
+| `meta` | `JSONB NOT NULL DEFAULT '{}'::jsonb` | 执行结果事实：`total_count`、`exported_count`、`truncated`、可选 `planes` |
+| `acknowledged_at` | `TIMESTAMPTZ`（可空） | 铃铛未读确认时间；`NULL` 表示未读 |
+| `attempts` | `INTEGER NOT NULL DEFAULT 0` | 被 worker 认领次数，用于中断后只自动重排一次 |
+
+索引：
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_export_jobs_queue
+    ON export_jobs (created_at, id) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS idx_export_jobs_owner
+    ON export_jobs (owner_user_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_export_jobs_unread
+    ON export_jobs (owner_user_id) WHERE status IN ('succeeded', 'failed') AND acknowledged_at IS NULL;
+```
+
+回填：
+
+```sql
+UPDATE export_jobs e
+SET owner_user_id = u.id
+FROM users u
+WHERE e.owner_user_id IS NULL AND e.created_by = u.username;
+```
+
+说明：
+
+- `kind` 保持自由文本，不加 CHECK（后续还会加新导出类型）；无效 kind 在 worker 侧直接失败。
+- `status` 仍用现有 CHECK，不新增 `cancelling` 等中间态；取消就是 `cancelled`，runner 通过 `Progress` 返回 `false` / `ctx.Done()` 感知并清理。
+- 迁移在当前最大编号 `0165_scan_remote_optimized.sql` 之后编号为 `0166`。
+
+### 5.2 归属判定
+
+`ExportJob` Go 结构体与 API JSON 增加 `owner_user_id`（内部用，不出现在公开 DTO 也可）、`meta`、`acknowledged_at`、`attempts`。
+
+归属谓词（查询、取消、下载、重试、ack 统一使用）：
+
+```sql
+(owner_user_id = $uid
+ OR (owner_user_id IS NULL AND created_by = $username))
+```
+
+- 写入新任务时：`owner_user_id = principal.User.ID`，`created_by = username`（展示用；测试环境没有 principal 时沿用现有 `exportJobCreatedBy` 回退逻辑）。
+- 查询列表 / 详情 / 下载 / 取消 / 重试 / ack：先用上述谓词定位，不存在返回 404（不暴露「存在但属于别人」）。
+- worker 执行时用 `owner_user_id` 重新加载用户并校验：用户存在且未禁用、仍具备 `perm.View`；对 `unassigned` scope 仍需 `Operate/ApprovePolicy/SystemAdmin` 之一；否则任务失败并写明「提交人权限已变更，无法继续导出」。
+
+### 5.3 状态机
+
+```text
+queued ──claim──▶ running ──▶ succeeded (result + meta, ack 可确认)
+  │                 ├──────▶ failed    (error 非空, ack 可确认)
+  ├──── cancel ───▶ cancelled
+  └──── cancel ───▶ cancelled
+running ──sweeper（心跳过期，attempts<2）──▶ queued
+running ──sweeper（心跳过期，attempts≥2）──▶ failed
+failed / cancelled ──retry──▶ 新任务行（沿用 kind/format/params）
+```
+
+`Retry` 新建行时清空 `meta / error / result / started_at / heartbeat_at / finished_at / acknowledged_at`，`attempts = 0`。旧任务保留原状态用于历史追踪。
+
+`meta` 结构（按 kind 可选字段）：
+
+```json
+{
+  "total_count": 12345,
+  "exported_count": 100000,
+  "truncated": true,
+  "planes": { "external": 9000, "intranet": 3000, "cloud": 345 }
+}
+```
+
+`total_count` = 过滤命中的总数（截断前），`exported_count` = 实际写入行数。未截断时两者相等。
+
+## 6. 后台 worker 设计
+
+### 6.1 角色与调用方式
+
+- 在 `server/server.go` 的 singleton 注册区（`addSingletonRole` 列表）注册 `export-job-worker`，入口例如 `s.runExportJobWorker(ctx)`。
+- HTTP handler 创建任务后**只** `INSERT` + 返回 202，不再启动 goroutine。
+- worker 采用轮询（1 秒 ticker），因为入队可能发生在非 leader 副本上，不能依赖进程内 channel 唤醒。
+- 单副本下 `runSingletonGroup` 立即运行角色；多副本下只有拿到 PG advisory lock 的 leader 运行，切换 leader 时锁释放、新 leader 继续认领（`queued` 都在 DB）。
+
+### 6.2 车道与并发
+
+两条独立认领车道，互不阻塞：
+
+| 车道 | kind | 并发 | 原因 |
+| --- | --- | --- | --- |
+| 重资产导出 | `assets`、`company_assets` | 1 | xlsx / zip 构建期间占用临时文件、内存与 `result BYTEA`；同一时刻只跑一个 |
+| 漏洞导出 | `findings` | 1 | 包含证据打包 / md-zip，磁盘与内存开销大 |
+
+合计最多 2 个并发导出。常量定义在 server 包内（如 `exportJobHeavyConcurrency = 1`、`exportJobFindingsConcurrency = 1`），之后可按机器配置调整；不引入任务优先级。
+
+认领语句（每条车道按自己的 kind 集合，`FOR UPDATE SKIP LOCKED` 保证不重复认领）：
+
+```sql
+UPDATE export_jobs
+SET status = 'running',
+    progress = 0,
+    stage = 'starting',
+    started_at = now(),
+    heartbeat_at = now(),
+    attempts = attempts + 1,
+    error = ''
+WHERE id = (
+    SELECT id FROM export_jobs
+    WHERE status = 'queued' AND kind = ANY($1)
+    ORDER BY created_at, id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING id, kind, format, params, owner_user_id, created_by, attempts;
+```
+
+新增/调整 `db.ExportJobStore` 方法：
+
+- `Claim(ctx, kinds, laneID)` → `*ExportJob` 或 `nil`。
+- `Progress(ctx, id, progress, stage)`（已有，`WHERE status='running'`，返回 false = 被取消）。
+- `Heartbeat(ctx, id)`（只更新 `heartbeat_at`，不要求 progress 变化）。
+- `Succeed(ctx, id, filename, contentType, result, meta)`（`meta` 写 JSONB）。
+- `Fail(ctx, id, message)`（已有；确保只作用于 `queued` / `running`）。
+- `Cancel(ctx, id, owner)`（带归属条件；已 `cancelled` 幂等返回；其它终态返回 `ErrExportJobInvalidState`）。
+- `Retry(ctx, id, owner, newOwnerUserID)`（归属校验 + 复制参数新建）。
+- `GetForOwner(ctx, id, owner, includeResult)` / `ListForOwner(ctx, owner, filter, limit)` / `Acknowledge(ctx, owner, ids []int64)` / `UnreadCount(ctx, owner)`。
+- `RequeueStaleRunning(ctx, staleAfter, maxAttempts)` → 过期 running 中 `attempts < maxAttempts` 的重置为 `queued`（清空 heartbeat、progress、stage），其余置 `failed` 并写 `error='export worker interrupted; retry the export'`。
+- `CleanupFinished(ctx, olderThan)`（7 天清理；从 `Create` 中抽出来供 worker 定时调用，`Create` 里的调用保留）。
+
+### 6.3 心跳、进度与取消
+
+- runner 为每个任务创建可取消 `ctx`（父 `ctx` 是 worker 的进程 ctx，进程退出 / 测试取消可中止）。
+- 生成器接受回调：
+
+  ```go
+  type exportProgressFunc func(done, total int) error
+  ```
+
+  runner 传入的回调负责：
+  1. 按 `done / total` 计算 progress（重资产 10–90，findings 20–90）；
+  2. 写库节流：距上次写库 ≥ 1 秒才调用 `Progress`；若 `Progress` 返回 `false`（任务被取消）或 `ctx.Err() != nil`，返回哨兵错误 `errExportCancelled`；
+  3. **即使进度没有变化**，每 ≤ 10 秒至少一次 `Heartbeat`，避免长页查询期间被判为失联。
+- 生成器每个分页（`assetExportPageSize = 500`）调用一次回调；长查询之间没有回调时，靠 heartbeat goroutine（每 10 秒调用 `Heartbeat`）兜底。
+- 取消路径：用户 `POST /cancel` → DB 立即 `status='cancelled'` → 下一次 `Progress`/`Heartbeat` 返回 false 或 `ctx` 到期（runner 也可以在 `Heartbeat` 返回 false 时取消子 ctx）→ 生成器返回 `errExportCancelled` → runner 丢弃临时文件，不再写 `Succeed`（即使写也会因状态不是 running 而 0 行）。
+- 失败路径：builder 返回错误 → `Fail(ctx, id, userMessage)`；内部日志记录原始错误；用户可见文案做白名单/脱敏（如 `sanitizeAssetPlaneError`），不把 SQL / 路径细节直接抛给前端。
+
+### 6.4 心跳过期与重启恢复
+
+- worker 启动时 + 之后每 30 秒执行一次 `RequeueStaleRunning(staleAfter=90s, maxAttempts=2)`：
+  - `running` 且 `heartbeat_at < now() - 90s` 且 `attempts < 2` → 重置为 `queued`（`progress=0, stage='queued', heartbeat_at=NULL`），日志记一条；
+  - 否则 → `failed`，error 写明中断；
+  - 正常情况下运行中的任务心跳不超过 10 秒，不会被误判。
+- `queued` 任务不需要恢复动作：新 leader 的 worker 循环直接认领。
+- 移除 `Get` / `List` 中「读时改状态」的副作用（查询不再写库），统一由 sweeper 处理；旧测试里依赖读取触发过期的断言相应改为直接验证 sweeper 或保留兼容逻辑（测试文件 `db/export_jobs_pg_test.go` 需同步更新）。
+- worker 收到进程 `ctx.Done()`（优雅关闭）时：停止认领；正在执行的任务由 ctx 取消，下一次启动后按心跳过期重排；短暂退出可接受。
+
+### 6.5 结果与资源保护
+
+- runner 把生成结果写入临时文件（`os.CreateTemp("", "suncrow-export-job-*")`，`defer os.Remove`），结束后读取为 `[]byte` 交给 `Succeed`（`result BYTEA`）。
+- 结果大小上限常量 `exportJobMaxResultBytes`（建议 256 MiB）：超过时删除临时文件并 `Fail(job, "导出文件超过 256 MB 上限，请缩小范围后重试")`；避免单行 BYTEA 失控。
+- `excelize` 已使用 `StreamWriter` 写行（内存友好）；不要改回整表内存模型。
+- worker 定时调用 `CleanupFinished` 清理 7 天前完成的行（含 `result`），保证保留期不依赖新任务创建。
+- 列表查询不加载 `result`（保持现状）。
+
+## 7. 后端 API 契约
+
+统一前缀 `/api/export-jobs`，全部要求登录；创建 / 查询 / 下载 / 重试 / ack 需要 `perm.View`，取消需要 `perm.Operate`（与现有漏洞任务一致）。所有单任务接口校验归属（5.2），不匹配按 404 处理。
+
+### 7.1 新增：`POST /api/export-jobs/company-assets`
+
+请求：
+
+```json
+{ "company_id": 12, "format": "xlsx" }
+```
+
+- 校验：`format ∈ {xlsx, csv}`（缺省 `xlsx`，与同步接口一致）；`company_id > 0`；企业存在。
+- 权限：`perm.View`；与同步接口一样检查企业存在；`ResolveOwnerScope("", companyID, false)` 解析不到 scope 时按「无 intranet/cloud 资产」处理（与现状一致）。
+- `params`：
+
+  ```json
+  { "company_id": 12, "company_name": "示例科技", "format": "xlsx" }
+  ```
+
+  `company_name` 为提交时快照，用于铃铛 / 记录展示；`company_id` 用于执行时重新确认企业仍存在。
+- 响应：`202` + 任务对象（`kind = "company_assets"`）。
+- runner：`runCompanyAssetsExportJob` → 复用重构后的企业导出 builder（8.2），输出：
+  - `xlsx`：external / intranet / cloud 三表，`Content-Type = application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名 `company-<id>-assets-<date>.xlsx`（沿用现有命名）。
+  - `csv`：三个 CSV 打包 zip，`Content-Type = application/zip`，文件名 `company-<id>-assets-<date>.zip`（现有行为）。
+- `meta`：`total_count`（三平面之和）、`exported_count`、`truncated`、`planes`。
+
+### 7.2 新增：`POST /api/export-jobs/assets`
+
+请求（`query` 对应现有 GET 查询串里的字符串键值，`format` 也可放在顶层）：
+
+```json
+{
+  "plane": "external",
+  "format": "xlsx",
+  "scope": "filtered",
+  "query": {
+    "company_id": "12",
+    "type": "root_domain",
+    "dsl": "(status:200)",
+    "priority_band": "high",
+    "archived": "0"
+  }
+}
+```
+
+- `plane ∈ {external, intranet, cloud}`。
+- **external**：`query` 交给现有 `parseAssetListQuery(url.Values(query))` 校验（含 `types` 对 xlsx 的专用校验、`company_id + unassigned` 互斥、dsl 校验、排序 / 过滤归一化）。规则与同步接口一致：
+  - `format = xlsx`：`type` 非空 → 单表；否则必须 `company_id`，可用 `types` 选择工作表，缺省全部 6 类 + Summary；
+  - `format = csv | json`：不需要 `type`；`company_id` 表示整个企业全部类型；
+  - 缺省 `format = csv`（沿用同步接口默认值）。
+- `scope` 仅用于展示与校验：`filtered`（当前筛选）或 `company`（整个企业，仅 external、`company_id > 0` 且未带 `type`）。不合法的组合（如 `scope=company` 且 `unassigned`）返回 400。
+- **intranet / cloud**：把当前 handler 里的内联解析抽成 `parseAssetPlaneExportParams(q url.Values) (db.AssetPlaneFilter, format, error)` + 复用 `ownerScopeForRequest` 的解析（在 handler 内用请求 principal 解析 owner scope），`plane` 只允许这两个值；`type` 必须通过 `NormalizeAssetPlaneKind`。
+- 权限：创建时按请求 principal 校验（`authorizeAssetPlaneScope`，`unassigned` 需要额外权限）；`owner_scope` 以解析结果快照进 `params`。
+- `params` 结构（按 plane 二选一）：
+
+  ```json
+  {
+    "plane": "external",
+    "format": "csv",
+    "scope": "filtered",
+    "filter": { "...": "assetListQuery 的序列化快照，见下" },
+    "display": { "company_id": 12, "company_name": "示例科技", "type": "root_domain", "unassigned": false }
+  }
+  ```
+
+  ```json
+  {
+    "plane": "intranet",
+    "format": "csv",
+    "scope": "filtered",
+    "filter": { "...": "assetPlaneExportJobFilter 的序列化快照" },
+    "display": { "company_id": 12, "company_name": "示例科技", "type": "host" }
+  }
+  ```
+
+  - `assetExportJobFilter`（新 DTO，放 server 包，带 `json:"snake_case"` 标签）镜像 `assetListQuery` 的字段：`typ, quality, dsl, task_id, company_id, unassigned, sort, priority_band, scored, tag, archived, freshness, relation_kind, has_relation`；`types []string` 单独保留用于 xlsx 工作表选择。`assetListQuery` 目前是未导出字段的私有结构，不能直接 `json.Marshal`；配套 `toAssetListQuery()` / `fromAssetListQuery()` 双向转换并做圆桌测试。
+  - `assetPlaneExportJobFilter`（新 DTO）镜像 `db.AssetPlaneFilter`（`db.AssetPlaneFilter` 没有 json 标签，直接序列化会得到大写字段名，不适合做持久化契约）：`owner (db.AssetOwnerScope), type, q, join_state, domain, facet_a, facet_b, source, tag, missing, operating_system, workgroup_name, hostname, fqdn, missing_fields, ip, tenant_id, service_provider, cloud_environment, sync_status, archived, freshness, relation_kind, has_relation, sort, order`（不含 `Limit / Offset / RefID`，由导出分页固定提供）。
+- 响应：`202` + 任务对象（`kind = "assets"`）。
+- runner 按 `plane` 选择生成器：`external` 用 `buildAssetsExport`；`intranet|cloud` 用 `buildAssetPlaneExport`。
+- `meta`：`total_count`、`exported_count`、`truncated`（xlsx 上限 100000，csv/json 上限 200000）。
+
+### 7.3 修改：`GET /api/export-jobs`
+
+查询参数：`limit`（默认 20，最大 100，保持）、`kind`（可选，多值逗号分隔或省略表示全部）、`status`（可选：`active` = queued/running；`finished` = succeeded/failed/cancelled；不传 = 全部）。
+
+响应：
+
+```json
+{
+  "items": [ { "id": 1, "kind": "assets", "format": "xlsx", "status": "running", "progress": 42, "stage": "building workbook", "params": {}, "meta": {} } ],
+  "unread": 2
+}
+```
+
+- `items` 仅当前用户；按 `created_at DESC, id DESC`；不加载 `result`。
+- `unread` = 当前用户 `status IN ('succeeded','failed') AND acknowledged_at IS NULL` 的条数（精确计数，不受 limit 截断影响）。
+- 兼容：`kind=findings` 仍可用；不传 `kind` 现在返回所有类型（漏洞页需改成显式传或接受全部）。
+
+### 7.4 修改 / 新增：单任务接口
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /api/export-jobs/{id}` | 归属校验后返回任务（无 `result`） |
+| `GET /api/export-jobs/{id}/download` | 归属校验；仅 `succeeded`；返回 `result` 与提交时保存的 `filename / content_type`（已存在的过期任务清理后 404） |
+| `POST /api/export-jobs/{id}/cancel` | 归属校验；`perm.Operate`；`queued/running → cancelled`；对已 `cancelled` 幂等 |
+| `POST /api/export-jobs/{id}/retry` | 归属校验；仅 `failed/cancelled` 可重试；按旧任务 `kind` 复制 `format / params` 新建 `queued` 行，`owner_user_id` 记录重试人；返回 `202` + 新任务对象，由 worker 自动认领执行 |
+| `POST /api/export-jobs/ack` | 新增。body `{ "ids": [1,2] }` 或 `{}`（`ids` 省略 = 当前用户全部已完成未读）；把当前用户 `succeeded/failed` 且 `acknowledged_at IS NULL` 的行写 `acknowledged_at = now()`；返回 `{ "acknowledged": n }` |
+
+路由注册加入 `server/server.go`，并在 `server/routes_test.go` 的 `TestRepresentativeRouteCapabilities` 补：
+
+- `POST /api/export-jobs/company-assets` → `perm.View`
+- `POST /api/export-jobs/assets` → `perm.View`
+- `POST /api/export-jobs/ack` → `perm.View`
+
+### 7.5 修改：`POST /api/export-jobs/findings`
+
+- 请求 / 响应不变（`format`、`scope`、`filters`、`ids`），仍返回 202。
+- 不再在 handler 内 `go runFindingExportJob`；入队后由 worker 的 findings 车道执行。
+- runner 按 6.3 补上进度与心跳，长任务不再被误判失联。
+
+## 8. 导出生成器重构
+
+目标：同步出口与后台 runner 共用同一份生成逻辑，避免两套代码分叉。生成器接受 `io.Writer` 与进度回调，返回结果元数据与错误，不直接操作 `http.ResponseWriter`。
+
+### 8.1 通用约定
+
+```go
+type exportBuildMeta struct {
+    TotalCount    int            `json:"total_count"`
+    ExportedCount int            `json:"exported_count"`
+    Truncated     bool           `json:"truncated"`
+    Planes        map[string]int `json:"planes,omitempty"`
+}
+
+type exportProgressFunc func(done, total int) error
+```
+
+- builder 签名统一为 `func(ctx context.Context, w io.Writer, ... , progress exportProgressFunc) (exportBuildMeta, error)`；先统计总数（同步 handler 可在写 body 前据此设置 `Content-Type / Content-Disposition / X-Suncrow-Truncated`），再写数据，结束后返回 meta。
+- 每页 / 每个工作表切换调用 `progress`，返回错误立即中止。
+- 错误统一返回给调用方；不再在写响应后静默 `return`。
+- 文件名由 kind / 参数生成，规则保持现有：`suncrow-assets(-company-<id>|-unassigned|-<type>)-<UTC时间>.<ext>`、`suncrow-<plane>-assets-<UTC时间>.<ext>`、`company-<id>-assets-<UTC日期>.<ext|zip>`。
+
+### 8.2 企业资产导出（`server/company_asset_export.go`）
+
+- 抽出 `buildCompanyAssetsXLSX(ctx, w io.Writer, companyID int64, scope companyAssetExportScope, progress exportProgressFunc) (exportBuildMeta, error)` 与 `buildCompanyAssetsZIP(...)`；现有 `exportCompanyAssetsXLSX / exportCompanyAssetsZIP` 改为薄封装：设置头 + 调 builder + 记录日志。
+- 先分别统计三平面总数（现有 `companyExportPlaneTotal` 与 `state.total`），得到 `grandTotal`，累计 `written` 上报进度（10% → 90%）。
+- `xlsx`：`excelize.StreamWriter` 逻辑不变；写临时文件后返回（runner）或直接写响应（同步）。
+- `zip`：逐平面写 CSV 条目；每页上报进度；所有错误（`zw.Create`、`csv.Writer` 写入、`exp.NextPage`）都要返回，而不是 `return` 静默结束。
+- `exp.Close()` / 文件 `Close` 用 `defer`；`BeginAssetPlaneExport` 改用带 ctx 的版本（8.4）。
+
+### 8.3 资产页外网导出（`server/assets.go`、`server/assets_xlsx.go`）
+
+- 抽出：
+
+  ```go
+  func (s *Server) buildAssetsCSVJSON(ctx context.Context, w io.Writer, aq assetListQuery, format string, progress exportProgressFunc) (exportBuildMeta, error)
+  func (s *Server) buildAssetsXLSX(ctx context.Context, w io.Writer, aq assetListQuery, typesRaw string, companyName string, progress exportProgressFunc) (exportBuildMeta, error)
+  ```
+
+- 现有 `exportAssets` 与 `exportAssetsXLSX` 的 handler 逻辑改为「解析参数 → 调 builder → 设置响应头」，保持 GET 接口输出与现有测试一致（`server/assets_xlsx_export_api_test.go`、`server/asset_health_export_api_test.go`、`server/asset_views_api_test.go` 必须继续通过）。
+- `csv/json`：分页循环里每 500 行调用 `progress`、检查 `ctx.Err()`；`json` 逐条 `json.Marshal` 的行为不变。
+- `xlsx`：`types` 选择工作表、Summary 表、样式、列宽、冻结窗格、AutoFilter 逻辑原样保留；总数统计提前到写文件前（现有逻辑已先查 total）。
+- 截断语义：达到上限即停止写并返回 `truncated=true, total_count=grandTotal, exported_count=written`；同步 GET 仍用 `X-Suncrow-Truncated` 响应头。
+
+### 8.4 资产平面导出（`server/asset_plane_export.go`、`db/asset_plane_export.go`）
+
+- `db.AssetPlaneExporter` 增加可取消入口：
+
+  ```go
+  func (s *AssetPlaneStore) BeginAssetPlaneExportContext(ctx context.Context, filter AssetPlaneFilter, pageSize int) (*AssetPlaneExporter, error)
+  ```
+
+  内部 `BeginTx(ctx, ...)`、计数与 `NextPage` 的查询都使用该 ctx；保留原 `BeginAssetPlaneExport` 作为 `context.Background()` 的兼容包装。`Close` 不变（rollback 释放 snapshot）。
+- 抽 `parseAssetPlaneExportParams(q url.Values) (db.AssetPlaneFilter, format, error)`（把当前 handler 的内联解析整理出来，`parseAssetRelationFilterQuery(r)` 改为按 `url.Values` 解析的版本供复用）。
+- 抽出 `buildAssetPlaneExport(ctx, w, store, filter, format, progress) (exportBuildMeta, error)` 与 `buildAssetPlaneXLSX(...)`；现有 handler 变薄封装。
+- 分页每页调用 `progress`，取消时提前 `defer exp.Close()` 释放 REPEATABLE READ 事务。
+- 注意：现有 `exportAssetPlaneXLSX` 会为每个 sheet 重新 `BeginAssetPlaneExport`；重构时保持「一个 snapshot 覆盖整份导出」更一致：进入 builder 时一次 `BeginAssetPlaneExportContext` 得到 total 和 exporter，所有 sheet 共享；若保持旧行为需在文档中注明。推荐前者并补 parity 测试。
+
+## 9. 前端设计
+
+### 9.1 类型与 API（`web/src/lib/types.ts`、`web/src/lib/api.ts`）
+
+- `ExportJob.kind` 类型收紧为 `"findings" | "company_assets" | "assets" | (string & {})`；新增：
+
+  ```ts
+  export interface ExportJobMeta {
+    total_count?: number;
+    exported_count?: number;
+    truncated?: boolean;
+    planes?: Record<string, number>;
+  }
+  export interface ExportJob {
+    // ...existing
+    params?: Record<string, unknown>;
+    meta?: ExportJobMeta;
+    acknowledged_at?: string | null;
+  }
+  ```
+
+- API：
+  - `exportJobs(opts?: { limit?: number; kind?: string; status?: "active" | "finished" })` → `{ items, unread }`；不再硬编码 `kind=findings`。
+  - `startCompanyAssetExport({ companyId, format })` → `POST /export-jobs/company-assets`。
+  - `startAssetExport({ plane, format, scope?, query })` → `POST /export-jobs/assets`（`query` 用 `URLSearchParams` 生成同名字符串键值）。
+  - `acknowledgeExportJobs(ids?: number[])` → `POST /export-jobs/ack`。
+  - 保留 `exportJob / cancelExportJob / retryExportJob / downloadExportJob`；`downloadExportJob` 从 `Content-Disposition` 取文件名（已有）。
+
+### 9.2 `ExportJobsProvider`
+
+位置：新建 `web/src/providers/export-jobs-provider.tsx`（或 `web/src/components/export-jobs-provider.tsx`，与 `mention-status-provider` 同层），在 `web/src/app/(main)/layout.tsx` 的 `AuthProvider` 内、`MainContent` 外挂载，整个主区域共享一个实例。
+
+职责：
+
+- 状态：`jobs`（最近 30 条）、`unread`、`loading`、`error`、`refreshing`；暴露 `refresh()`、`submit` 相关的本地更新辅助（`upsertJob(job)`）、`cancel`、`retry`、`download`、`acknowledge(ids?)`、`markAllRead()`。
+- 轮询（使用 `setVisibleInterval` 满足页面不可见暂停 + 防并发重入）：
+  - 存在 `queued/running` 任务：每 2 秒拉取一次；
+  - 没有活动任务：每 20 秒拉取一次（用于铃铛发现别的标签页 / 设备提交的任务）；
+  - `window` 的 `focus` 事件立即刷新一次；
+  - 创建 / 重试 / 取消成功后立即刷新；
+  - 拉取期间保留上一次数据，不闪空白；失败时指数退避（2s → 20s 上限），恢复后归位。
+- 下载：`download(job)` 调用 API，成功后若未读则顺手 `acknowledge([job.id])`；不自动下载，必须用户点击（与旧漏洞导出的自动下载不同，文档与 toast 明确）。
+- 轮询失败不弹全局 toast（避免离线时刷屏）；铃铛区域展示离线/重试状态即可；显式操作失败仍 toast。
+
+### 9.3 右上角铃铛
+
+- 新增 `web/src/app/(main)/_components/notification-bell.tsx`：组合现有安全提醒与导出通知，替换 `main-content.tsx` 中的 `<TargetGatePostureBell />`。
+- 现有 `useTargetGatePosture` 与告警构造从 `target-gate-posture-banner.tsx` 导出复用（或把逻辑抽到同目录 `use-target-gate-posture.ts`）；`TargetGatePostureBell` 可保留但不再挂载，`TargetGatePostureBanner` 不动。
+- 铃铛**始终渲染**（修复 loading 时 `return null` 的问题）。
+- 角标：`visibleSecurityAlerts.length + unread`；`> 9` 显示 `9+`。颜色：有安全提醒用琥珀色（现状），仅导出未读时用主色 / 蓝色系 token；两者都无则 muted。
+- 弹层（Popover，沿用现有宽度与风格，主题 token 适配全部 11 套主题）：
+  - 顶栏：`通知` + 副标题 `N 条未读`；右侧 `全部已读`（调 `acknowledge()`）。
+  - 「安全提醒」分组：沿用现有卡片、清除 / 恢复逻辑（localStorage 文案保留）。
+  - 「导出任务」分组：
+    - 有 `queued/running`：显示最多 3 条进行中，含进度条 + 本地化阶段，底部「查看全部导出记录」；
+    - 最近完成 / 失败（按 `finished_at` 倒序，最多 3 条，未读高亮）：成功项显示「企业「示例科技」资产导出已完成 · 12,345 条」(kind=company_assets) / 「外网资产导出已完成 · XLSX · 12,345 条」(kind=assets) / 「漏洞报告导出已完成」(kind=findings)，右侧下载按钮；失败项显示错误摘要 + 重试按钮；截断项带警告徽标「已截断：导出 100,000 / 共 120,000」。
+  - 底部固定链接：`查看全部导出记录` → `/profile#exports`。
+  - 空态：安全提醒空态与导出空态各自显示，不互相遮挡。
+- 已读时机：点击单条导出项的下载 / 重试不算「已读」全部；打开弹层不自动清空；用户点「全部已读」或对某一项点对勾 / 下载时 ack 对应 id。明确为显式操作，避免误清。
+
+### 9.4 账户设置页「导出记录」
+
+- 新增 `web/src/app/(main)/profile/_components/export-history.tsx`，在 `profile/page.tsx` 的登录设备卡片之后插入 `<ExportHistoryCard />`，容器带 `id="exports"`；页面加载时若 `location.hash === "#exports"` 则 `scrollIntoView`（静态导出下 `window` 可用后执行）。
+- 头部：标题「导出记录」+ 说明「导出在后台执行，完成后会在这里保留 7 天」+ 右侧刷新按钮 + 如有活动任务显示「N 个进行中」。
+- 筛选：全部 / 进行中 / 已完成 / 失败（客户端基于 provider 的 `jobs` 过滤；「进行中」= queued + running；「失败」= failed + cancelled）。
+- 列表（桌面端表格 / 移动端堆叠卡片，二选一实现时保持响应式）：
+
+| 列 | 内容 |
+| --- | --- |
+| 类型 | 图标 + 本地化名称（漏洞报告 / 企业资产 / 外网资产 / 内网资产 / 云资产） |
+| 目标与范围 | 企业名（来自 `params.display.company_name`）；`当前筛选` / `整个企业`；类型 / 平面标签；漏洞任务显示 scope（全部 / 当前筛选 / 所选 N 条） |
+| 格式 | xlsx / csv / json / md / md-zip（大写徽标） |
+| 状态 | 徽标 + 图标，语义色（queued 灰、running 主色、succeeded 绿、failed 红、cancelled 灰） |
+| 进度 | 仅活动任务：`Progress` 进度条 + 本地化阶段 + 百分比 |
+| 时间 | 创建时间；完成时间（tooltip 或次行）；运行中可显示已用时（由 started_at 计算，仅在前端 tick） |
+| 结果 | 成功：条数 / 截断警告「已截断，导出 N / 共 M」；失败：错误摘要（可展开完整 error） |
+| 操作 | 进行中：取消；成功：下载；失败 / 取消：重试（按任务 kind 自动）；`acknowledged` 不影响记录展示 |
+
+- 空状态：区分「还没有导出记录」与「当前筛选下没有记录」。
+- 保留期提示：「导出的文件保留 7 天，过期后自动清理，可重新发起导出」。
+- 状态 / 阶段文案映射：server 侧 `stage` 使用稳定 code（`starting`, `loading data`, `building workbook`, `packaging`, `ready`, `failed`, `cancelled`），前端 `stageLabel(stage)` 映射到 `t(...)`，未知 code 原样显示；不再把英文 stage 直接拼进进度文案（现状是 `${job.progress}% · ${job.stage}`）。
+
+### 9.5 各导出入口切换
+
+| 文件 | 现状 | 改为 |
+| --- | --- | --- |
+| `web/src/app/(main)/function/companies/page.tsx` 的 `CompanyExportDialog` | `await api.exportCompanyAssets` 后手动下载 | `await api.startCompanyAssetExport({companyId, format})` → 成功后关闭弹窗，toast「已加入后台导出」带 action「查看进度」→ 跳 `/profile#exports`；`exporting` 只覆盖请求提交阶段；截断提示继续展示（基于 `company.asset_count` 与上限） |
+| `web/src/app/(main)/function/companies/detail/_components/company-asset-snapshots.tsx` | 同步导出 | 同上；文案更新为后台导出 |
+| `web/src/app/(main)/function/assets/page.tsx`（主导出弹窗，约 2088 行） | `api.exportAssets` 同步下载 + toast | 组装 `query` 后 `api.startAssetExport({plane:"external", format, scope, query})`；提交成功即关弹窗 + toast；截断提示保留；不再需要搬运 blob |
+| `web/src/app/(main)/function/assets/_components/asset-plane-panel.tsx`（约 2027 行弹窗） | `api.assetPlaneExport` 同步下载；`planeText` 提示 | `api.startAssetExport({plane, format, scope:"filtered", query: {...现有参数}})`；把该弹窗与成功 / 失败 toast 的 `planeText` 文案迁移为 `t()`（i18n 校验器可覆盖） |
+| `web/src/app/(main)/function/findings/page.tsx` | ≤500 同步；>500 异步 + 完成后自动下载 + 弹窗内任务列表 | 全部走 `api.startFindingExport`；删除 500 阈值分支与 `activeExportJobID` 自动下载 / 轮询；移除弹窗内「最近的后台导出」区块，改为一行链接「查看导出记录 →」；`doExport` 成功后关弹窗并 toast「已加入后台导出」 |
+
+提交反馈统一：成功 toast 用 `sonner` 的 action 形式：
+
+```ts
+toast.success(t("Export added to background"), {
+  description: t("You will be notified in the bell when it finishes."),
+  action: { label: t("View progress"), onClick: () => router.push("/profile#exports") },
+});
+```
+
+注意：`exporting` 状态只应禁用按钮直到 202 返回（通常 < 1s），不等待文件生成。
+
+### 9.6 国际化
+
+- 新增 key 全部同时写入 `web/src/i18n/locales/zh-CN.json`、`fr.json`、`pt-BR.json`、`tr.json`、`vi.json`；英文即 key，`en` 回退。
+- zh-CN 必须给真实中文（导出记录、通知、导出任务、进行中、已完成、失败、已取消、已加入后台导出、查看进度、查看全部导出记录、全部已读、已截断…、全部 / 当前筛选 / 整个企业、外网 / 内网 / 云资产、漏洞报告、类型、格式、状态、进度、创建时间、完成时间、保留 7 天提示、各阶段名称等）。其它四语至少补齐同 key 条目（允许先保留英文占位，遵循仓库现状）。
+- 动态 key 用 `as const` / `satisfies` 的表（如阶段映射），让 `node scripts/check-i18n.mjs` 能检查到；避免继续扩大 `planeText`。
+- 验证：`npm run test:i18n`（或 `node scripts/check-i18n.mjs`）。
+
+### 9.7 Mock（Vercel 演示）
+
+- 在 `web/src/lib/mock/handler.ts` 增加 `/export-jobs` 的 mock 路由：`GET /api/export-jobs`、`POST /api/export-jobs/{findings|company-assets|assets}`、`GET /{id}`、`GET /{id}/download`、`POST /{id}/cancel|retry`、`POST /api/export-jobs/ack`。
+- mock 任务在内存中按时间推进状态（queued → running 进度 25/60/100 → succeeded），预置 2–3 条假记录（假企业名、假数量），让演示站能展示铃铛未读、进度条、导出记录列表与下载（下载返回小的假文件）。
+- 所有截图 / 演示数据只用假数据。
+
+## 10. 兼容性与数据迁移
+
+- 旧同步导出接口全部保留：`GET /api/companies/{id}/assets/export`、`GET /api/assets/export`、`GET /api/asset-planes/{plane}/items/export`、`GET /api/exploration/findings/export`；前端不再用它们产出下载，但外部调用与既有测试保持可用。
+- 旧 `export_jobs` 行（kind=findings）：`params` 结构不变，runner 继续支持；`owner_user_id` 迁移时按 `users.username = created_by` 回填；无法回填的行靠 `created_by = 当前用户名` 兼容读取。
+- `GET /api/export-jobs` 的响应新增 `unread` 和任务新字段（`meta`、`acknowledged_at`），向后兼容；`kind` 省略时从“所有 kind”开始（此前实际也是省略即所有 kind，仅前端硬编码了 findings）。
+- `Retry` 现在派发给 worker：原先同步在 handler 里 `go` 启动，现改为插入新 `queued` 行并立即返回 202；旧任务详情调用方无需改动。
+- `db.ExportJobStore.Retry` / `Cancel` 等方法签名增加 owner 参数属于内部 API 变更，调用点只有 `server/finding_export_jobs.go` 与测试。
+- 迁移不可回滚数据层面无破坏：新增列均可空或有默认值。
+
+## 11. 文件改动清单（预计）
+
+后端：
+
+- `db/migrations/0166_export_jobs_async.sql`（新增）
+- `db/export_jobs.go`：结构体字段、owner 谓词、`Claim`、`Heartbeat`、`Succeed(meta)`、`RequeueStaleRunning`、`CleanupFinished`、`Acknowledge`、`UnreadCount`、`GetForOwner`、`ListForOwner`、带归属的 `Cancel` / `Retry`
+- `db/asset_plane_export.go`：`BeginAssetPlaneExportContext`，`NextPage` 使用 ctx
+- `server/export_jobs_worker.go`（新增）：`export-job-worker` 循环、两车道、分发、心跳协程、sweeper
+- `server/finding_export_jobs.go`：handler 改为入队；所有权校验；`ack` handler；按 kind 分发 runner（runner 可移到独立文件）
+- `server/company_asset_export.go`：抽出 builder，支持 `io.Writer` + progress + ctx
+- `server/assets.go`、`server/assets_xlsx.go`：抽出外网导出 builder，新增 job 参数 DTO 与转换
+- `server/asset_plane_export.go`：抽出平面解析 + builder，ctx 取消，复用 snapshot
+- `server/export_jobs_assets.go`（新增）：`POST /api/export-jobs/assets`、`POST /api/export-jobs/company-assets` 的参数解析、校验、params 序列化
+- `server/server.go`：新路由 + `addSingletonRole("export-job-worker", ...)`
+- `server/routes_test.go`：新增路由权限断言
+- 测试：`db/export_jobs_pg_test.go` 扩展；`server/export_jobs_api_test.go`、`server/export_jobs_worker_test.go`（新增）；`server/asset_export_jobs_test.go`（同步 / 异步 parity）
+
+前端：
+
+- `web/src/lib/types.ts`：`ExportJob` 补 `params / meta / acknowledged_at`
+- `web/src/lib/api.ts`：通用 `exportJobs`、`startCompanyAssetExport`、`startAssetExport`、`acknowledgeExportJobs`
+- `web/src/providers/export-jobs-provider.tsx`（新增）
+- `web/src/app/(main)/layout.tsx`：挂载 Provider
+- `web/src/app/(main)/_components/notification-bell.tsx`（新增）、`main-content.tsx`（替换铃铛）、`target-gate-posture-banner.tsx`（导出 posture hook / 告警构造，保留 banner）
+- `web/src/app/(main)/profile/_components/export-history.tsx`（新增）、`profile/page.tsx`（插入卡片 + hash 滚动）
+- `web/src/app/(main)/function/companies/page.tsx`、`companies/detail/_components/company-asset-snapshots.tsx`
+- `web/src/app/(main)/function/assets/page.tsx`、`assets/_components/asset-plane-panel.tsx`
+- `web/src/app/(main)/function/findings/page.tsx`：去掉 ≤500 同步分支、自动下载与弹窗内任务列表
+- `web/src/i18n/locales/{zh-CN,fr,pt-BR,tr,vi}.json`
+- `web/src/lib/mock/handler.ts`、`web/src/lib/mock/data.ts`（导出任务 mock）
+
+文档：
+
+- 本文件；`docs/README.md` 与 `docs/README.zh-CN.md` 增加索引条目；实施完成后把状态改为「已实施」并补实际落地差异。
+
+## 12. 分阶段实施计划
+
+### 阶段 0：任务底座与安全修复（独立可交付）
+
+1. 迁移 0166；扩展 `db.ExportJobStore`（归属、Claim、Heartbeat、Succeed(meta)、RequeueStaleRunning、CleanupFinished、Acknowledge、UnreadCount）。
+2. `export-job-worker` 注册为 singleton role，findings runner 迁移进去；handler 不再 `go`。
+3. 所有任务接口加归属校验；`GET /api/export-jobs` 支持 `kind` 可选、`status` 过滤并返回 `unread`；新增 `POST /api/export-jobs/ack`。
+4. 补 DB / server 测试；现有 findings 前端保持可用（`exportJobs` 调用改为显式传 `kind=findings` 或接受全部类型）。
+
+验收：重启进程后 `queued` 任务自动执行；`kill` 运行中的进程后，新 leader 90 秒内重排一次并完成；他人任务 id 读取 / 下载 / 取消 / 重试一律 404；`Succeed` 结果带 `meta`。
+
+### 阶段 1：企业资产导出异步化 + 通知 + 记录页
+
+1. 抽出企业导出 builder；新增 `POST /api/export-jobs/company-assets` + runner。
+2. `ExportJobsProvider`、`NotificationBell`、`/profile` 导出记录卡片、i18n、mock。
+3. 企业卡片和详情两处导出改为入队；漏洞页删除 ≤500 同步路径并接入统一的「已加入后台导出」反馈。
+
+验收：企业和详情导出立即返回；完成时铃铛未读出现；记录页可下载 / 重试 / 取消；已读跨刷新保留；截断提示准确。
+
+### 阶段 2：资产页（外网 + 平面）异步化
+
+1. 外网导出 builder（csv/json/xlsx）+ 参数快照 DTO；平面导出 builder + ctx snapshot。
+2. 新增 `POST /api/export-jobs/assets` + runner。
+3. 资产页主导出弹窗、平面面板导出切换；`planeText` 相关文案迁移到 `t()`。
+4. parity 测试：同参数同步 GET 与任务 builder 输出一致（CSV 字节相等；JSON 解析后相等；XLSX sheet 名、表头、抽样行、行数一致）。
+
+验收：四个导出入口均不再等待下载；资产导出在记录页显示平面 / 范围 / 格式 / 截断；取消在分页边界生效并释放快照事务。
+
+### 阶段 3：清理与文档
+
+1. 清理旧弹窗内任务列表 / 自动下载 / `activeExportJobID` 相关死代码与 i18n 残留 key（按 check-i18n 结果）。
+2. 更新 `docs/README*.md` 索引；本文件状态改为「已实施」并记录与设计稿的差异。
+3. 在 Kali 部署后手工走查（见 13.3）。
+
+## 13. 测试与验收
+
+### 13.1 后端
+
+- `db`（PG 测试，Kali 上跑）：
+  - 认领并发：两个 goroutine 同时 `Claim` 只拿到不同行（`SKIP LOCKED`）；
+  - `RequeueStaleRunning`：`attempts=1` 的过期 running 变回 queued；`attempts=2` 变 failed；
+  - `Acknowledge`：只影响自己的、只影响 succeeded/failed、幂等；`UnreadCount` 精确；
+  - 归属谓词：owner_user_id 匹配 / 旧行 username 回退 / 他人不可见不可取消；
+  - 7 天清理：worker 定时清理不依赖 Create；旧 `Create` 清理测试仍通过；
+  - `Retry`：新行清空 meta/error/result，保留 kind/format/params，归属为重试人。
+- `server`：
+  - 创建接口：各 kind 的合法 / 非法参数（format、scope、plane、xlsx 的 type / company_id / types 规则、`company_id + unassigned` 互斥、dsl 校验、未知 kind 失败）；
+  - 202 语义：不等待生成；未知 id / 他人 id 的 get / download / cancel / retry / ack 返回 404；
+  - runner：fake 生成器验证 progress 节流、心跳续期（不因 >2 分钟无进度被误判）、取消中断（`errExportCancelled` 不写结果）、错误 → failed + 安全文案；
+  - 截断：`meta.truncated / total_count / exported_count` 正确；超过结果上限 → failed；
+  - parity：企业 xlsx / zip、外网 csv/json/xlsx、平面 csv/json/xlsx 的同步与异步输出一致（fake PG 或现有 fixture 模式参考 `assets_xlsx_export_api_test.go`、`asset_batch_api_test.go`、`company_asset_snapshots_test.go`）；
+  - `routes_test.go` 新路由权限通过。
+- `go build ./db ./server ./cmd/...`（Kali，本机无 Go 工具链）。
+
+### 13.2 前端
+
+- `cd web; npx tsc --noEmit --pretty false`、`npx biome check <改动文件>`、`node scripts/check-i18n.mjs`、`npm run test:i18n`。
+- 纯函数单测（参考 `profile-view.test.mjs` 模式）：状态分组、`stageLabel` 映射、截断文案、轮询间隔选择（有活动任务 2s / 空闲 20s）、相对时间。
+- `NEXT_PUBLIC_MOCK=1` 本地起 dev（headless Edge 截图，只用假数据）：
+  - 铃铛：有进行中任务；有未读成功 / 失败；全部已读后角标消失；同时存在安全提醒；
+  - `/profile#exports`：全部 / 进行中 / 已完成 / 失败筛选；进度条与阶段；空态；截断警告；
+  - 资产页主导出弹窗、平面面板导出弹窗、企业卡片导出弹窗、漏洞导出弹窗：提交后 toast「已加入后台导出」+ 弹窗关闭。
+- `NEXT_EXPORT=1 npx next build` 通过。
+
+### 13.3 部署后人工走查（Kali）
+
+1. 企业卡片导出 xlsx（大企业或构造多平面）→ 立即返回；铃铛出现进行中，完成后未读 +1；下载可打开，三表齐全。
+2. 资产页外网筛选导出 csv/json/xlsx → 记录页显示范围「当前筛选」；切换筛选后任务说明不变（快照）；重试产生同参数新任务。
+3. 平面（内网 / 云）导出 → 记录页显示平面；中途取消 → 状态变已取消、数据库无快照长事务。
+4. 运行中重启 `suncrow` 容器 → 任务在 90 秒内自动重新排队并完成（或重试次数用尽后失败）。
+5. 已读：点击「全部已读」后刷新 / 换浏览器登录，角标保持已清除。
+6. 保留期：手动把某任务 `finished_at` 调到 8 天前，等 worker 清理后记录消失、下载 404。
+
+## 14. 风险、取舍与后续
+
+| 风险 / 取舍 | 说明 | 缓解 / 后续 |
+| --- | --- | --- |
+| 外网资产导出无快照隔离 | 现有 `queryAssetList` 分页每页独立查询，导出过程中写入会造成漏行或重行；异步化后执行时间可能更长，概率略增 | 本期沿用现有语义并在文档说明；后续可给 `AssetStore` 增加事务查询入口或 keyset 分页 |
+| 平面导出长时间持 REPEATABLE READ 快照 | `BeginAssetPlaneExport` 整个导出周期持有只读事务，长导出会增加 PG 的 vacuum 压力 | 重任务并发限制 1；每页上报进度 / 取消及时 `Close`；后续按需改为可重复键集分页（按 ref_id 稳定排序，无需长事务） |
+| 结果存 `BYTEA` 占 DB 空间与备份体积 | 大文件（尤其 zip）可能几十 MB；7 天保留期内占用 | 256 MiB 上限保护、worker 定时清理、保留期提示；后续可演进到本地磁盘 / 对象存储，任务表只存引用 |
+| worker 只在 leader 运行 | 多副本时 follower 不执行导出，leader 故障切换后由新 leader 接管 | 依赖现有 leader 机制（5 秒级重试）；测试中验证切换与重排 |
+| 站内通知只在 Web 登录态可见 | 不发送邮件 / webhook；关闭页面后回来仍能在铃铛与记录页看到 | 与需求一致；后续如需可由 `notifier` 增加导出事件（不在本期） |
+| 轮询请求量 | 有任务 2 秒一次、空闲 20 秒一次，每次最多 30 条轻量任务（不含 result） | 单机 / 小团队规模可忽略；数据量与频率均低 |
+| 旧任务归属回填不完整 | 旧 `created_by` 无对应用户名（如测试 `tester`、或用户已改名）的行保留 `owner_user_id = NULL` | 读取时 username 回退；无法对应者仅管理员可见（本期不做跨用户视图） |
+| 浏览器多标签重复轮询 | Provider 只在每个标签页各跑一份 | 只读轮询无害；ack / cancel / retry 均为幂等或有状态保护 |
+| 静态导出站 | `next build` 为 static export，Provider 与 hash 滚动必须在客户端 `useEffect` 中进行 | 已按现有 `AuthProvider` / `localStorage` 模式设计；`document` 访问前判空 |
+
+## 15. 验收清单（Definition of Done）
+
+- [ ] `export_jobs` 迁移 0166 上线；旧数据可用；7 天清理由 worker 定时执行
+- [ ] `export-job-worker` 挂 singleton，按 kind 分发，两车道并发受限，重启可恢复
+- [ ] 四个入口提交导出均返回 202 并立即给出「已加入后台导出」反馈，无同步等待
+- [ ] 所有单任务接口做归属校验，跨用户访问 404
+- [ ] 生成长任务有心跳，不会被误判失败；取消能在分页边界中断并释放资源
+- [ ] 铃铛显示未读，点开能看到导出任务并可下载 / 重试，全部已读跨设备持久化
+- [ ] `/profile` 有导出记录：筛选、进度、阶段、时间、截断提示、取消 / 重试 / 下载
+- [ ] 5 套字典补齐新 key，`check-i18n` / `test:i18n` / `tsc` / `biome` / `next build` 通过
+- [ ] 同步导出 GET 接口与既有测试保持通过；sync ↔ job parity 测试通过
+- [ ] mock 站可演示导出任务；文档索引更新，本文件状态更新
