@@ -15,10 +15,10 @@ Suncrow 使用“四鸟逐日”标识：四只鸟围绕暖色日核旋转，外
 | `web/public/logo.webp` | 512×512 WebP 回退，质量 92。 |
 | `web/src/app/icon.png` | Next.js 应用图标，必须与 `logo.png` 完全一致。 |
 | `web/src/app/favicon.ico` | 浏览器标签页图标，包含 16、32、48、64 px 四档。 |
-| `docs/assets/readme-banner.webp` | README 头图，2560×640 WebP（质量 88）。 |
-| `docs/assets/readme-banner.png` | 1280×320 PNG 回退，供 README 的 `<picture>` 使用。 |
-| `docs/assets/readme-banner.zh-CN.webp` | 简体中文 README 头图，2560×640 WebP。 |
-| `docs/assets/readme-banner.zh-CN.png` | 简体中文 1280×320 PNG 回退。 |
+| `docs/assets/readme-hero.webp` | README 头图，2560×640 WebP（质量 88）。 |
+| `docs/assets/readme-hero.png` | 1280×320 PNG 回退，供 README 的 `<picture>` 使用。 |
+| `docs/assets/readme-hero.zh-CN.webp` | 简体中文 README 头图，2560×640 WebP。 |
+| `docs/assets/readme-hero.zh-CN.png` | 简体中文 1280×320 PNG 回退。 |
 
 修改标识时请遵守以下规则：
 
@@ -28,9 +28,9 @@ Suncrow 使用“四鸟逐日”标识：四只鸟围绕暖色日核旋转，外
 - `logo.png`、`logo.webp`、`icon.png`、`favicon.ico` 必须一起更新，否则登录页、侧边栏、
   安装图标和标签页图标会不一致。
 - 提交前在深色背景上检查透明边缘。
-- README 头图按 1280×320 布局，20 px 圆角直接烘焙在透明通道里（GitHub 会移除内联 `style`），
-  基于 512 px 标识、Burnished Copper Relief 配色和系统无衬线字体；标识或标语改动时，中英文
-  两版需一起重新生成。
+- README 头图按 1280×320 布局，28 px 圆角与铜色描边直接烘焙在透明通道里（GitHub 会移除内联
+  `style`），基于 512 px 标识、Burnished Copper Relief 配色和系统无衬线字体；标识或标语改动时，
+  中英文两版需一起重新生成并改用新文件名，避免 GitHub 图片缓存继续显示旧图。
 
 Next.js 会给输出的图标 URL 附加内容哈希，因此新构建通常会产生新地址。但已经打开的标签页
 可能继续显示旧图标，需要刷新或关闭后重新打开。浏览器自动化扩展也可能在标签页上叠加自己的
