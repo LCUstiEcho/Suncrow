@@ -83,3 +83,41 @@ func TestExportJobLifecyclePersistsResultAndSupportsRetry(t *testing.T) {
 		t.Fatalf("expired job still present: %v", err)
 	}
 }
+
+func TestExportJobClaimCancelAndOwnership(t *testing.T) {
+	d, err := Open(scratchDSN(t, "export_jobs_claim"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	ctx := context.Background()
+	store := d.ExportJobs()
+	owner := ExportJobOwner{Name: "alice"}
+	job, err := store.CreateForOwner(ctx, "assets", "csv", []byte(`{"plane":"external"}`), owner)
+	if err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	if _, err := store.GetForOwner(ctx, job.ID, ExportJobOwner{Name: "bob"}, false); !errors.Is(err, ErrExportJobNotFound) {
+		t.Fatalf("other owner read error = %v", err)
+	}
+	claimed, err := store.Claim(ctx, []string{"assets"})
+	if err != nil || claimed == nil || claimed.ID != job.ID || claimed.Attempts != 1 {
+		t.Fatalf("claim = %+v / %v", claimed, err)
+	}
+	if again, err := store.Claim(ctx, []string{"assets"}); err != nil || again != nil {
+		t.Fatalf("second claim = %+v / %v", again, err)
+	}
+	if ok, err := store.Progress(ctx, job.ID, 40, "building"); err != nil || !ok {
+		t.Fatalf("progress = %v / %v", ok, err)
+	}
+	if _, err := store.CancelForOwner(ctx, job.ID, ExportJobOwner{Name: "bob"}); !errors.Is(err, ErrExportJobNotFound) {
+		t.Fatalf("other owner cancel error = %v", err)
+	}
+	cancelled, err := store.CancelForOwner(ctx, job.ID, owner)
+	if err != nil || cancelled.Status != "cancelled" {
+		t.Fatalf("cancel = %+v / %v", cancelled, err)
+	}
+	if again, err := store.CancelForOwner(ctx, job.ID, owner); err != nil || again.Status != "cancelled" {
+		t.Fatalf("idempotent cancel = %+v / %v", again, err)
+	}
+}

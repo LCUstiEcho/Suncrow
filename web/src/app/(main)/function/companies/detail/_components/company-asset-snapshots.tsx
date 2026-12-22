@@ -22,6 +22,7 @@ import type {
   CompanySnapshotEntityChange,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 import { priorityBandLabel } from "../../../assets/_components/asset-priority-detail";
 
@@ -390,25 +391,11 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
     if (exporting) return;
     setExporting(format);
     try {
-      const { blob, filename, truncated } = await api.exportCompanyAssets(companyId, format);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      if (truncated) {
-        toast.warning(t("Assets exported"), {
-          description: t(
-            "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
-            { count: format === "xlsx" ? 100000 : 200000 },
-          ),
-        });
-      } else {
-        toast.success(t("Assets exported"));
-      }
+      await api.startCompanyAssetExport({ companyId, format });
+      notifyExportJobsChanged();
+      toast.success(t("Export queued in background"), {
+        description: t("You can keep working while the export runs. Progress is available in Export history."),
+      });
     } catch (err) {
       toast.error(t("Failed to export assets: {error}", { error: (err as Error).message }));
     } finally {

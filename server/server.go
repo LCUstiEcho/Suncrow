@@ -451,6 +451,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.addSingletonRole("risk-review-sweeper", func(ctx context.Context) { newRiskReviewSweeper(s).Run(ctx) })
 		s.addSingletonRole("risk-review-worker", func(ctx context.Context) { newRiskReviewWorker(s).Run(ctx) })
 		s.addSingletonRole("risk-verify-reaper", func(ctx context.Context) { newRiskVerificationReaper(s).Run(ctx) })
+		s.addSingletonRole("export-job-worker", func(ctx context.Context) { newExportJobWorker(s).Run(ctx) })
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 		s.addSingletonRole("notifier", func(ctx context.Context) { newNotifier(s).Run(ctx) })
@@ -1403,6 +1404,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/exploration/findings/export", perm.View, s.findingsExport)
 	s.handle(mux, "GET /api/export-jobs", perm.View, s.listExportJobs)
 	s.handle(mux, "POST /api/export-jobs/findings", perm.View, s.createFindingExportJob)
+	s.handle(mux, "POST /api/export-jobs/company-assets", perm.View, s.createCompanyAssetsExportJob)
+	s.handle(mux, "POST /api/export-jobs/assets", perm.View, s.createAssetsExportJob)
+	s.handle(mux, "POST /api/export-jobs/ack", perm.View, s.acknowledgeExportJobs)
 	s.handle(mux, "GET /api/export-jobs/{id}", perm.View, s.getExportJob)
 	s.handle(mux, "GET /api/export-jobs/{id}/download", perm.View, s.downloadExportJob)
 	s.handle(mux, "POST /api/export-jobs/{id}/cancel", perm.Operate, s.cancelExportJob)

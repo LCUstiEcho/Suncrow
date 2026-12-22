@@ -1,8 +1,21 @@
 # 异步导出任务：统一后台导出、铃铛提醒与导出记录设计
 
-状态：设计稿（待实施）
+状态：已实施（2026-12-22）
 日期：2026-12-22
 关联代码：`db/export_jobs.go`、`db/migrations/0149_export_jobs.sql`、`server/finding_export_jobs.go`、`server/company_asset_export.go`、`server/assets.go`、`server/assets_xlsx.go`、`server/asset_plane_export.go`、`server/leader.go`、`web/src/app/(main)/_components/target-gate-posture-banner.tsx`、`web/src/app/(main)/profile/page.tsx`
+
+## 实施记录
+
+本设计已按上述契约落地，实施入口：
+
+- 数据库与任务状态：`db/migrations/0166_export_jobs_async.sql`、`db/export_jobs.go`。
+- 统一 worker：`server/export_jobs_worker.go`，注册为 leader singleton `export-job-worker`；`assets / company_assets` 重任务车道与 `findings` 车道各串行执行，认领后每秒检查取消、定时心跳，启动及每分钟恢复超时任务并清理 7 天前记录。
+- 创建接口：`server/export_jobs_assets.go`；同步 GET 出口在 `server/export_sync_v2.go` 薄封装到同一套 builder。
+- 字段契约与构建器：`server/asset_export_schema.go`、`server/assets_export_builder.go`、`server/asset_plane_export_builder.go`、`server/company_asset_export_builder.go`。外网原始结构化字段保留 raw JSON 并用 `UseNumber` 解码；未知键进入 `additional_json`，平面 `Attrs` 未被显式列覆盖的键进入 `attrs_extra_json`。
+- 前端共享状态：`web/src/providers/export-jobs-provider.tsx`；铃铛合并安全提醒与导出任务，`/profile#exports` 提供记录、进度、取消、重试和下载。
+- 首批四个导出入口全部改为异步提交，漏洞发现导出不再按 500 行分流同步下载。
+
+与纯设计稿的细微实现差异：worker 使用两条独立 goroutine 车道各自串行认领（合计最多 2 个并发槽位）；取消通过每秒轮询任务状态并取消生成上下文，进度回调同时作为分页边界兜底；取消/失败后的重试按原 `kind / format / params` 新建任务行。
 
 ## 1. 结论摘要
 

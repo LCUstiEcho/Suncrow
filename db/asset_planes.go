@@ -145,10 +145,16 @@ type AssetPlaneItem struct {
 	MissingFields        []string       `json:"missing_fields,omitempty"`
 	Tags                 []string       `json:"tags,omitempty"`
 	Attrs                map[string]any `json:"attrs,omitempty"`
+	AttrsRaw             json.RawMessage `json:"-"`
 	ScreenshotArtifactID int64          `json:"screenshot_artifact_id,omitempty"`
 	ArchivedAt           *time.Time     `json:"archived_at,omitempty"`
 	ArchivedBy           string         `json:"archived_by,omitempty"`
 	ArchiveReason        string         `json:"archive_reason,omitempty"`
+	OwnerScopeID         *int64         `json:"owner_scope_id,omitempty"`
+	OwnerScopeKind       string         `json:"owner_scope_kind,omitempty"`
+	CompanyID            *int64         `json:"company_id,omitempty"`
+	CompanyName          string         `json:"company_name,omitempty"`
+	Unassigned           bool           `json:"unassigned,omitempty"`
 }
 
 type AssetPlaneFilter struct {
@@ -1622,9 +1628,12 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		       q.has_missing, q.critical_roles_json, q.services_json, q.sources_json,
 		       q.missing_json, q.attrs_json, COALESCE(to_json(r.tags)::text, '[]') AS tags_json,
 		       r.archived_at, r.archived_by, r.archive_reason,
+		       q.owner_scope_id, os.kind, os.company_id, COALESCE(c.name,''),
 		       %s AS freshness
 		FROM (%s) q
 		JOIN asset_refs r ON r.id = q.ref_id
+		LEFT JOIN asset_owner_scopes os ON os.id=q.owner_scope_id
+		LEFT JOIN companies c ON c.id=os.company_id
 		WHERE %s
 		ORDER BY %s
 		LIMIT $%d OFFSET $%d`, assetFreshnessCaseSQL("q.last_seen"), union, whereSQL, order, len(args)+1, len(args)+2), pageArgs...)
@@ -1643,11 +1652,16 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 			hasMissing                                   bool
 			criticalJSON, servicesJSON, sourcesJSON      string
 			missingJSON, attrsJSON, tagsJSON             string
+			ownerScopeID                                 sql.NullInt64
+			ownerScopeKind                               sql.NullString
+			companyID                                    sql.NullInt64
+			companyName                                  string
 		)
 		if err := rows.Scan(&item.RefID, &item.Kind, &subtype, &item.Name, &secondary, &scope, &domain,
 			&joinState, &summary, &item.Status, &lastSeen, &facetA, &facetB, &hasMissing,
 			&criticalJSON, &servicesJSON, &sourcesJSON, &missingJSON, &attrsJSON, &tagsJSON,
-			&archivedAt, &item.ArchivedBy, &item.ArchiveReason, &item.Freshness); err != nil {
+			&archivedAt, &item.ArchivedBy, &item.ArchiveReason,
+			&ownerScopeID, &ownerScopeKind, &companyID, &companyName, &item.Freshness); err != nil {
 			return nil, err
 		}
 		item.Subtype = subtype.String
@@ -1666,7 +1680,19 @@ func queryPlaneItems(qr planeQueryer, plane, union, whereSQL, order string, args
 		item.MissingFields = decodeJSONStringArray(missingJSON)
 		item.Tags = decodeJSONStringArray(tagsJSON)
 		item.Attrs = decodeJSONMap(attrsJSON)
+		item.AttrsRaw = append(json.RawMessage(nil), attrsJSON...)
 		item.ArchivedAt = nullTimePtr(archivedAt)
+		if ownerScopeID.Valid {
+			id := ownerScopeID.Int64
+			item.OwnerScopeID = &id
+		}
+		item.OwnerScopeKind = ownerScopeKind.String
+		if companyID.Valid {
+			id := companyID.Int64
+			item.CompanyID = &id
+			item.CompanyName = companyName
+		}
+		item.Unassigned = item.OwnerScopeKind == "unassigned"
 		if plane == AssetPlaneIntranet && item.Kind == "app" {
 			item.ScreenshotArtifactID = jsonInt64Value(item.Attrs["screenshot_artifact_id"])
 		}

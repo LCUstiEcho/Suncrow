@@ -4,7 +4,17 @@ import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowRightIcon, BellIcon, CheckCheckIcon, RotateCcwIcon, ShieldAlertIcon, XIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BellIcon,
+  CheckCheckIcon,
+  CircleAlertIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  RotateCcwIcon,
+  ShieldAlertIcon,
+  XIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -14,6 +24,7 @@ import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.
 import { setVisibleInterval } from "@/lib/polling";
 import { createPostureRefresher } from "@/lib/target-gate-posture";
 import { cn } from "@/lib/utils";
+import { useExportJobs } from "@/providers/export-jobs-provider";
 
 type Posture = { kind: "loading" } | { kind: "unavailable" } | { kind: "ready"; ungated: number; optedOut: number };
 
@@ -130,13 +141,14 @@ function writeDismissedAlerts(keys: string[]) {
 
 export function TargetGatePostureBell() {
   const posture = useTargetGatePosture();
+  const { jobs: exportJobs, unread: unreadExports, acknowledge, download } = useExportJobs();
   const [dismissed, setDismissed] = useState<string[]>(readDismissedAlerts);
   const [open, setOpen] = useState(false);
   const alerts = useMemo(() => alertsForPosture(posture), [posture]);
   const visible = alerts.filter((alert) => !dismissed.includes(alert.key));
   const restorable = alerts.filter((alert) => dismissed.includes(alert.key)).length;
 
-  if (posture.kind === "loading") return null;
+  const badge = visible.length + unreadExports;
 
   const dismiss = (key: string) => {
     const next = [...new Set([...dismissed, key])];
@@ -165,16 +177,16 @@ export function TargetGatePostureBell() {
           size="icon"
           className={cn(
             "relative",
-            visible.length > 0
+            badge > 0
               ? "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
               : "text-muted-foreground hover:text-foreground",
           )}
-          aria-label={t("Security alerts")}
+          aria-label={t("Notifications")}
         >
           <BellIcon className="size-4" />
-          {visible.length > 0 && (
+          {badge > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[9px] text-amber-950 leading-none">
-              {visible.length > 9 ? "9+" : visible.length}
+              {badge > 9 ? "9+" : badge}
             </span>
           )}
         </Button>
@@ -185,9 +197,15 @@ export function TargetGatePostureBell() {
             <BellIcon className="size-3.5" />
           </span>
           <div className="min-w-0">
-            <p className="font-medium text-xs">{t("Security alerts")}</p>
+            <p className="font-medium text-xs">{t("Notifications")}</p>
             <p className="text-[10px] text-muted-foreground">
-              {visible.length > 0 ? t("{count} active", { count: visible.length }) : t("All clear")}
+              {visible.length > 0 || exportJobs.length > 0
+                ? t("{count} active", {
+                    count:
+                      visible.length +
+                      exportJobs.filter((job) => job.status === "queued" || job.status === "running").length,
+                  })
+                : t("All clear")}
             </p>
           </div>
           {visible.length > 0 && (
@@ -201,6 +219,67 @@ export function TargetGatePostureBell() {
             </Button>
           )}
         </div>
+        {exportJobs.length > 0 && (
+          <div className="border-b p-2.5">
+            <div className="mb-1.5 flex items-center justify-between px-0.5">
+              <p className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                {t("Export tasks")}
+              </p>
+              {unreadExports > 0 && (
+                <Button variant="ghost" size="xs" className="h-5 px-1 text-[10px]" onClick={() => void acknowledge()}>
+                  {t("Mark all read")}
+                </Button>
+              )}
+            </div>
+            <div className="space-y-1">
+              {exportJobs.slice(0, 5).map((job) => {
+                const running = job.status === "queued" || job.status === "running";
+                const failed = job.status === "failed";
+                const params = (job.params ?? {}) as { display?: { company_name?: string }; company_name?: string };
+                const label = params.display?.company_name || params.company_name || job.filename || t("Asset export");
+                return (
+                  <div key={job.id} className="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-muted/60">
+                    {running ? (
+                      <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-primary" />
+                    ) : failed ? (
+                      <CircleAlertIcon className="size-3.5 shrink-0 text-destructive" />
+                    ) : (
+                      <CheckCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-[11px]">{label}</p>
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {running
+                          ? t("Exporting {percent}%", { percent: job.progress })
+                          : failed
+                            ? job.error || t("Export failed")
+                            : job.status === "cancelled"
+                              ? t("Export cancelled")
+                              : t("Export ready")}
+                      </p>
+                    </div>
+                    {job.status === "succeeded" && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("Download")}
+                        onClick={() => void download(job.id)}
+                      >
+                        <DownloadIcon className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <Button asChild variant="ghost" size="xs" className="mt-1.5 h-6 w-full text-[10px]">
+              <Link prefetch={false} href="/profile#exports">
+                {t("View export history")}
+                <ArrowRightIcon className="size-3" />
+              </Link>
+            </Button>
+          </div>
+        )}
         {visible.length > 0 ? (
           <div className="space-y-2 p-2.5">
             {visible.map((alert) => (

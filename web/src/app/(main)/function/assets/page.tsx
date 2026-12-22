@@ -135,6 +135,7 @@ import type {
 } from "@/lib/types";
 import { cn, copyText } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 import { useActiveCompanyID, useCompanyStore } from "@/stores/company/company-store";
 
 import { AppNetworkTargetsCard } from "./_components/app-network-targets-card";
@@ -1314,11 +1315,12 @@ export default function AssetsPage() {
     if (exporting || exportBlocked) return;
     setExporting(true);
     try {
-      const result =
+      await api.startAssetListExport(
         effectiveExportScope === "company"
-          ? await api.exportAssets({ format: exportFormat, companyId, archived: archivedOnly })
-          : await api.exportAssets({
+          ? { format: exportFormat, scope: "company", companyId, archived: archivedOnly }
+          : {
               format: exportFormat,
+              scope: "filtered",
               type: tab,
               dsl: effectiveQuery || undefined,
               companyId,
@@ -1329,29 +1331,19 @@ export default function AssetsPage() {
               freshness: freshnessParam || undefined,
               relationKind: relationKindParam || undefined,
               hasRelation: hasRelationParam || undefined,
-            });
-      const { blob, filename, truncated } = result;
-      const href = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = href;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(href);
+            },
+      );
+      notifyExportJobsChanged();
       setExportOpen(false);
-      if (truncated) {
-        toast.warning(t("Assets exported"), {
-          description: t(
-            "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
-            { count: exportMaxRows },
-          ),
-        });
-      } else {
-        toast.success(t("Assets exported"), {
-          description: t("{count} assets", { count: exportCount }),
-        });
-      }
+      toast.success(t("Export queued in background"), {
+        description: t("You can keep working while the export runs. Progress is available in Export history."),
+        action: {
+          label: t("View progress"),
+          onClick: () => {
+            window.location.href = "/profile#exports";
+          },
+        },
+      });
     } catch (error) {
       toast.error(t("Failed to export assets: {error}", { error: (error as Error).message }));
     } finally {

@@ -61,6 +61,7 @@ import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 const SCOPE_KIND_LABEL: Record<string, string> = {
   domain: t("Domain"),
@@ -360,26 +361,18 @@ function CompanyExportDialog({ company }: { company: Company }) {
     if (exporting) return;
     setExporting(true);
     try {
-      const { blob, filename, truncated: cut } = await api.exportCompanyAssets(company.id, format);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await api.startCompanyAssetExport({ companyId: company.id, format });
+      notifyExportJobsChanged();
       setOpen(false);
-      if (cut) {
-        toast.warning(t("Assets exported"), {
-          description: t(
-            "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
-            { count: limit },
-          ),
-        });
-      } else {
-        toast.success(t("Assets exported"), { description: t("{count} assets", { count: company.asset_count }) });
-      }
+      toast.success(t("Export queued in background"), {
+        description: t("You can keep working while the export runs. Progress is available in Export history."),
+        action: {
+          label: t("View progress"),
+          onClick: () => {
+            window.location.href = "/profile#exports";
+          },
+        },
+      });
     } catch (err) {
       toast.error(t("Failed to export assets: {error}", { error: (err as Error).message }));
     } finally {

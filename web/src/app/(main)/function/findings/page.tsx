@@ -66,6 +66,7 @@ import type {
   VerificationStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 import { useActiveCompany } from "@/stores/company/company-store";
 
 import { AssetTree, assetPathOf } from "./_components/asset-tree";
@@ -321,7 +322,7 @@ export default function FindingsPage() {
   const refreshExportJobs = React.useCallback(async () => {
     setExportJobsLoading(true);
     try {
-      const result = await api.exportJobs(20);
+      const result = await api.exportJobs(20, { kind: "findings" });
       setExportJobs(result.items ?? []);
     } catch (error) {
       toast.error(t("Failed to load export jobs"), {
@@ -434,24 +435,14 @@ export default function FindingsPage() {
         },
         ids: [...selectedIds],
       };
-      const exportTotal =
-        exportDialog.scope === "selected"
-          ? selectedIds.size
-          : exportDialog.scope === "all"
-            ? (stats?.total ?? 0)
-            : flat.total;
-      if (exportTotal > 500) {
-        const job = await api.startFindingExport(options);
-        setExportJobs((items) => [job, ...items.filter((item) => item.id !== job.id)]);
-        setActiveExportJobID(job.id);
-        toast.success(t("Export moved to the background"), {
-          description: t("Progress, cancel, retry and download stay available here."),
-        });
-      } else {
-        await api.exportFindings(options);
-        toast.success(t("Export download started"));
-        dispatch({ type: "exportDialogChanged", patch: { open: false } });
-      }
+      const job = await api.startFindingExport(options);
+      setExportJobs((items) => [job, ...items.filter((item) => item.id !== job.id)]);
+      setActiveExportJobID(job.id);
+      dispatch({ type: "exportDialogChanged", patch: { open: false } });
+      notifyExportJobsChanged();
+      toast.success(t("Export moved to the background"), {
+        description: t("Progress, cancel, retry and download stay available here."),
+      });
     } catch (e) {
       toast.error(t("Export failed: {error}", { error: (e as Error).message }));
     } finally {

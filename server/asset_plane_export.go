@@ -109,7 +109,7 @@ func assetPlaneExportJSONRecord(item db.AssetPlaneItem) map[string]any {
 }
 
 // GET /api/asset-planes/{plane}/items/export?format=csv|json|xlsx
-func (s *Server) exportAssetPlaneItems(w http.ResponseWriter, r *http.Request) {
+func (s *Server) exportAssetPlaneItemsLegacy(w http.ResponseWriter, r *http.Request) {
 	store := s.assetPlaneStore()
 	if store == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")

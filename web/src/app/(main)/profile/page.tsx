@@ -20,6 +20,7 @@ import { auth } from "@/lib/auth";
 import { useAuth } from "@/providers/auth-provider";
 
 import { sessionRevokeEffect, shouldConfirmSessionRevoke } from "./_state/profile-view";
+import { ExportHistory } from "./export-history";
 
 function deviceLabel(ua: string): string {
   if (!ua) return t("Unknown device");
@@ -396,6 +397,7 @@ export default function ProfilePage() {
             })}
           </CardContent>
         </Card>
+        <ExportHistory />
       </div>
     </div>
   );

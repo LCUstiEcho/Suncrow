@@ -598,7 +598,7 @@ var assetExportColumns = []string{
 }
 
 // GET /api/assets/export?format=csv|json
-func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
+func (s *Server) exportAssetsLegacy(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()
 	if as == nil {
 		writeErr(w, 503, "database unavailable")

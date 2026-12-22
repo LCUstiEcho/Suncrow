@@ -1505,6 +1505,11 @@ export interface ExportJob {
   content_type: string;
   error: string;
   created_by: string;
+  owner_user_id?: number;
+  params?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  attempts?: number;
+  acknowledged_at?: string;
   created_at: string;
   started_at?: string;
   heartbeat_at?: string;

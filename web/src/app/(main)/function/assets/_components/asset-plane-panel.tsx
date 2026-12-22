@@ -79,6 +79,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/auth-provider";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 import { ArtifactImage } from "./artifact-image";
 import { AssetArchiveDialog, type AssetArchiveDialogTarget } from "./asset-archive-dialog";
@@ -1431,54 +1432,46 @@ export function AssetPlanePanel({
     if (exporting || total === 0) return;
     setExporting(true);
     try {
-      const result = await api.assetPlaneExport(plane, {
-        format: exportFormat,
-        ownerScope,
-        type: effectiveType,
-        query,
-        joinState: filters.joinState,
-        domain: filters.domain,
-        facetA: filters.facetA,
-        facetB: filters.facetB,
-        source: filters.source,
-        tag: filters.tag,
-        missing: filters.missing,
-        operatingSystem: filters.operatingSystem,
-        workgroupName: filters.workgroupName,
-        hostname: filters.hostname,
-        fqdn: filters.fqdn,
-        missingFields: filters.missingFields,
-        ip: filters.ip,
-        tenantId: filters.tenantId,
-        serviceProvider: filters.serviceProvider,
-        cloudEnvironment: filters.cloudEnvironment,
-        syncStatus: filters.syncStatus,
-        freshness: filters.freshness,
-        relationKind: filters.relationKind,
-        hasRelation: filters.hasRelation,
-        archived: archivedOnly,
-        sort,
-        order,
-      });
-      const href = URL.createObjectURL(result.blob);
-      const link = document.createElement("a");
-      link.href = href;
-      link.download = result.filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(href);
+      const queryParams: Record<string, string> = {};
+      const set = (key: string, value: string | number | boolean | undefined) => {
+        if (value !== undefined && value !== "" && value !== false)
+          queryParams[key] = String(value === true ? "1" : value);
+      };
+      set("owner_scope", ownerScope);
+      set("type", effectiveType);
+      set("q", query);
+      set("join_state", filters.joinState);
+      set("domain", filters.domain);
+      set("facet_a", filters.facetA);
+      set("facet_b", filters.facetB);
+      set("source", filters.source);
+      set("tag", filters.tag);
+      set("missing", filters.missing);
+      set("operating_system", filters.operatingSystem);
+      set("workgroup_name", filters.workgroupName);
+      set("hostname", filters.hostname);
+      set("fqdn", filters.fqdn);
+      set("missing_fields", filters.missingFields);
+      set("ip", filters.ip);
+      set("tenant_id", filters.tenantId);
+      set("service_provider", filters.serviceProvider);
+      set("cloud_environment", filters.cloudEnvironment);
+      set("sync_status", filters.syncStatus);
+      set("freshness", filters.freshness);
+      set("relation_kind", filters.relationKind);
+      set("has_relation", filters.hasRelation);
+      set("archived", archivedOnly);
+      set("sort", sort);
+      set("order", order);
+      await api.startAssetExport({ plane, format: exportFormat, scope: "filtered", query: queryParams });
+      notifyExportJobsChanged();
       setExportOpen(false);
-      if (result.truncated) {
-        toast.warning(planeText("导出已截断", "Export truncated"), {
-          description: planeText(
-            `仅导出前 ${exportLimit} 条匹配记录`,
-            `Only the first ${exportLimit} matching records were exported`,
-          ),
-        });
-      } else {
-        toast.success(planeText(`已导出 ${total} 条资产`, `Exported ${total} assets`));
-      }
+      toast.success(planeText("已加入后台导出", "Export queued in background"), {
+        description: planeText(
+          "可在「账户设置 → 导出记录」查看进度",
+          "Track progress in Account settings → Export history",
+        ),
+      });
     } catch (error) {
       toast.error(planeText("导出失败：", "Export failed: ") + String((error as Error)?.message ?? error));
     } finally {

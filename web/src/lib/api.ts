@@ -1706,6 +1706,45 @@ export const api = {
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
+  startAssetListExport: (params: {
+    format: "csv" | "json" | "xlsx";
+    scope?: "filtered" | "company";
+    type?: string;
+    types?: string[];
+    dsl?: string;
+    quality?: string;
+    companyId?: number | null;
+    unassigned?: boolean;
+    priorityBand?: string;
+    scored?: string;
+    tag?: string;
+    freshness?: string;
+    relationKind?: string;
+    hasRelation?: string;
+    archived?: boolean;
+  }) => {
+    const query: Record<string, string> = {};
+    if (params.type) query.type = params.type;
+    if (params.types?.length) query.types = params.types.join(",");
+    if (params.dsl) query.dsl = params.dsl;
+    if (params.quality) query.quality = params.quality;
+    if (params.companyId) query.company_id = String(params.companyId);
+    if (params.unassigned) query.unassigned = "1";
+    if (params.priorityBand) query.priority_band = params.priorityBand;
+    if (params.scored) query.scored = params.scored;
+    if (params.tag) query.tag = params.tag;
+    if (params.freshness) query.freshness = params.freshness;
+    if (params.relationKind) query.relation_kind = params.relationKind;
+    if (params.hasRelation) query.has_relation = params.hasRelation;
+    if (params.archived) query.archived = "true";
+    return post<ExportJob>("/export-jobs/assets", {
+      plane: "external",
+      format: params.format,
+      scope: params.scope ?? "filtered",
+      query,
+      types: params.types,
+    });
+  },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
   reviewAssetQuality: (ids: number[], quality: "ok" | "suspicious") =>
@@ -2061,7 +2100,40 @@ export const api = {
     });
   },
   exportJob: (id: number) => get<ExportJob>(`/export-jobs/${id}`),
-  exportJobs: (limit = 20) => get<{ items: ExportJob[] }>(`/export-jobs?kind=findings&limit=${limit}`),
+  exportJobs: (limit = 20, opts?: { kind?: string; status?: "active" | "finished" }) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (opts?.kind) query.set("kind", opts.kind);
+    if (opts?.status) query.set("status", opts.status);
+    return get<{ items: ExportJob[]; unread: number }>(`/export-jobs?${query.toString()}`);
+  },
+  startFindingExportJob: (opts: {
+    format: "md-single" | "md-zip" | "csv" | "json";
+    scope: "filtered" | "all" | "selected";
+    filters?: Omit<FindingQuery, "page" | "pageSize">;
+    ids?: string[];
+  }) => {
+    const filters = opts.scope === "filtered" && opts.filters ? findingFilterParams(opts.filters).toString() : "";
+    return post<ExportJob>("/export-jobs/findings", {
+      format: opts.format,
+      scope: opts.scope,
+      filters,
+      ids: opts.scope === "selected" ? (opts.ids ?? []).map(Number).filter(Number.isFinite) : [],
+    });
+  },
+  startCompanyAssetExport: (opts: { companyId: number; format: "xlsx" | "csv" }) =>
+    post<ExportJob>("/export-jobs/company-assets", {
+      company_id: opts.companyId,
+      format: opts.format,
+    }),
+  startAssetExport: (body: {
+    plane: "external" | "intranet" | "cloud";
+    format: "csv" | "json" | "xlsx";
+    scope?: "filtered" | "company";
+    query?: Record<string, string>;
+    types?: string[];
+  }) => post<ExportJob>("/export-jobs/assets", body),
+  acknowledgeExportJobs: (ids?: number[]) =>
+    post<{ acknowledged: number; unread: number }>("/export-jobs/ack", ids ? { ids } : {}),
   cancelExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/cancel`, {}),
   retryExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/retry`, {}),
   downloadExportJob: async (id: number) => {
