@@ -148,10 +148,10 @@ planner 和 main agent 使用 `guard.NewTargetOnly`。此前它只检查 `[built
 ## 5. 验证
 
 ```powershell
-D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w intercept\intercept.go intercept\argv_compound.go intercept\persistence.go intercept\blocking_test.go intercept\wrapper_views_test.go guard\guard.go guard\guard_test.go db\db.go db\intercept_seed_test.go db\intercept_argv_test.go
+gofmt -w intercept\intercept.go intercept\argv_compound.go intercept\persistence.go intercept\blocking_test.go intercept\wrapper_views_test.go guard\guard.go guard\guard_test.go db\db.go db\intercept_seed_test.go db\intercept_argv_test.go
 $env:SUNCROW_PG_DSN='postgres://postgres@localhost:55432/suncrow_db?sslmode=disable'
-D:\LC-CodeStudio\.tools\go\bin\go.exe test ./intercept ./guard ./db ./hardening
-D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
+go test ./intercept ./guard ./db ./hardening
+go build ./...
 ```
 
 PostgreSQL 相关 seed 测试需要设置 `SUNCROW_PG_DSN`；未设置时会跳过。

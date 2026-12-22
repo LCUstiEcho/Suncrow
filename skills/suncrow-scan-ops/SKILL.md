@@ -13,7 +13,7 @@ description: >
 
 ## 适用前提
 
-- Windows 开发机：Suncrow 仓库位于 `D:\LC-CodeStudio\Suncrow`，从该目录的 PowerShell 运行脚本。
+- Windows 开发机：在 Suncrow 主仓 checkout 根目录的 PowerShell 中运行脚本。
 - Kali 主机：SSH 别名 `kali` 可免密登录（`ssh -o BatchMode=yes kali true` 成功），Docker Compose 可用。
 - Kali 上的仓库路径默认 `~/Projects/Suncrow`，分支默认 `main`（脚本参数 `-HostAlias` / `-RemotePath` / `-Branch` 可改）。
 - 不要在命令、日志或提交里回显 token、密码或 `.env` 内容。
@@ -23,7 +23,6 @@ description: >
 1. **确认要部署的提交与远端状态**
 
    ```powershell
-   cd D:\LC-CodeStudio\Suncrow
    git fetch origin
    git log -1 --oneline origin/main
    # 检查 Kali 是否有已跟踪的本地改动（非空 = 脚本默认会拒绝覆盖）

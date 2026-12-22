@@ -200,10 +200,10 @@ V17 修复将该规则的重定向分支收窄为：
 验证命令（在仓库根目录）：
 
 ```powershell
-D:\LC-CodeStudio\.tools\go\bin\gofmt.exe -w db/intercept.go db/intercept_insights.go db/intercept_insights_test.go intercept/intercept.go intercept/persistence.go intercept/api_docs_guard.go intercept/repeat_approval.go intercept/repeat_approval_test.go intercept/repeat_approval_pg_test.go intercept/preview.go intercept/preview_test.go server/intercept.go server/server.go
-D:\LC-CodeStudio\.tools\go\bin\go.exe build ./...
-D:\LC-CodeStudio\.tools\go\bin\go.exe test ./db -run 'TestClassifyInterceptInsight|TestGetInterceptInsightsPG' -count=1
-D:\LC-CodeStudio\.tools\go\bin\go.exe test ./intercept -run 'TestRepeat|TestPreview' -count=1
+gofmt -w db/intercept.go db/intercept_insights.go db/intercept_insights_test.go intercept/intercept.go intercept/persistence.go intercept/api_docs_guard.go intercept/repeat_approval.go intercept/repeat_approval_test.go intercept/repeat_approval_pg_test.go intercept/preview.go intercept/preview_test.go server/intercept.go server/server.go
+go build ./...
+go test ./db -run 'TestClassifyInterceptInsight|TestGetInterceptInsightsPG' -count=1
+go test ./intercept -run 'TestRepeat|TestPreview' -count=1
 ```
 
 前端验证（在 `web/` 目录）：
