@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source srcset="docs/assets/readme-hero.zh-CN.webp" type="image/webp">
-    <img src="docs/assets/readme-hero.zh-CN.png" alt="Suncrow — 带证据链的自主渗透测试，覆盖外网、内网与云资源域。" width="1280">
+    <source srcset="docs/assets/readme-hero-scan.zh-CN.webp" type="image/webp">
+    <img src="docs/assets/readme-hero-scan.zh-CN.png" alt="Suncrow — 带证据链的自主渗透测试，覆盖外网、内网与云资源域。" width="1280">
   </picture>
 </p>
 
