@@ -8,6 +8,7 @@ import {
   BuildingIcon,
   DownloadIcon,
   FileArchiveIcon,
+  FileJsonIcon,
   ImageIcon,
   LinkIcon,
   LoaderCircleIcon,
@@ -346,13 +347,20 @@ const COMPANY_EXPORT_FORMATS = [
     tone: "text-emerald-600",
     description: t("One CSV per plane, packed into a ZIP archive"),
   },
+  {
+    value: "json",
+    label: t("Export JSON"),
+    icon: FileJsonIcon,
+    tone: "text-sky-600",
+    description: t("Single JSON file grouped by external, intranet and cloud planes"),
+  },
 ] as const;
 
 // CompanyExportDialog exports every asset the company owns across the external,
-// intranet and cloud planes: one workbook or one CSV per plane inside a ZIP.
+// intranet and cloud planes: one workbook, CSV per plane in a ZIP, or grouped JSON.
 function CompanyExportDialog({ company }: { company: Company }) {
   const [open, setOpen] = React.useState(false);
-  const [format, setFormat] = React.useState<"xlsx" | "csv">("xlsx");
+  const [format, setFormat] = React.useState<"xlsx" | "csv" | "json">("xlsx");
   const [exporting, setExporting] = React.useState(false);
   const limit = format === "xlsx" ? 100000 : 200000;
   const truncated = company.asset_count > limit;
@@ -411,8 +419,8 @@ function CompanyExportDialog({ company }: { company: Company }) {
             <span className="text-muted-foreground text-xs">{t("Export format")}</span>
             <RadioGroup
               value={format}
-              onValueChange={(value) => setFormat(value as "xlsx" | "csv")}
-              className="grid grid-cols-2 gap-2"
+              onValueChange={(value) => setFormat(value as "xlsx" | "csv" | "json")}
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3"
             >
               {COMPANY_EXPORT_FORMATS.map((item) => (
                 <label

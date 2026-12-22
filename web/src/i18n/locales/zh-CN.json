@@ -1,4 +1,5 @@
 {
+  "Single JSON file grouped by external, intranet and cloud planes": "单个 JSON 文件，按外网、内网、云三个平面分组",
   "Asset export": "资产导出",
   "Asset export · {plane}": "资产导出 · {plane}",
   "Export history": "导出记录",

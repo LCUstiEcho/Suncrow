@@ -14,6 +14,7 @@
 - 字段契约与构建器：`server/asset_export_schema.go`、`server/assets_export_builder.go`、`server/asset_plane_export_builder.go`、`server/company_asset_export_builder.go`。外网原始结构化字段保留 raw JSON 并用 `UseNumber` 解码；未知键进入 `additional_json`，平面 `Attrs` 未被显式列覆盖的键进入 `attrs_extra_json`。
 - 前端共享状态：`web/src/providers/export-jobs-provider.tsx`；铃铛合并安全提醒与导出任务，`/profile#exports` 提供记录、进度、取消、重试和下载。
 - 首批四个导出入口全部改为异步提交，漏洞发现导出不再按 500 行分流同步下载。
+- 企业整包导出补充 JSON：单个 `suncrow-company-<id>-assets-<stamp>.json`，顶层含 `field_schema / company_id / company_name / generated_at / planes`，`planes` 按 `external / intranet / cloud` 分组并复用 `asset_export_v2` 完整记录；同步接口、异步任务、企业卡片与企业详情入口一致支持。
 
 与纯设计稿的细微实现差异：worker 使用两条独立 goroutine 车道各自串行认领（合计最多 2 个并发槽位）；取消通过每秒轮询任务状态并取消生成上下文，进度回调同时作为分页边界兜底；取消/失败后的重试按原 `kind / format / params` 新建任务行。
 

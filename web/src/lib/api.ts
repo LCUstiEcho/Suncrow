@@ -2120,7 +2120,7 @@ export const api = {
       ids: opts.scope === "selected" ? (opts.ids ?? []).map(Number).filter(Number.isFinite) : [],
     });
   },
-  startCompanyAssetExport: (opts: { companyId: number; format: "xlsx" | "csv" }) =>
+  startCompanyAssetExport: (opts: { companyId: number; format: "xlsx" | "csv" | "json" }) =>
     post<ExportJob>("/export-jobs/company-assets", {
       company_id: opts.companyId,
       format: opts.format,

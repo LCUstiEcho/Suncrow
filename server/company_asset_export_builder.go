@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -138,6 +139,131 @@ func (s *Server) buildCompanyAssetsExport(
 		meta.ExportedCount = writtenAll
 		meta.Truncated = grandTotal > writtenAll
 		return buf.Bytes(), companyAssetsExportFilenameV2(companyID, "zip", now), "application/zip", meta, nil
+	case "json":
+		written := 0
+		planePayloads := map[string]json.RawMessage{}
+		appendRecord := func(target []byte, first *bool, record map[string]any) ([]byte, error) {
+			raw, err := json.Marshal(record)
+			if err != nil {
+				return target, err
+			}
+			if !*first {
+				target = append(target, ',')
+			}
+			*first = false
+			return append(target, raw...), nil
+		}
+
+		external := []byte{'['}
+		first := true
+		query := assetListQuery{companyID: companyID, sort: db.DefaultAssetSort()}
+		page, total, err := queryAssetList(as, query, assetExportPageSize, 0)
+		if err != nil {
+			return nil, "", "", meta, err
+		}
+		externalWritten := 0
+		for offset := 0; written < assetExportMaxRows; offset += assetExportPageSize {
+			if len(page) == 0 {
+				break
+			}
+			if err := as.AttachExportOwnership(ctx, page); err != nil {
+				return nil, "", "", meta, err
+			}
+			for _, asset := range page {
+				if written >= assetExportMaxRows {
+					break
+				}
+				record, err := externalAssetExportRecord(asset)
+				if err != nil {
+					return nil, "", "", meta, err
+				}
+				external, err = appendRecord(external, &first, record)
+				if err != nil {
+					return nil, "", "", meta, err
+				}
+				written++
+				externalWritten++
+			}
+			if written >= assetExportMaxRows || offset+assetExportPageSize >= total {
+				break
+			}
+			if err := progress(written, grandTotal); err != nil {
+				return nil, "", "", meta, err
+			}
+			page, _, err = queryAssetList(as, query, assetExportPageSize, offset+assetExportPageSize)
+			if err != nil {
+				return nil, "", "", meta, err
+			}
+		}
+		external = append(external, ']')
+		planePayloads[db.AssetPlaneExternal] = external
+		meta.Planes[db.AssetPlaneExternal] = externalWritten
+
+		for _, plane := range []string{db.AssetPlaneIntranet, db.AssetPlaneCloud} {
+			payload := []byte{'['}
+			first := true
+			planeWritten := 0
+			if hasScope {
+				exp, err := planes.BeginAssetPlaneExportContext(ctx, db.AssetPlaneFilter{Plane: plane, Owner: scope}, assetExportPageSize)
+				if err != nil {
+					return nil, "", "", meta, err
+				}
+				for written < assetExportMaxRows {
+					items, err := exp.NextPage()
+					if err != nil {
+						_ = exp.Close()
+						return nil, "", "", meta, err
+					}
+					if len(items) == 0 {
+						break
+					}
+					for _, item := range items {
+						if written >= assetExportMaxRows {
+							break
+						}
+						record, err := planeExportCells(item)
+						if err != nil {
+							_ = exp.Close()
+							return nil, "", "", meta, err
+						}
+						payload, err = appendRecord(payload, &first, record)
+						if err != nil {
+							_ = exp.Close()
+							return nil, "", "", meta, err
+						}
+						written++
+						planeWritten++
+					}
+					if err := progress(written, grandTotal); err != nil {
+						_ = exp.Close()
+						return nil, "", "", meta, err
+					}
+				}
+				_ = exp.Close()
+			}
+			payload = append(payload, ']')
+			planePayloads[plane] = payload
+			meta.Planes[plane] = planeWritten
+		}
+		output, err := json.Marshal(struct {
+			FieldSchema string                     `json:"field_schema"`
+			CompanyID   int64                      `json:"company_id"`
+			CompanyName string                     `json:"company_name"`
+			GeneratedAt string                     `json:"generated_at"`
+			Planes      map[string]json.RawMessage `json:"planes"`
+		}{
+			FieldSchema: assetExportFieldSchema,
+			CompanyID:   companyID,
+			CompanyName: company.Name,
+			GeneratedAt: now.Format(time.RFC3339),
+			Planes:      planePayloads,
+		})
+		if err != nil {
+			return nil, "", "", meta, err
+		}
+		meta.ExportedCount = written
+		meta.Truncated = grandTotal > written
+		return output, companyAssetsExportFilenameV2(companyID, "json", now), "application/json; charset=utf-8", meta, nil
 	case "xlsx":
 		f := excelize.NewFile()
 		defer f.Close()

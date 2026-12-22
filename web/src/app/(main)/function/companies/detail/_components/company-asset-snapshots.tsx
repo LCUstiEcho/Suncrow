@@ -2,7 +2,15 @@
 
 import * as React from "react";
 
-import { ArrowDownIcon, ArrowRightIcon, ArrowUpIcon, CameraIcon, DownloadIcon, HistoryIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
+  CameraIcon,
+  DownloadIcon,
+  FileJsonIcon,
+  HistoryIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { TablePagination } from "@/components/table-pagination";
@@ -315,7 +323,7 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
   const [formOpen, setFormOpen] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [creating, setCreating] = React.useState(false);
-  const [exporting, setExporting] = React.useState<"xlsx" | "csv" | null>(null);
+  const [exporting, setExporting] = React.useState<"xlsx" | "csv" | "json" | null>(null);
   const [fromId, setFromId] = React.useState<number | null>(null);
   const [toId, setToId] = React.useState<number | null>(null);
   const [diff, setDiff] = React.useState<CompanySnapshotDiff | null>(null);
@@ -387,7 +395,7 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
     }
   };
 
-  const download = async (format: "xlsx" | "csv") => {
+  const download = async (format: "xlsx" | "csv" | "json") => {
     if (exporting) return;
     setExporting(format);
     try {
@@ -541,6 +549,10 @@ export function CompanyAssetSnapshotsSection({ companyId }: { companyId: number 
           <Button variant="outline" size="sm" onClick={() => void download("csv")} disabled={exporting !== null}>
             <DownloadIcon className="size-3.5" />
             {t("Export CSV (ZIP)")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void download("json")} disabled={exporting !== null}>
+            <FileJsonIcon className="size-3.5" />
+            {t("Export JSON")}
           </Button>
           <Button size="sm" onClick={() => setFormOpen((open) => !open)} disabled={creating}>
             <CameraIcon className="size-3.5" />

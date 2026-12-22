@@ -232,7 +232,7 @@ func (s *Server) createCompanyAssetsExportJob(w http.ResponseWriter, r *http.Req
 	if body.Format == "" {
 		body.Format = "xlsx"
 	}
-	if body.Format != "xlsx" && body.Format != "csv" {
+	if body.Format != "xlsx" && body.Format != "csv" && body.Format != "json" {
 		writeErr(w, http.StatusBadRequest, "invalid_format")
 		return
 	}

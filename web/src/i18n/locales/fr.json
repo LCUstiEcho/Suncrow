@@ -1,4 +1,5 @@
 {
+  "Single JSON file grouped by external, intranet and cloud planes": "Un seul fichier JSON regroupé par plan externe, intranet et cloud",
   "Asset export": "Export d’actifs",
   "Asset export · {plane}": "Export d’actifs · {plane}",
   "Export history": "Historique des exports",

@@ -106,7 +106,7 @@ func (s *Server) exportCompanyAssets(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "xlsx"
 	}
-	if format != "xlsx" && format != "csv" {
+	if format != "xlsx" && format != "csv" && format != "json" {
 		writeErr(w, http.StatusBadRequest, "invalid_format")
 		return
 	}
