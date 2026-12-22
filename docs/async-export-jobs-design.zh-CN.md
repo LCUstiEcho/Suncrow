@@ -114,18 +114,21 @@ ZIP 内条目命名（均为 UTF-8 BOM CSV）：
 
 因此把「字段完整」升级为导出的硬约束，而不是实施时顺手多补几列：
 
-1. **一条规范记录，三种格式只做投影。** 外网先得到包含全部 `db.Asset` 字段的规范记录，并按导出范围补齐企业名、优先评分、归档信息等派生值；平面得到包含全部 `AssetPlaneItem` 顶层字段和原样 `Attrs` 的规范记录。JSON 保留数组 / 对象 / 布尔 / 数字的原生类型；CSV 与 XLSX 从同一记录按同一份字段 schema 投影。三种格式不能再各自决定「导哪些字段」。
-2. **稳定列，不按当前数据动态拼列。** 外网一套、每个平面一套固定有序 schema；同一字段在所有 tab、所有打包方式中列名一致。已有 23 / 58 列的列名与相对顺序保留为前缀，缺失字段追加在后面；新增列只允许继续追加，不能插入或改名。表头继续使用稳定的英文 `snake_case` 字段名，不做本地化。
-3. **复杂值不再用分隔符拼接。** 数组、对象和嵌套结构在 CSV / XLSX 中写为紧凑 JSON 文本（如 `technologies` 是 `["nginx","vue"]`，不再写成 `nginx;vue`），由 CSV 标准引号规则处理逗号、引号和换行；在 JSON 导出中保持原生 JSON。结构化值内部的 `null`、空数组、空对象按原样保留；标量空值在 CSV / XLSX 中只能是空单元格，不区分 JSON `null` 与空字符串，这是表格格式的既有限制。时间是 RFC 3339 UTC，布尔与整数在 XLSX 中使用对应类型，标识符保持字符串。这是有意的无损格式修正，字段 schema 版本记为 `asset_export_v2`。
+1. **一条规范记录，三种格式只做投影。** 外网先得到包含全部 `db.Asset` 字段的规范记录，并按导出范围补齐企业名、优先评分、归档信息等派生值；平面得到包含全部 `AssetPlaneItem` 顶层字段和原样 `Attrs` 的规范记录。两种记录还必须带归属上下文：`owner_scope_id / owner_scope_kind / company_id / company_name / unassigned`。`AssetPlaneItem` 当前没有企业归属，且它的 `scope` 是主机网络分组，不能拿来冒充企业名；平面 exporter 必须保留 union 已选出的 `owner_scope_id`，在同一个导出快照中关联 `asset_owner_scopes / companies` 补齐。外网在导出开始时一次性读取很小的 `company id -> name` 映射，并按每页本批 id 用 `asset_refs (plane=external, local_id=asset.id)` + `asset_owner_scopes` 批量补齐归属（或直接 join）；不得按资产行 N+1 查询。JSON 保留数组 / 对象 / 布尔 / 数字的原生类型，并按 v2 schema 输出全部键（源值可为 `null / [] / {}`，但不能因为 Go 的 `omitempty` 把字段整个省略）；CSV 与 XLSX 从同一记录按同一份字段 schema 投影。三种格式不能再各自决定「导哪些字段」。
+2. **稳定列，不按当前数据动态拼列。** 外网一套、每个平面一套固定有序 schema；同一字段在所有 tab、所有打包方式中列名一致。已有 23 / 58 列的列名与相对顺序保留为前缀，缺失字段追加在后面；新增列只允许继续追加，不能插入或改名。表头继续使用稳定的英文 `snake_case` 字段名，不做本地化。顶层列名是保留命名空间：若 `Attrs` 也出现 `status / name / scope` 等同名键，不能把两者塞进同一个列；该属性保留在 `attrs_extra_json`，或为其配置不会冲突的独立列名。schema 还要断言所有列名唯一。
+3. **复杂值不再用分隔符拼接。** 数组、对象和嵌套结构在 CSV / XLSX 中写为紧凑 JSON 文本（如 `technologies` 是 `["nginx","vue"]`，不再写成 `nginx;vue`），由 CSV 标准引号规则处理逗号、引号和换行；在 JSON 导出中保持原生 JSON。结构化值内部的 `null`、空数组、空对象按原样保留；标量空值在 CSV / XLSX 中只能是空单元格，不区分 JSON `null` 与空字符串，这是表格格式的既有限制。时间是 RFC 3339 UTC，布尔与整数在 XLSX 中使用对应类型，标识符保持字符串。规范记录必须从类型化字段或 `json.Decoder.UseNumber()` 构建，禁止先把整条记录解到默认 `map[string]any`（int64 会经 float64 丢失精度）。现有 `Asset` 扫描和 `decodeJSONMap` 都使用默认 `json.Unmarshal`，所以导出路径要么直接读原始 JSON 列、要么为导出提供 `UseNumber` / `json.RawMessage` 解码，并审计共享 decoder 的现有调用方后再决定是否统一修改；不能复用已丢精度的 map。`id / company_id / task_id / artifact_id` 等顶层整数和嵌套 JSON 大整数都用超过 2^53 的 fixture 守护。这是有意的格式修正，字段 schema 版本记为 `asset_export_v2`。
 4. **展开常用字段，未知属性必须有兜底。**
    - 外网为 `db.Asset` 的全部 JSON 字段建立显式映射（重复的派生字段合并为一份）；运行时若规范记录出现 schema 未声明的键，额外写入 `additional_json`，不能丢弃。
    - 平面保留现有 39 个易读明细列，并把页面已经稳定展示的域控、域信任、认证服务、权限摘要等字段提升为正式列。其余任意 `Attrs` 键值原样放入 `attrs_extra_json`；顶层字段若有新增而尚未成列，也进入 `additional_json`。不变量是：**显式列覆盖的键 + `attrs_extra_json` 的键 = 原始 `Attrs` 的全部键**，嵌套值在该 JSON 对象中保持完整。
    - `db.Asset.Extra` 是业务字段本身，原样导出为 `extra`（CSV / XLSX 为 JSON 文本）；平面兜底列叫 `attrs_extra_json`，两者不要混名。
-5. **派生字段和附件边界写清楚。** `company_name`、优先评分 / 等级、归档状态等用户会在页面看到的值随记录导出，并在字段说明中标注为派生值；对应查询必须像详情接口一样先 `AttachAssetPriorities` / `AttachArchiveInfo`，不能因导出查询漏调用而得到整列空值。截图只导出 `screenshot_artifact_id` 等元数据，不把二进制图片塞进表格；缩略图、操作按钮、本地化标签属于展示层计算，不是资产字段。
+   - `asset_export_v2` 一旦发布，字段的「显式列 / 兜底 JSON」归类必须冻结。后续可以把从未输出过的新字段直接设成显式列，但不能在同一版本里把已经出现在 `attrs_extra_json` / `additional_json` 的旧键搬到新列，否则下游会看到它从兜底对象消失；确需调整时升级 schema 版本并保留旧版本规则。首次 v2 应先把已承诺提升的页面字段全部定好再发布。
+5. **派生字段和附件边界写清楚。** `company_name`、优先评分 / 等级、归档状态等用户会在页面看到的值随记录导出，并在字段说明中标注为派生值。页面直接用于筛选 / 排序的 `company_name / priority_band / priority_score` 要有易读的独立列，同时保留完整嵌套的 `priority` JSON，不能只丢一个难以筛选的 JSON blob；归档的 `archived_at / archived_by / archive_reason` 也保持单列。对应查询必须像详情接口一样先 `AttachAssetPriorities` / `AttachArchiveInfo`，不能因导出查询漏调用而得到整列空值。截图只导出 `screenshot_artifact_id` 等元数据，不把二进制图片塞进表格；缩略图、操作按钮、本地化标签属于展示层计算，不是资产字段。
 6. **任何上限都要显式，不静默截断。** 结构化值必须完整序列化。XLSX 单格有 32,767 字符上限；超过时 builder 返回明确错误并建议改用 CSV / JSON，不能截断后成功。CSV 的单元格可跨行，按标准 CSV 转义；JSON 无单元格长度限制。整次导出的行数上限仍由 `meta` 与通知明确说明，不与「字段缺失」混为一谈。
 7. **敏感值沿用现有 API 语义。** `auth`、`extra` 等字段按当前接口返回内容导出，不在完整性修复中静默删除。它们可能含凭据或敏感配置，下载权限继续绑定任务归属，结果仍按 7 天清理；若后续要默认脱敏，应作为带明确提示和权限的独立导出选项，而不是让字段悄悄变空。
+8. **完整性按「一条资产记录」计算，不偷偷扩成关系图导出。** 本方案导出每条资产自身的标量、JSON 字段、`Attrs` 和页面使用的汇总属性；`asset_relations`、`asset_observations`、ACL / GPO / OU / directory binding 等独立子集合不做一对多平铺，否则一条资产会产生可变多行并破坏分页、行数上限与一资产一行的含义。关系数量、权限摘要等已进入 `Attrs` 的值会随兜底列导出；若需要完整关系 / 观察明细，应另设计关系导出，并在界面明确区分。
+9. **CSV 与 XLSX 必须按不可信文本做表格安全处理。** 补全 `page_title`、参数、`extra` 等用户 / 扫描目标可控字段后，CSV 公式注入风险会扩大。XLSX 中所有文本和 JSON 文本必须写成字符串单元格，禁止写公式单元格；CSV 中由 schema 标成文本的值若在忽略前导空白后以 `= + - @` 开头，使用前导单引号 U+0027 作为表格文本转义标记，原本就以单引号开头的文本也再补一个，从而可按同一规则无歧义还原；纯数字负数 / 正数仍按数值列导出，不加前缀。该处理可能让文本在 CSV 中多一个转义符，所以 CSV 需要按约定解码后才能还原精确值；有 JSON 格式的入口以 JSON 为原值格式，所有入口的 XLSX 都保留未改写字符串且不执行公式。界面导出说明需写明这一点，不能让安全处理看起来像字段丢值。
 
-字段 schema 版本写入任务 `meta.field_schema = "asset_export_v2"`，并在 XLSX Summary 中展示，便于下载方识别复杂值已改为 JSON 文本。后续新增 `db.Asset` 字段时，反射覆盖测试会失败并要求明确归类；平面 `Attrs` 是开放 map，由完整兜底列自动接住，不依赖每次新增列都记得改白名单。
+字段 schema 版本写入任务 `meta.field_schema = "asset_export_v2"`，下载接口同时返回 `X-Suncrow-Field-Schema: asset_export_v2`，并在 XLSX Summary 中展示；JSON 与 CSV 不加额外的元数据行，避免破坏数组 / 表头契约。后续新增 `db.Asset` 字段时，反射覆盖测试会失败并要求明确归类；平面 `Attrs` 是开放 map，由完整兜底列自动接住，不依赖每次新增列都记得改白名单。`asset_export_v2` 表示完整的列式表格契约；它不把独立关系表伪装成字段，也不承诺 CSV 字面值可以绕过表格公式安全处理。
 
 ## 3. 现状 review（代码事实）
 
@@ -180,10 +183,12 @@ ZIP 内条目命名（均为 UTF-8 BOM CSV）：
 | 级别 | 问题 | 证据 / 影响 | 处理 |
 | --- | --- | --- | --- |
 | 高（安全） | 任务详情、下载、取消、重试都没有归属校验 | `getExportJob` / `downloadExportJob` / `cancelExportJob` 按 id 直接操作；`retryExportJob` 用当前用户身份复制任意 id 的参数新建任务。任何持有 `perm.View` 的登录用户猜到 id 即可下载他人导出结果或窃取参数 | 所有单任务接口统一校验归属；`Store` 增加 owner 条件；新增 `owner_user_id` 稳定列（见 5.2） |
+| 高（安全） | CSV 打开时可能把资产文本当公式执行 | `page_title`、参数、`extra` 等值可能以 `= + - @` 开头；CSV 加引号不能阻止 Excel 解释公式。补全字段后这些列会进入导出，风险面扩大 | 按 2.5 区分数值与文本：XLSX 只用字符串单元格；CSV 文本做公式转义并在界面告知，JSON 保留精确值 |
 | 高（可靠性） | `queued` 任务在进程重启后永远不会被执行 | runner 是请求内 `go` 协程；进程退出即丢，且没有任何调度器扫描 `queued` | 改成 leader 下的 `export-job-worker` 认领执行 |
 | 高（可靠性） | 长时间生成期间没有心跳 | 漏洞 runner 只在 5% / 20% / 90% 写 progress；`buildFindingsExport` 若超过 2 分钟无写入，任何 `Get` / `List` 会把仍在跑的任务改成 `failed`，之后 `Succeed` 因 `WHERE status='running'` 影响 0 行，结果被丢弃且无日志 | 生成器分页回调 `heartbeat`；心跳独立于进度节流；见 6.3 |
 | 高（可靠性） | 取消无法中断生成过程 | runner 用 `context.Background()`；`BeginAssetPlaneExport` 也固定 `context.Background()`；只有任务结束后的条件更新阻止落库，大导出取消后仍会跑完并占资源 | runner 持 job 级 `context.WithCancel`，每页检查 `Progress`/`ctx`；`AssetPlaneExporter` 增加带 context 的构造与查询 |
 | 高（数据正确性） | 导出的字段不全 | 外网 CSV / XLSX 只有 23 列，但 `db.Asset` 有 62 个 JSON 字段；平面的 CSV / XLSX / JSON 都只展开 `Attrs` 的 39 个白名单键，还会漏顶层 `subtype`、截图 / 归档信息。企业整包复用同一批行函数，问题一致 | 建立 2.5 的统一字段 schema：完整规范记录 + 显式常用列 + `attrs_extra_json` / `additional_json` 无损兜底；反射覆盖与往返测试防止以后回归 |
+| 高（数据正确性） | 平面导出行没有企业归属 | `AssetPlaneItem` 没有 `company_id / company_name`，`scope` 是主机网络分组；跨企业或未归属导出时无法仅凭行判断属于哪个企业 | 导出专用记录从 union 的 `owner_scope_id` 关联 owner scope / 企业在导出快照内补齐归属；不改写主机网络 `scope` 的含义 |
 | 中 | 任务并发无上限、无公平性 | 任意多个导出请求同时 `go` 运行；企业整包 / 资产 xlsx 同时占内存、临时文件、DB 连接 | 两车道 worker：重任务车道（assets / company_assets）并发 1，findings 车道并发 1，总槽位 2 |
 | 中 | `Retry` 写死只跑漏洞 runner | `retryExportJob` 无论 task kind 都 `go s.runFindingExportJob(job.ID)` | 认领后按 `job.Kind` 分发；未知 kind 直接失败并报 `unsupported export kind` |
 | 中 | 归属身份用 `created_by = username`，不稳定 | `exportJobCreatedBy` 返回 username，无 username 退 user id，再退 `operator`；改用户名 / 删除重建同名用户会导致历史错位或串号 | 新增 `owner_user_id BIGINT`，旧行按 username 回填；查询兼容旧行；写入同时保留 `created_by` 用于展示 |
@@ -545,8 +550,8 @@ type exportProgressFunc func(done, total int) error
 - 每页 / 每个工作表切换调用 `progress`，返回错误立即中止。
 - 错误统一返回给调用方；不再在写响应后静默 `return`。
 - 文件名统一按 2.4 规范，由单一 helper（如 `exportFilename(spec)`）计算并在 `Succeed` / 同步响应头中复用，不再由各 handler 各自拼字符串。示例：`suncrow-assets-company-12-root_domain-<stamp>.csv`、`suncrow-assets-company-12-<stamp>.zip`、`suncrow-company-12-assets-<stamp>.zip`、`suncrow-findings-<stamp>.csv`。
-- 新增单一字段契约层（如 `server/asset_export_schema.go`）：`assetExportRecord` 保留完整规范记录；字段注册表声明稳定列顺序、标量 / JSON 编码和派生值来源；`projectAssetExportRow(record, schema)` 同时服务 CSV 与 XLSX，JSON 直接序列化同一记录。CSV / XLSX 不允许再各写一份 `[]string` 映射。资源平面把所有未成列的 `Attrs` 与未知顶层字段分别收进 `attrs_extra_json` / `additional_json`；外网 schema 必须覆盖 `db.Asset` 全部 JSON 字段，运行时未知键同样进入 `additional_json`。
-- 资产 exporter 返回 `exportBuildMeta` 时写入 `field_schema: "asset_export_v2"`；XLSX Summary 写同一版本。对结构化字段统一用紧凑 JSON 编码：CSV 交给 `encoding/csv` 做引号与换行转义，XLSX 以文本单元格写入，JSON 保留原生类型。XLSX 单格超过 32,767 字符时返回 `ErrXLSXCellTooLarge` 并说明改用 CSV / JSON，禁止截断。
+- 新增单一字段契约层（如 `server/asset_export_schema.go`）：`assetExportRecord` 保留完整规范记录；字段注册表声明唯一列名、稳定列顺序、标量 / JSON 编码、表格文本安全类型和派生值来源；`projectAssetExportRow(record, schema)` 同时服务 CSV 与 XLSX，JSON 直接序列化同一记录。CSV / XLSX 不允许再各写一份 `[]string` 映射，也不允许在 writer 内各自决定转义。资源平面把所有未成列或与顶层撞名的 `Attrs` 与未知顶层字段分别收进 `attrs_extra_json` / `additional_json`；外网 schema 必须覆盖 `db.Asset` 全部 JSON 字段，运行时未知键同样进入 `additional_json`。已发布版本的字段归类不得移动，见 2.5。
+- 资产 exporter 返回 `exportBuildMeta` 时写入 `field_schema: "asset_export_v2"`；同步响应与任务下载响应都带 `X-Suncrow-Field-Schema`，XLSX Summary 写同一版本。对结构化字段统一用紧凑 JSON 编码：CSV 交给 `encoding/csv` 做引号与换行转义，XLSX 以文本单元格写入，JSON 保留原生类型；不要经默认 `map[string]any` 解 JSON。XLSX 单格超过 32,767 字符时返回 `ErrXLSXCellTooLarge` 并说明改用 CSV / JSON，禁止截断。
 
 ### 8.2 企业资产导出（`server/company_asset_export.go`）
 
@@ -569,7 +574,7 @@ type exportProgressFunc func(done, total int) error
 - 现有 `exportAssets` 与 `exportAssetsXLSX` 的 handler 逻辑改为「解析参数 → 调 builder → 设置响应头」，保持 GET 路径、过滤语义与行上限不变；`server/assets_xlsx_export_api_test.go`、`server/asset_health_export_api_test.go`、`server/asset_views_api_test.go` 中只断言旧列数 / 旧拼接值的部分按 2.5 更新，其余回归必须继续通过。
 - `csv` 单 tab（有 `type`）：UTF-8 BOM + 2.5 的完整稳定表头，每 500 行调用 `progress`、检查 `ctx.Err()`；行由规范记录经统一投影器生成。
 - `csv` 多 tab（无 `type` 的跨类型 / 整个企业查询）：新增 `buildAssetsCSVZip(ctx, w, aq, types, progress)`：按类型集合（默认 `assetXLSXSheets` 的 6 类，`types` 可收窄）逐类把 `aq.typ` 设为该类型后分页查询，写出 `assets-external-<type>.csv`（UTF-8 BOM + 同一完整表头 + 投影后的行）；空类型写仅表头的 CSV；200000 行上限跨文件累计；ZIP 文件名按 2.4。
-- 查询外网记录时先按当前过滤范围分页取出 `db.Asset` 全部字段，再一次性补齐企业名、`AttachAssetPriorities`、`AttachArchiveInfo` 等导出需要的派生列；不能只补 CSV 而让 JSON 仍是旧字段集合。
+- 查询外网记录时先按当前过滤范围分页取出 `db.Asset` 全部字段，再补齐企业名、`AttachAssetPriorities`、`AttachArchiveInfo` 等导出需要的派生列；不能只补 CSV 而让 JSON 仍是旧字段集合。企业名在导出开始读一次 id / name 映射（企业导出已有同一个名字，不重复查）；`asset_refs -> asset_owner_scopes` 归属按每页 id 用 `ANY($1)` 批量查或直接 join，跨企业导出不得按资产行 N+1 查询。企业无归属时 `company_id / company_name` 为空且 `unassigned=true`。
 - `json`：从同一条规范记录生成，保留数组 / 对象 / 数字 / 布尔的原生类型，并包含 `company_name` 与已补齐的派生字段；分页循环里每 500 行调用 `progress`、检查 `ctx.Err()`，单个数组文件的行为不变。
 - `xlsx`：`types` 选择工作表、Summary 表、样式、列宽、冻结窗格、AutoFilter 逻辑保留；列改为 2.5 的完整 schema，结构化值写文本。Summary 记录 `field_schema=asset_export_v2`；总数统计提前到写文件前（现有逻辑已先查 total），超长单元格按 8.1 明确失败。
 - 截断语义：达到上限即停止写并返回 `truncated=true, total_count=grandTotal, exported_count=written`；同步 GET 仍用 `X-Suncrow-Truncated` 响应头。
@@ -586,6 +591,8 @@ type exportProgressFunc func(done, total int) error
 - 抽 `parseAssetPlaneExportParams(q url.Values) (db.AssetPlaneFilter, format, error)`（把当前 handler 的内联解析整理出来，`parseAssetRelationFilterQuery(r)` 改为按 `url.Values` 解析的版本供复用）。
 - 抽出 `buildAssetPlaneExport(ctx, w, store, filter, format, progress) (exportBuildMeta, error)` 与 `buildAssetPlaneXLSX(...)`；现有 handler 变薄封装。
 - CSV / XLSX / JSON 都从完整 `AssetPlaneItem` 生成：顶层补齐 `subtype`、`screenshot_artifact_id`、`archived_at / archived_by / archive_reason`；数组字段改为 JSON 文本而不是 `;` 拼接；`Attrs` 除现有易读明细列与新提升的页面常用列外，其余键值原样写入 `attrs_extra_json`。三种格式都执行同一覆盖不变量，不能再用固定 39 键白名单过滤 `Attrs`。
+- 在 `db/asset_plane_export.go` 定义导出专用的完整行（可内嵌 `AssetPlaneItem` 再附带归属上下文和原始 `attrs` 数据），不要为了导出把 `company_id / company_name` 等列塞进所有列表接口的 `AssetPlaneItem`。`NextPage` 改用该导出行；`Attrs` 若来自现有 `decodeJSONMap` 会丢失嵌套数字精度，导出路径需单独 `UseNumber` / 原始 JSON 解码。
+- 平面导出在 SQL union 外侧保留 `q.owner_scope_id`，在同一个 REPEATABLE READ 导出事务内 LEFT JOIN `asset_owner_scopes / companies`，生成导出专用的归属列（`owner_scope_id / owner_scope_kind / company_id / company_name / unassigned`）。不要用 `AssetPlaneItem.Scope` 填充企业名，也不要在分页循环里逐行查企业；允许未归属和已删除企业留下可空的企业名，但必须保留 id。
 - CSV：`type` 为单个 kind → 单个 `.csv`；`type` 为空 / `all` / `overview` → `zip.NewWriter` 写 `assets-<plane>-<kind>.csv`（顺序同 `AssetPlaneKinds`，每个 kind 各自 `BeginAssetPlaneExportContext`，空 kind 仅表头，行数上限 200000 跨 kind 累计）；所有文件使用同一完整 schema。
 - 分页每页调用 `progress`，取消时提前 `defer exp.Close()` 释放 REPEATABLE READ 事务。
 - 注意：每个 sheet / kind 的 `type` 过滤不同，本来就需要各自查询；现有 `exportAssetPlaneXLSX` 会把每个 sheet 的 exporter 同时保持到写完。重构改为**先算各 kind total（打开-计数-关闭），再按 sheet / kind 顺序打开 exporter、写完即 `Close`**，任一时刻只持有一个快照事务，降低连接与 vacuum 压力；XLSX 与 CSV ZIP 都按这个方式。
@@ -684,6 +691,8 @@ type exportProgressFunc func(done, total int) error
 | `web/src/app/(main)/function/assets/_components/asset-plane-panel.tsx`（约 2027 行弹窗） | `api.assetPlaneExport` 同步下载；`planeText` 提示；CSV 固定单文件 | `api.startAssetExport({plane, format, scope:"filtered", query: {...现有参数}})`；把该弹窗与成功 / 失败 toast 的 `planeText` 文案迁移为 `t()`（i18n 校验器可覆盖）。CSV 提示随 `effectiveType` 动态：单类型 → `.csv`；`overview` / 全部类型 → `.zip · one CSV per type` |
 | `web/src/app/(main)/function/findings/page.tsx` | ≤500 同步；>500 异步 + 完成后自动下载 + 弹窗内任务列表 | 全部走 `api.startFindingExport`；删除 500 阈值分支与 `activeExportJobID` 自动下载 / 轮询；移除弹窗内「最近的后台导出」区块，改为一行链接「查看导出记录 →」；`doExport` 成功后关弹窗并 toast「已加入后台导出」 |
 
+所有资产导出弹窗都增加同一段简短说明，避免用户把列表列数当成导出列数：**导出包含资产的完整字段，不只当前可见列；关系 / 观察明细不展开，截图只包含附件元数据；CSV 文本可能为表格公式安全做转义，XLSX 以及提供的 JSON 保留原值；字段契约版本为 `asset_export_v2`。** 文案走 `t()`，不把版本号硬编码成中文。
+
 提交反馈统一：成功 toast 用 `sonner` 的 action 形式：
 
 ```ts
@@ -698,7 +707,7 @@ toast.success(t("Export added to background"), {
 ### 9.6 国际化
 
 - 新增 key 全部同时写入 `web/src/i18n/locales/zh-CN.json`、`fr.json`、`pt-BR.json`、`tr.json`、`vi.json`；英文即 key，`en` 回退。
-- zh-CN 必须给真实中文（导出记录、通知、导出任务、进行中、已完成、失败、已取消、已加入后台导出、查看进度、查看全部导出记录、全部已读、已截断…、全部 / 当前筛选 / 整个企业、外网 / 内网 / 云资产、漏洞报告、类型、格式、状态、进度、创建时间、完成时间、保留 7 天提示、各阶段名称等）。其它四语至少补齐同 key 条目（允许先保留英文占位，遵循仓库现状）。
+- zh-CN 必须给真实中文（导出记录、通知、导出任务、进行中、已完成、失败、已取消、已加入后台导出、查看进度、查看全部导出记录、全部已读、已截断…、全部 / 当前筛选 / 整个企业、外网 / 内网 / 云资产、漏洞报告、类型、格式、状态、进度、创建时间、完成时间、保留 7 天提示、完整字段说明、截图仅元数据、CSV 安全转义说明、各阶段名称等）。其它四语至少补齐同 key 条目（允许先保留英文占位，遵循仓库现状）。
 - 动态 key 用 `as const` / `satisfies` 的表（如阶段映射），让 `node scripts/check-i18n.mjs` 能检查到；避免继续扩大 `planeText`。
 - 验证：`npm run test:i18n`（或 `node scripts/check-i18n.mjs`）。
 
@@ -715,7 +724,7 @@ toast.success(t("Export added to background"), {
   2. `GET /api/asset-planes/{plane}/items/export?format=csv` 在 `type` 为空 / `all` / `overview` 时：由单个 CSV 改为 `.zip`（每 kind 一个 CSV）；单 kind 仍返回单个 CSV。
   3. 企业整包 `GET /api/companies/{id}/assets/export?format=csv` **保持 ZIP**（`assets-external.csv` / `assets-intranet.csv` / `assets-cloud.csv`），仅文件名改为 `suncrow-company-<id>-assets-<stamp>.zip`；xlsx 同样按 2.4 改文件名。
   4. 各导出文件名按 2.4 统一（findings 也加 `suncrow-` 前缀）；`server/company_asset_snapshots_test.go` 的文件名断言、`server/assets_xlsx_export_api_test.go` / `server/asset_batch_api_test.go` / `server/asset_views_api_test.go` 中相关 CSV 断言随新行为更新。
-  5. 资产导出字段按 2.5 补全：原 CSV / XLSX 列名和相对顺序保留为前缀，新字段追加在后；数组与对象列从分隔文本或缺失改为 JSON 文本，JSON 导出仍是原生结构。下载方按 `meta.field_schema=asset_export_v2` 识别这一字段契约，不能假设旧 CSV 中 `technologies` 仍是 `;` 拼接，也不能假设平面的 `attrs` 已完整平铺为顶层列。
+  5. 资产导出字段按 2.5 补全：原 CSV / XLSX 列名和相对顺序保留为前缀，新字段追加在后；数组与对象列从分隔文本或缺失改为 JSON 文本，JSON 导出仍是全键原生结构并新增企业归属字段。下载方按 `meta.field_schema=asset_export_v2` 识别这一字段契约，不能假设旧 CSV 中 `technologies` 仍是 `;` 拼接，也不能假设平面的 `attrs` 已完整平铺为顶层列。CSV 文本可能带公式安全转义，需要逐字原值时优先读 JSON，或读不做改写、也不执行公式的 XLSX 字符串。
 - 旧 `export_jobs` 行（kind=findings）：`params` 结构不变，runner 继续支持；`owner_user_id` 迁移时按 `users.username = created_by` 回填；无法回填的行靠 `created_by = 当前用户名` 兼容读取。
 - `GET /api/export-jobs` 的响应新增 `unread` 和任务新字段（`meta`、`acknowledged_at`），向后兼容；`kind` 省略时从“所有 kind”开始（此前实际也是省略即所有 kind，仅前端硬编码了 findings）。
 - `Retry` 现在派发给 worker：原先同步在 handler 里 `go` 启动，现改为插入新 `queued` 行并立即返回 202；旧任务详情调用方无需改动。
@@ -728,7 +737,8 @@ toast.success(t("Export added to background"), {
 
 - `db/migrations/0166_export_jobs_async.sql`（新增）
 - `db/export_jobs.go`：结构体字段、owner 谓词、`Claim`、`Heartbeat`、`Succeed(meta)`、`RequeueStaleRunning`、`CleanupFinished`、`Acknowledge`、`UnreadCount`、`GetForOwner`、`ListForOwner`、带归属的 `Cancel` / `Retry`
-- `db/asset_plane_export.go`：`BeginAssetPlaneExportContext`，`NextPage` 使用 ctx
+- `db/asset_plane_export.go`：`BeginAssetPlaneExportContext`，`NextPage` 使用 ctx；导出专用完整行、归属上下文关联、无损 `attrs` 解码
+- `db/assets.go`：为导出补齐按 id 批量读取 owner scope / company name 或直接 join 的入口；不改列表扫描的现有 API 语义
 - `server/export_jobs_worker.go`（新增）：`export-job-worker` 循环、两车道、分发、心跳协程、sweeper
 - `server/finding_export_jobs.go`：handler 改为入队；所有权校验；`ack` handler；按 kind 分发 runner（runner 可移到独立文件）
 - `server/company_asset_export.go`：抽出 XLSX / ZIP builder，支持 `io.Writer` + progress + ctx；错误返回；`exportCompanyAssetsZIP` 保持 ZIP（每平面一个 CSV）；文件名按 2.4
@@ -810,9 +820,11 @@ toast.success(t("Export added to background"), {
   - 截断：`meta.truncated / total_count / exported_count` 正确；超过结果上限 → failed；
   - CSV 打包规则：外网单 tab（有 `type`）→ 单个 `.csv`；外网无 `type` 的 company / 跨类型查询 → `.zip`，条目为 `assets-external-<type>.csv`（默认 6 个，`types` 可收窄，空类型仅表头，顺序同 `assetXLSXSheets`），各条目 UTF-8 BOM + 2.5 的完整稳定表头；平面单 kind → 单个 `.csv`；平面 `type` 为空 / `all` / `overview` → `.zip`，条目为 `assets-<plane>-<kind>.csv`（顺序同 `AssetPlaneKinds`）；企业整包 csv → `.zip`，条目 `assets-external.csv` / `assets-intranet.csv` / `assets-cloud.csv`（容器形态回归保持不变）；ZIP 合计行数 = `exported_count`，跨文件累计上限 200000；
   - 文件名：四种导出场景逐一匹配 2.4 模式（`suncrow-` 前缀、`{scope}`、`{type}/{kind}`、`YYYYMMDD-HHmmss`、扩展名 `.csv` / `.zip` 与容器一致），全部 ASCII；同步响应头 `Content-Disposition` 与任务 `filename` 一致；
-  - 字段完整性（2.5）：用反射列出 `db.Asset` 的全部 JSON 标签，断言每个字段都有明确 schema disposition（独立列、JSON 编码列或显式忽略，不允许无理由忽略）；给 `AssetPrioritySummary`、归档元数据、企业名加非空 fixture，验证导出前已 attach。平面 fixture 同时包含顶层字段、已有白名单键、白名单外嵌套属性、数组中的逗号 / 引号 / 换行 / 中文，断言 `显式列 + attrs_extra_json == 原始 Attrs`、`顶层字段 + additional_json` 无缺口；
-  - 跨格式往返：同一 fixture 的 CSV 经 `encoding/csv` 读回、XLSX 经 excelize 读回、JSON 经 `json.Unmarshal` 读回后，规范记录深度相等；数组 / 对象在新 CSV / XLSX 中是合法 JSON 文本，CSV 内嵌换行不拆行，JSON 中仍是原生类型；结构化值内部的空字符串 / 空数组 / 空对象 / null 不被混同，标量 null 与空字符串在 CSV / XLSX 中按 2.5 统一为空单元格；
-  - schema 稳定性：旧 23 / 58 列的列名与相对顺序仍是前缀；新增列只能追加；单 tab、多 tab ZIP、企业整包对同一资产使用同一列定义与相同值；`field_schema=asset_export_v2` 同时出现在任务 meta 与 XLSX Summary；
+  - 字段完整性（2.5）：用反射列出 `db.Asset`、`AssetPlaneItem` 与导出专用记录的全部 JSON 标签，断言每个字段都有明确 schema disposition（独立列、JSON 编码列或显式忽略，不允许无理由忽略）；给 `AssetPrioritySummary`、归档元数据、企业名加非空 fixture，验证导出前已 attach，并断言导出的企业 map 只批量加载一次。平面 fixture 同时包含顶层字段、已有白名单键、白名单外嵌套属性、数组中的逗号 / 引号 / 换行 / 中文、与顶层同名的 `Attrs.status`，断言 `显式列 + attrs_extra_json == 原始 Attrs`（同名键不能丢）、`顶层字段 + additional_json` 无缺口且所有列名唯一。再分别用企业范围和未归属范围 fixture 验证「跨企业时每行归属正确、`scope` 不被覆盖、unassigned 的 company 为空」；
+  - 跨格式往返：同一 fixture 的 CSV 经 `encoding/csv` 读回并按 2.5 解开公式安全转义、XLSX 经 excelize 读回、JSON 经带 `UseNumber()` 的 decoder 读回后，按约定的空值规则归一化，规范记录深度相等；数组 / 对象在新 CSV / XLSX 中是合法 JSON 文本，CSV 内嵌换行不拆行，JSON 中仍是原生类型；结构化值内部的空字符串 / 空数组 / 空对象 / null 不被混同，标量 null 与空字符串在 CSV / XLSX 中按 2.5 统一为空单元格；另用 `9007199254740993` 等超 2^53 的顶层 id 与嵌套 `extra` / `attrs` 数值验证三种格式均不丢精度；
+  - JSON 全键：给空字符串、nil slice、nil map、nil pointer 与零值字段，断言 v2 仍输出 schema 的全部键且类型正确，不能因 `omitempty` 消失；只允许有文档说明的派生字段使用 null / 空值；
+  - schema 稳定性：旧 23 / 58 列的列名与相对顺序仍是前缀；新增列只能追加；已经归入 `attrs_extra_json` / `additional_json` 的旧键不能在同一版本被移到显式列；单 tab、多 tab ZIP、企业整包对同一资产使用同一列定义与相同值；`field_schema=asset_export_v2` 同时出现在任务 meta、下载响应头与 XLSX Summary；
+  - 表格安全：文本字段覆盖 `=2+2`、前导空白后的 `+cmd`、`@SUM(...)`、原本以 `'` 开头的文本及 `'-looks-numeric` 等边界，CSV 中被可逆转义且解码后逐字还原、XLSX 读回仍是字符串且公式单元格为空、JSON 保持原字面值；真正的负数 / 数值类型不被加前缀；带逗号、引号、换行的正常文本不做多余改写；
   - 超长单元格：构造超过 32,767 字符的结构化值，XLSX 必须明确失败且不留下成功任务 / 截断文件，CSV 与 JSON 导出成功且内容完整；
   - parity：企业 xlsx / zip、外网单 tab csv / 企业范围 csv zip / json / xlsx、平面单 kind csv / 全部 kind csv zip / json / xlsx 的同步与异步输出一致（ZIP 逐条目名与字节比较；fake PG 或现有 fixture 模式参考 `assets_xlsx_export_api_test.go`、`asset_batch_api_test.go`、`company_asset_snapshots_test.go`，并按新行为更新其 CSV / 文件名断言）；
   - `routes_test.go` 新路由权限通过。
@@ -862,6 +874,8 @@ toast.success(t("Export added to background"), {
 - [ ] CSV 打包统一：单 tab → 单个 `.csv`；整个企业 / 多 tab → `.zip`（每 tab 一个 CSV，外网 / 平面 / 企业整包一致）；同步接口、异步任务与弹窗提示一致
 - [ ] 文件名统一按 2.4：`suncrow-<对象>-<范围>-<tab>-<UTC yyyyMMdd-HHmmss>.<ext>`，ZIP 内条目按约定命名；`Content-Disposition` 与任务 `filename` 一致
 - [ ] 字段完整性按 2.5 落地：外网 62 个 `db.Asset` JSON 字段全部有去向；平面顶层字段完整、`Attrs` 未被白名单丢弃；复杂值跨格式无损；未知字段有 `additional_json` / `attrs_extra_json` 兜底；反射与往返测试守护并通过
+- [ ] 归属完整：外网 / 平面都导出 owner scope、company id / name、unassigned；跨企业导出行归属正确、企业名批量加载；网络 `scope` 与企业归属不混用
+- [ ] 字段 schema 的列名唯一、v2 归类冻结；JSON 全键输出；CSV 文本公式安全、XLSX 字符串安全、JSON 原值与三者一致性测试通过
 - [ ] 所有单任务接口做归属校验，跨用户访问 404
 - [ ] 生成长任务有心跳，不会被误判失败；取消能在分页边界中断并释放资源
 - [ ] 铃铛显示未读，点开能看到导出任务并可下载 / 重试，全部已读跨设备持久化
