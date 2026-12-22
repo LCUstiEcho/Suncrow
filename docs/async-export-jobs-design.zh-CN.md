@@ -15,6 +15,7 @@
 5. **一个前端 Provider**：`ExportJobsProvider` 挂在主布局，右上角铃铛和「账户设置 → 导出记录」共享同一份任务列表与轮询，不重复请求。
 6. **一个铃铛**：不新增第二个铃铛。现有安全提醒铃铛升级为「通知」，分区展示「安全提醒」和「导出任务」，未读角标 = 安全提醒数 + 未确认的导出完成/失败数；已读状态后端持久化（`acknowledged_at`）。
 7. **一个记录页**：`/profile` 新增「导出记录」卡片，支持状态筛选、进度条与阶段、取消、重试、下载，7 天保留期提示。
+8. **统一的 CSV 约定**：任何名为 CSV 的导出都产出**单个 `.csv` 文件**（UTF-8 BOM、一张扁平表），多类型 / 多平面用 `type` / `kind` / `plane` 列区分，不再出现「CSV 的 ZIP」。企业整包的 CSV 从「三份 CSV 打包 ZIP」改为单个扁平 CSV（首列 `plane`）；资产页原本就是单文件，保持不变。
 
 第一批统一范围：
 
@@ -35,7 +36,8 @@
 - 所有任务接口做归属校验：用户只能看到、下载、取消、重试自己的任务。
 - 任务在进程重启后不会悬空：`queued` 由 worker 自动认领；`running` 中断后自动重新排队一次，再次中断才失败。
 - 导出参数和结果都可解释：历史记录能说明「导的是哪个企业 / 哪个平面 / 当前筛选还是整个企业 / 是否被截断」。
-- 同步导出 GET 接口与现有测试保持兼容，外部调用不受影响。
+- CSV 语义统一（见 2.3）：所有 CSV 导出都是单个 `.csv` 文件，同步与异步一致。
+- 同步导出 GET 接口保留；除企业整包 CSV 按 2.3 由 ZIP 统一为单个 CSV 外，其余输出与现有测试保持兼容。
 
 ### 2.2 非目标
 
@@ -45,6 +47,16 @@
 - 不做管理员跨用户查全部导出记录；导出记录是个人数据。
 - 不引入对象存储；结果仍存 `export_jobs.result BYTEA`，保留 7 天后清理。
 - 不顺手改造外网资产导出的分页一致性模型（见第 14 节风险与取舍）。
+
+### 2.3 导出格式统一约定
+
+| 格式 | 统一约定 | 外网（资产页主弹窗） | 内网 / 云（平面面板） | 企业整包（企业卡片 / 详情） |
+| --- | --- | --- | --- | --- |
+| CSV | **永远单个 `.csv` 文件、一张扁平表、UTF-8 BOM**；多子集用标识列区分，不产生 ZIP | 单文件（现状），已有 `type` 列区分资产类型；「当前视图」与「整个企业」都是单文件 | 单文件（现状），已有 `kind` 列区分对象类型 | **改为单文件**：首列 `plane`（external / intranet / cloud），其后为外网 23 列与平面 58 列按列名去重后的并集（同名同义列共用）；非本平面的字段留空；行顺序 external → intranet → cloud |
+| XLSX | 单个 `.xlsx`，可按子集分 sheet | company 范围为每资产类型一个 sheet + Summary；单类型单 sheet（现状） | 按对象类型分 sheet（现状） | external / intranet / cloud 三张 sheet（维持现状） |
+| JSON | 单个 `.json` 数组 | 单文件（现状） | 单文件（现状） | 不提供 |
+
+规则来源：资产页外网导出面对多个 tab（资产类型）时本来就是「一张 CSV 用 `type` 列区分」，企业整包只是把同一规则扩展到平面维度（`plane` 列）。这样各入口对「CSV」的承诺一致：永远是一个可直接打开的 `.csv`，而不是有时是 ZIP。ZIP 只用于其它确实需要打包的场景（如漏洞 `md-zip`、证据包），不再用于资产 CSV。
 
 ## 3. 现状 review（代码事实）
 
@@ -70,7 +82,7 @@
 
 **企业资产导出**（`server/company_asset_export.go`）
 
-- 入口：`GET /api/companies/{id}/assets/export?format=xlsx|csv`，`xlsx` 输出 external / intranet / cloud 三个工作表；`csv` 输出三个 CSV 打进一个 ZIP。
+- 入口：`GET /api/companies/{id}/assets/export?format=xlsx|csv`，`xlsx` 输出 external / intranet / cloud 三个工作表；`csv` 输出三个 CSV 打进一个 ZIP。**这是与资产页 CSV 不一致、本期要统一掉的点（见 2.3）。**
 - 处理器直接把字节写进 `http.ResponseWriter`，没有任何进度回调；`xlsx` 已使用 `excelize.StreamWriter` 流式写行，`zip` 直接写响应。
 - 发出响应头后发生错误只能静默 `return`（CSV/ZIP 路径存在这种情况），用户拿到的是截断文件且无错误提示。
 - 只有路由级 `perm.View` 与「企业存在」检查，没有 `authorizeAssetPlaneScope` 调用（现有权限模型是角色能力，不按企业分权）；`unassigned` 等 scope 规则只体现在其它接口。
@@ -83,11 +95,13 @@
   - 限制：`xlsx` 最多 100000 行，`csv/json` 最多 200000 行；超出时响应头 `X-Suncrow-Truncated: 1`。
   - `xlsx` 规则：`type` 非空时单表；否则必须 `company_id` 且 `types` 选择工作表；否则 400。
   - `csv/json` 按 500 行分页循环 `queryAssetList`，每页是独立查询，没有快照事务；导出过程中数据变化可能出现漏行/重行（现有同步导出就如此）。
+  - `csv` 是单个 `.csv`（UTF-8 BOM），固定 23 列，`type` 列区分资产类型；选「整个企业」也不打包 ZIP。
   - `json` 直接 `json.Marshal(db.Asset)`，字段集合与 CSV 的 23 列不同。
 - 内网 / 云：`GET /api/asset-planes/{plane}/items/export?...`（`server/asset_plane_export.go:112`）
   - 只有 `intranet`、`cloud` 合法；`ownerScopeForRequest` 解析 `owner_scope / company_id / unassigned`，并调用 `authorizeAssetPlaneScope`（`unassigned` 额外要求 Operate / ApprovePolicy / SystemAdmin）。
   - 通过 `db.BeginAssetPlaneExport` 打开只读 `REPEATABLE READ` 快照事务分页，保证导出一致性；但该函数内部固定用 `context.Background()`，无法响应取消。
   - 限制同上（100000 / 200000）；`xlsx` 走单独的 `exportAssetPlaneXLSX`。
+  - `csv` 是单个 `.csv`（UTF-8 BOM），固定 58 列（19 基础列 + 39 明细列），`kind` 列区分对象类型。
 - 前端调用点：`web/src/app/(main)/function/assets/page.tsx`（约 1301 行状态、2088 行弹窗）、`web/src/app/(main)/function/assets/_components/asset-plane-panel.tsx`（约 634、2027 行弹窗）；平面面板的提示文案还在用旧 `planeText`，不走 `t()`。
 
 ### 3.3 Review 发现的问题
@@ -106,6 +120,7 @@
 | 中 | 7 天保留依赖「有人新建任务」才触发 | 清理语句只在 `Create` 里执行；没有新任务时过期结果永远占着 BYTEA | worker 启动 + 定时清理；`Create` 里的清理保留不破坏现有测试 |
 | 中 | 同步导出在响应头发出后无法报错 | 企业和平面导出的 xlsx / zip / csv 多处出错后直接 `return`，客户端得到损坏或不完整文件 | 异步路径统一由 builder 返回 error → `Fail(job, 用户可读提示)`；同步接口保留行为但有错误就返回前记录日志（重构时一并理顺） |
 | 中 | 截断只在响应头里 | 异步任务没有响应头，若直接丢弃将出现「后台悄悄少数据」 | 结果写 `meta.total_count / exported_count / truncated`，记录页与铃铛显式提示 |
+| 低（一致性） | 同叫「CSV」但产物不同：资产页 / 平面导出是单个 `.csv`，企业整包导出是三个 CSV 的 ZIP；弹窗也一处写 `CSV`、一处写 `CSV (ZIP)` | `server/company_asset_export.go` 的 `exportCompanyAssetsZIP` 与 `server/assets.go` 的单文件写流；用户认知不一致 | 统一为 2.3：CSV 永远单文件扁平表，企业整包首列 `plane`；同步 / 异步一致，弹窗文案同步改 |
 | 低 | 漏洞导出「≤500 同步、>500 异步」不一致 | 用户行为不可预期，还保留两套代码路径 | 前端全部走异步任务；同步 `GET /api/exploration/findings/export` 保留给外部调用 / 测试 |
 | 低 | `ExportJob` TS 类型缺 `params` | 前端无法根据 kind / params 渲染任务说明 | 类型补齐并定义 `meta` 结构 |
 | 低 | 铃铛在 posture 加载时返回 `null` | 合入导出通知后会导致铃铛闪烁或消失 | 新铃铛常驻，加载态只是不显示安全提醒分组 |
@@ -240,7 +255,7 @@ failed / cancelled ──retry──▶ 新任务行（沿用 kind/format/params
 
 | 车道 | kind | 并发 | 原因 |
 | --- | --- | --- | --- |
-| 重资产导出 | `assets`、`company_assets` | 1 | xlsx / zip 构建期间占用临时文件、内存与 `result BYTEA`；同一时刻只跑一个 |
+| 重资产导出 | `assets`、`company_assets` | 1 | xlsx / csv 构建期间占用临时文件、内存与 `result BYTEA`；同一时刻只跑一个 |
 | 漏洞导出 | `findings` | 1 | 包含证据打包 / md-zip，磁盘与内存开销大 |
 
 合计最多 2 个并发导出。常量定义在 server 包内（如 `exportJobHeavyConcurrency = 1`、`exportJobFindingsConcurrency = 1`），之后可按机器配置调整；不引入任务优先级。
@@ -338,8 +353,8 @@ RETURNING id, kind, format, params, owner_user_id, created_by, attempts;
 - 响应：`202` + 任务对象（`kind = "company_assets"`）。
 - runner：`runCompanyAssetsExportJob` → 复用重构后的企业导出 builder（8.2），输出：
   - `xlsx`：external / intranet / cloud 三表，`Content-Type = application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名 `company-<id>-assets-<date>.xlsx`（沿用现有命名）。
-  - `csv`：三个 CSV 打包 zip，`Content-Type = application/zip`，文件名 `company-<id>-assets-<date>.zip`（现有行为）。
-- `meta`：`total_count`（三平面之和）、`exported_count`、`truncated`、`planes`。
+  - `csv`：单个扁平 CSV（UTF-8 BOM），`Content-Type = text/csv; charset=utf-8`，文件名 `company-<id>-assets-<date>.csv`。首列 `plane`；列 = `plane` + `assetExportColumns`（23 列）+ `assetPlaneExportColumns()` 中不与前者重名的列（同名同义列共用，如 `domain / url / port / service_name / last_seen / freshness`）；external 行填外网列，intranet / cloud 行填平面列，其余留空；行顺序 external → intranet → cloud。**旧的「三份 CSV 打包 ZIP」废弃**，同步接口 `GET /api/companies/{id}/assets/export?format=csv` 一并改为该输出。
+- `meta`：`total_count`（三平面之和）、`exported_count`、`truncated`（xlsx 上限 100000，csv 上限 200000）、`planes`（各平面实际导出行数）。
 
 ### 7.2 新增：`POST /api/export-jobs/assets`
 
@@ -364,6 +379,7 @@ RETURNING id, kind, format, params, owner_user_id, created_by, attempts;
 - **external**：`query` 交给现有 `parseAssetListQuery(url.Values(query))` 校验（含 `types` 对 xlsx 的专用校验、`company_id + unassigned` 互斥、dsl 校验、排序 / 过滤归一化）。规则与同步接口一致：
   - `format = xlsx`：`type` 非空 → 单表；否则必须 `company_id`，可用 `types` 选择工作表，缺省全部 6 类 + Summary；
   - `format = csv | json`：不需要 `type`；`company_id` 表示整个企业全部类型；
+  - `format = csv`：单个 `.csv`（含 `type` 列，不生成 ZIP），与同步导出保持一致；
   - 缺省 `format = csv`（沿用同步接口默认值）。
 - `scope` 仅用于展示与校验：`filtered`（当前筛选）或 `company`（整个企业，仅 external、`company_id > 0` 且未带 `type`）。不合法的组合（如 `scope=company` 且 `unassigned`）返回 400。
 - **intranet / cloud**：把当前 handler 里的内联解析抽成 `parseAssetPlaneExportParams(q url.Values) (db.AssetPlaneFilter, format, error)` + 复用 `ownerScopeForRequest` 的解析（在 handler 内用请求 principal 解析 owner scope），`plane` 只允许这两个值；`type` 必须通过 `NormalizeAssetPlaneKind`。
@@ -394,6 +410,7 @@ RETURNING id, kind, format, params, owner_user_id, created_by, attempts;
   - `assetPlaneExportJobFilter`（新 DTO）镜像 `db.AssetPlaneFilter`（`db.AssetPlaneFilter` 没有 json 标签，直接序列化会得到大写字段名，不适合做持久化契约）：`owner (db.AssetOwnerScope), type, q, join_state, domain, facet_a, facet_b, source, tag, missing, operating_system, workgroup_name, hostname, fqdn, missing_fields, ip, tenant_id, service_provider, cloud_environment, sync_status, archived, freshness, relation_kind, has_relation, sort, order`（不含 `Limit / Offset / RefID`，由导出分页固定提供）。
 - 响应：`202` + 任务对象（`kind = "assets"`）。
 - runner 按 `plane` 选择生成器：`external` 用 `buildAssetsExport`；`intranet|cloud` 用 `buildAssetPlaneExport`。
+- 平面 CSV 都是单文件：intranet / cloud CSV 用现有 `assetPlaneExportColumns()`（含 `kind` 列），不按 `kind` 拆分、不打包；XLSX 维持按类型分 sheet。
 - `meta`：`total_count`、`exported_count`、`truncated`（xlsx 上限 100000，csv/json 上限 200000）。
 
 ### 7.3 修改：`GET /api/export-jobs`
@@ -455,15 +472,16 @@ type exportProgressFunc func(done, total int) error
 - builder 签名统一为 `func(ctx context.Context, w io.Writer, ... , progress exportProgressFunc) (exportBuildMeta, error)`；先统计总数（同步 handler 可在写 body 前据此设置 `Content-Type / Content-Disposition / X-Suncrow-Truncated`），再写数据，结束后返回 meta。
 - 每页 / 每个工作表切换调用 `progress`，返回错误立即中止。
 - 错误统一返回给调用方；不再在写响应后静默 `return`。
-- 文件名由 kind / 参数生成，规则保持现有：`suncrow-assets(-company-<id>|-unassigned|-<type>)-<UTC时间>.<ext>`、`suncrow-<plane>-assets-<UTC时间>.<ext>`、`company-<id>-assets-<UTC日期>.<ext|zip>`。
+- 文件名由 kind / 参数生成，规则保持现有（企业 CSV 统一后不再有 `.zip`）：`suncrow-assets(-company-<id>|-unassigned|-<type>)-<UTC时间>.<ext>`、`suncrow-<plane>-assets-<UTC时间>.<ext>`、`company-<id>-assets-<UTC日期>.<xlsx|csv>`。
 
 ### 8.2 企业资产导出（`server/company_asset_export.go`）
 
-- 抽出 `buildCompanyAssetsXLSX(ctx, w io.Writer, companyID int64, scope companyAssetExportScope, progress exportProgressFunc) (exportBuildMeta, error)` 与 `buildCompanyAssetsZIP(...)`；现有 `exportCompanyAssetsXLSX / exportCompanyAssetsZIP` 改为薄封装：设置头 + 调 builder + 记录日志。
+- 抽出 `buildCompanyAssetsXLSX(ctx, w io.Writer, companyID int64, scope companyAssetExportScope, progress exportProgressFunc) (exportBuildMeta, error)` 与 `buildCompanyAssetsCSV(...)`；现有 `exportCompanyAssetsXLSX` 改为薄封装，`exportCompanyAssetsZIP` 删除，`exportCompanyAssets` 的 `format=csv` 分支改为设置 `text/csv` 头 + 调 `buildCompanyAssetsCSV`。同步和异步共用同一个 CSV builder。
+- 列定义集中在 `companyAssetCSVColumns()`：`plane` + `assetExportColumns` + `assetPlaneExportColumns()` 去重并集（按列名去重，同名同义列只出现一次；后续新增列必须过这个 helper，测试锁定列序与无重复列名）；行构造分 `companyAssetCSVExternalRow(asset)` / `companyAssetCSVPlaneRow(plane, item)`，不属于该平面的位置填空字符串。
 - 先分别统计三平面总数（现有 `companyExportPlaneTotal` 与 `state.total`），得到 `grandTotal`，累计 `written` 上报进度（10% → 90%）。
 - `xlsx`：`excelize.StreamWriter` 逻辑不变；写临时文件后返回（runner）或直接写响应（同步）。
-- `zip`：逐平面写 CSV 条目；每页上报进度；所有错误（`zw.Create`、`csv.Writer` 写入、`exp.NextPage`）都要返回，而不是 `return` 静默结束。
-- `exp.Close()` / 文件 `Close` 用 `defer`；`BeginAssetPlaneExport` 改用带 ctx 的版本（8.4）。
+- `csv`：写入 UTF-8 BOM 与表头后，按 external（`QueryByCompanySorted` 分页 + `assetCSVRow`）→ intranet / cloud（`exp.NextPage` + `assetPlaneExportCSVRow`）顺序写行，每页调用 `progress`；到达 200000 行上限即停止并返回 `truncated=true, total_count=grandTotal, exported_count=written, planes={...}`。CSV 写入、`exp.NextPage`、查询等所有错误都要返回，不再在写响应后静默 `return`。
+- `exp.Close()` / 文件 `Close` 用 `defer`；`BeginAssetPlaneExport` 改用带 ctx 的版本（8.4）。`archive/zip` 不再被该文件使用，若其它路径也不需要则移除 import（编译检查）。
 
 ### 8.3 资产页外网导出（`server/assets.go`、`server/assets_xlsx.go`）
 
@@ -579,8 +597,8 @@ type exportProgressFunc func(done, total int) error
 
 | 文件 | 现状 | 改为 |
 | --- | --- | --- |
-| `web/src/app/(main)/function/companies/page.tsx` 的 `CompanyExportDialog` | `await api.exportCompanyAssets` 后手动下载 | `await api.startCompanyAssetExport({companyId, format})` → 成功后关闭弹窗，toast「已加入后台导出」带 action「查看进度」→ 跳 `/profile#exports`；`exporting` 只覆盖请求提交阶段；截断提示继续展示（基于 `company.asset_count` 与上限） |
-| `web/src/app/(main)/function/companies/detail/_components/company-asset-snapshots.tsx` | 同步导出 | 同上；文案更新为后台导出 |
+| `web/src/app/(main)/function/companies/page.tsx` 的 `CompanyExportDialog` | `await api.exportCompanyAssets` 后手动下载；`COMPANY_EXPORT_FORMATS` 的 CSV 项写 `Export CSV (ZIP)` / `One CSV per plane, packed into a ZIP archive` | `await api.startCompanyAssetExport({companyId, format})` → 成功后关闭弹窗，toast「已加入后台导出」带 action「查看进度」→ 跳 `/profile#exports`；`exporting` 只覆盖请求提交阶段；截断提示继续展示（基于 `company.asset_count` 与上限）。CSV 项改为 `Export CSV` / 描述「单个 CSV（首列 plane 区分外网、内网、云）」 |
+| `web/src/app/(main)/function/companies/detail/_components/company-asset-snapshots.tsx` | 同步导出；按钮文案 `Export CSV (ZIP)`（约 556 行） | 同企业卡片改为入队；按钮文案改 `Export CSV`，成功提示改「已加入后台导出」 |
 | `web/src/app/(main)/function/assets/page.tsx`（主导出弹窗，约 2088 行） | `api.exportAssets` 同步下载 + toast | 组装 `query` 后 `api.startAssetExport({plane:"external", format, scope, query})`；提交成功即关弹窗 + toast；截断提示保留；不再需要搬运 blob |
 | `web/src/app/(main)/function/assets/_components/asset-plane-panel.tsx`（约 2027 行弹窗） | `api.assetPlaneExport` 同步下载；`planeText` 提示 | `api.startAssetExport({plane, format, scope:"filtered", query: {...现有参数}})`；把该弹窗与成功 / 失败 toast 的 `planeText` 文案迁移为 `t()`（i18n 校验器可覆盖） |
 | `web/src/app/(main)/function/findings/page.tsx` | ≤500 同步；>500 异步 + 完成后自动下载 + 弹窗内任务列表 | 全部走 `api.startFindingExport`；删除 500 阈值分支与 `activeExportJobID` 自动下载 / 轮询；移除弹窗内「最近的后台导出」区块，改为一行链接「查看导出记录 →」；`doExport` 成功后关弹窗并 toast「已加入后台导出」 |
@@ -611,7 +629,7 @@ toast.success(t("Export added to background"), {
 
 ## 10. 兼容性与数据迁移
 
-- 旧同步导出接口全部保留：`GET /api/companies/{id}/assets/export`、`GET /api/assets/export`、`GET /api/asset-planes/{plane}/items/export`、`GET /api/exploration/findings/export`；前端不再用它们产出下载，但外部调用与既有测试保持可用。
+- 旧同步导出接口全部保留：`GET /api/companies/{id}/assets/export`、`GET /api/assets/export`、`GET /api/asset-planes/{plane}/items/export`、`GET /api/exploration/findings/export`；前端不再用它们产出下载。**唯一有意的输出变更**：`GET /api/companies/{id}/assets/export?format=csv` 由 ZIP 改为单个扁平 CSV（见 2.3 / 7.1），文件名从 `.zip` 变 `.csv`、`Content-Type` 从 `application/zip` 变 `text/csv; charset=utf-8`；`server/company_asset_snapshots_test.go` 的 ZIP 断言同步改为 CSV 断言，i18n 中 `Export CSV (ZIP)` / `One CSV per plane, packed into a ZIP archive` 文案换为新 key 并同步 5 套字典。其它同步接口输出不变（`/assets/export` 与 `/asset-planes/.../export` 本来就是单个 CSV）。
 - 旧 `export_jobs` 行（kind=findings）：`params` 结构不变，runner 继续支持；`owner_user_id` 迁移时按 `users.username = created_by` 回填；无法回填的行靠 `created_by = 当前用户名` 兼容读取。
 - `GET /api/export-jobs` 的响应新增 `unread` 和任务新字段（`meta`、`acknowledged_at`），向后兼容；`kind` 省略时从“所有 kind”开始（此前实际也是省略即所有 kind，仅前端硬编码了 findings）。
 - `Retry` 现在派发给 worker：原先同步在 handler 里 `go` 启动，现改为插入新 `queued` 行并立即返回 202；旧任务详情调用方无需改动。
@@ -627,13 +645,13 @@ toast.success(t("Export added to background"), {
 - `db/asset_plane_export.go`：`BeginAssetPlaneExportContext`，`NextPage` 使用 ctx
 - `server/export_jobs_worker.go`（新增）：`export-job-worker` 循环、两车道、分发、心跳协程、sweeper
 - `server/finding_export_jobs.go`：handler 改为入队；所有权校验；`ack` handler；按 kind 分发 runner（runner 可移到独立文件）
-- `server/company_asset_export.go`：抽出 builder，支持 `io.Writer` + progress + ctx
+- `server/company_asset_export.go`：抽出 builder，支持 `io.Writer` + progress + ctx；`exportCompanyAssetsZIP` 替换为单个扁平 CSV builder（`companyAssetCSVColumns()` / `companyAssetCSVExternalRow` / `companyAssetCSVPlaneRow`）
 - `server/assets.go`、`server/assets_xlsx.go`：抽出外网导出 builder，新增 job 参数 DTO 与转换
 - `server/asset_plane_export.go`：抽出平面解析 + builder，ctx 取消，复用 snapshot
 - `server/export_jobs_assets.go`（新增）：`POST /api/export-jobs/assets`、`POST /api/export-jobs/company-assets` 的参数解析、校验、params 序列化
 - `server/server.go`：新路由 + `addSingletonRole("export-job-worker", ...)`
 - `server/routes_test.go`：新增路由权限断言
-- 测试：`db/export_jobs_pg_test.go` 扩展；`server/export_jobs_api_test.go`、`server/export_jobs_worker_test.go`（新增）；`server/asset_export_jobs_test.go`（同步 / 异步 parity）
+- 测试：`db/export_jobs_pg_test.go` 扩展；`server/export_jobs_api_test.go`、`server/export_jobs_worker_test.go`（新增）；`server/asset_export_jobs_test.go`（同步 / 异步 parity）；`server/company_asset_snapshots_test.go` 的 CSV ZIP 断言改为单个 CSV 断言
 
 前端：
 
@@ -666,7 +684,7 @@ toast.success(t("Export added to background"), {
 
 ### 阶段 1：企业资产导出异步化 + 通知 + 记录页
 
-1. 抽出企业导出 builder；新增 `POST /api/export-jobs/company-assets` + runner。
+1. 抽出企业导出 builder（CSV 统一为单个扁平表，首列 `plane`）；新增 `POST /api/export-jobs/company-assets` + runner；同步接口 `format=csv` 一并切换并更新测试与弹窗文案。
 2. `ExportJobsProvider`、`NotificationBell`、`/profile` 导出记录卡片、i18n、mock。
 3. 企业卡片和详情两处导出改为入队；漏洞页删除 ≤500 同步路径并接入统一的「已加入后台导出」反馈。
 
@@ -703,7 +721,8 @@ toast.success(t("Export added to background"), {
   - 202 语义：不等待生成；未知 id / 他人 id 的 get / download / cancel / retry / ack 返回 404；
   - runner：fake 生成器验证 progress 节流、心跳续期（不因 >2 分钟无进度被误判）、取消中断（`errExportCancelled` 不写结果）、错误 → failed + 安全文案；
   - 截断：`meta.truncated / total_count / exported_count` 正确；超过结果上限 → failed；
-  - parity：企业 xlsx / zip、外网 csv/json/xlsx、平面 csv/json/xlsx 的同步与异步输出一致（fake PG 或现有 fixture 模式参考 `assets_xlsx_export_api_test.go`、`asset_batch_api_test.go`、`company_asset_snapshots_test.go`）；
+  - CSV 统一：企业整包 csv 是单个 `.csv`（不是 ZIP / 无 ZIP 魔术字节）、UTF-8 BOM、首列 `plane`、三平面行数之和 = `exported_count`、列名无重复、同名同义列只出现一次、非本平面字段为空；外网 / 平面 csv 回归仍为单个 `.csv`（分别以 `type` / `kind` 区分）；同步接口 `?format=csv` 与任务 builder 输出一致；
+  - parity：企业 xlsx / csv、外网 csv/json/xlsx、平面 csv/json/xlsx 的同步与异步输出一致（fake PG 或现有 fixture 模式参考 `assets_xlsx_export_api_test.go`、`asset_batch_api_test.go`、`company_asset_snapshots_test.go`）；
   - `routes_test.go` 新路由权限通过。
 - `go build ./db ./server ./cmd/...`（Kali，本机无 Go 工具链）。
 
@@ -720,11 +739,12 @@ toast.success(t("Export added to background"), {
 ### 13.3 部署后人工走查（Kali）
 
 1. 企业卡片导出 xlsx（大企业或构造多平面）→ 立即返回；铃铛出现进行中，完成后未读 +1；下载可打开，三表齐全。
-2. 资产页外网筛选导出 csv/json/xlsx → 记录页显示范围「当前筛选」；切换筛选后任务说明不变（快照）；重试产生同参数新任务。
-3. 平面（内网 / 云）导出 → 记录页显示平面；中途取消 → 状态变已取消、数据库无快照长事务。
-4. 运行中重启 `suncrow` 容器 → 任务在 90 秒内自动重新排队并完成（或重试次数用尽后失败）。
-5. 已读：点击「全部已读」后刷新 / 换浏览器登录，角标保持已清除。
-6. 保留期：手动把某任务 `finished_at` 调到 8 天前，等 worker 清理后记录消失、下载 404。
+2. 企业卡片导出 CSV → 下载得到单个 `.csv`（不是 ZIP），首列 `plane`，三平面行齐全；企业详情导出按钮同步改为 `Export CSV`，结果一致。
+3. 资产页外网筛选导出 csv/json/xlsx → CSV 为单个文件；记录页显示范围「当前筛选」；切换筛选后任务说明不变（快照）；重试产生同参数新任务。
+4. 平面（内网 / 云）导出 → CSV 为单个 `.csv`（`kind` 列区分类型）；记录页显示平面；中途取消 → 状态变已取消、数据库无快照长事务。
+5. 运行中重启 `suncrow` 容器 → 任务在 90 秒内自动重新排队并完成（或重试次数用尽后失败）。
+6. 已读：点击「全部已读」后刷新 / 换浏览器登录，角标保持已清除。
+7. 保留期：手动把某任务 `finished_at` 调到 8 天前，等 worker 清理后记录消失、下载 404。
 
 ## 14. 风险、取舍与后续
 
@@ -732,7 +752,8 @@ toast.success(t("Export added to background"), {
 | --- | --- | --- |
 | 外网资产导出无快照隔离 | 现有 `queryAssetList` 分页每页独立查询，导出过程中写入会造成漏行或重行；异步化后执行时间可能更长，概率略增 | 本期沿用现有语义并在文档说明；后续可给 `AssetStore` 增加事务查询入口或 keyset 分页 |
 | 平面导出长时间持 REPEATABLE READ 快照 | `BeginAssetPlaneExport` 整个导出周期持有只读事务，长导出会增加 PG 的 vacuum 压力 | 重任务并发限制 1；每页上报进度 / 取消及时 `Close`；后续按需改为可重复键集分页（按 ref_id 稳定排序，无需长事务） |
-| 结果存 `BYTEA` 占 DB 空间与备份体积 | 大文件（尤其 zip）可能几十 MB；7 天保留期内占用 | 256 MiB 上限保护、worker 定时清理、保留期提示；后续可演进到本地磁盘 / 对象存储，任务表只存引用 |
+| 企业整包 CSV 变宽 | 三平面列并集约 76 列，单行只填本平面字段，其余为空；这是「CSV 永远单个文件」的无损做法 | 首列 `plane` + 按 plane 分块列序保证可读；若实际使用中觉得过宽，可改回「每平面一个 CSV 的 ZIP」，但必须同时统一资产页口径，不能让两处不一致 |
+| 结果存 `BYTEA` 占 DB 空间与备份体积 | 大文件（大 xlsx、md-zip 等）可能几十 MB；7 天保留期内占用 | 256 MiB 上限保护、worker 定时清理、保留期提示；后续可演进到本地磁盘 / 对象存储，任务表只存引用 |
 | worker 只在 leader 运行 | 多副本时 follower 不执行导出，leader 故障切换后由新 leader 接管 | 依赖现有 leader 机制（5 秒级重试）；测试中验证切换与重排 |
 | 站内通知只在 Web 登录态可见 | 不发送邮件 / webhook；关闭页面后回来仍能在铃铛与记录页看到 | 与需求一致；后续如需可由 `notifier` 增加导出事件（不在本期） |
 | 轮询请求量 | 有任务 2 秒一次、空闲 20 秒一次，每次最多 30 条轻量任务（不含 result） | 单机 / 小团队规模可忽略；数据量与频率均低 |
@@ -745,6 +766,7 @@ toast.success(t("Export added to background"), {
 - [ ] `export_jobs` 迁移 0166 上线；旧数据可用；7 天清理由 worker 定时执行
 - [ ] `export-job-worker` 挂 singleton，按 kind 分发，两车道并发受限，重启可恢复
 - [ ] 四个入口提交导出均返回 202 并立即给出「已加入后台导出」反馈，无同步等待
+- [ ] CSV 统一：所有 CSV 选项产出单个 `.csv` 文件（企业整包首列 `plane`，外网 / 平面分别有 `type` / `kind` 标识列），不再出现 CSV 的 ZIP；同步与异步输出一致
 - [ ] 所有单任务接口做归属校验，跨用户访问 404
 - [ ] 生成长任务有心跳，不会被误判失败；取消能在分页边界中断并释放资源
 - [ ] 铃铛显示未读，点开能看到导出任务并可下载 / 重试，全部已读跨设备持久化
