@@ -29,7 +29,8 @@ Keep the following rules when changing the mark:
 - Regenerate `logo.png`, `logo.webp`, `icon.png` and `favicon.ico` together. A partial update
   leaves the login screen, sidebar, installed app and tab icon out of sync.
 - Check transparent edges on a dark background before committing.
-- The README banners are laid out at 1280×320 from the 512 px mark, the Burnished Copper Relief
+- The README banners are laid out at 1280×320 with 20 px rounded corners baked into the alpha
+  channel (GitHub strips inline `style`), from the 512 px mark, the Burnished Copper Relief
   palette and a system sans stack; regenerate both language variants together when the mark or
   tagline changes.
 
