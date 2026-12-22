@@ -6522,7 +6522,7 @@
   "Please confirm you are authorized to test this company": "Vui lòng xác nhận bạn được ủy quyền kiểm thử công ty này",
   "Register test authorization (default 30 days)": "Đăng ký ủy quyền kiểm thử (mặc định 30 ngày)",
   "Risks stay visible without authorization, but read-only and POC verification need an active window.": "Rủi ro vẫn hiển thị khi chưa có ủy quyền, nhưng xác minh chỉ đọc và POC cần cửa sổ ủy quyền đang hoạt động.",
-  "Test authorization": "Ủy quyền kiểm thử",
+  "Authorization management": "Quản lý ủy quyền",
   "New match": "Khớp mới",
   "Removed match": "Bỏ khớp",
   "No match": "Không khớp",

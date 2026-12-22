@@ -6522,7 +6522,7 @@
   "Please confirm you are authorized to test this company": "Veuillez confirmer que vous êtes autorisé à tester cette entreprise",
   "Register test authorization (default 30 days)": "Enregistrer une autorisation de test (30 jours par défaut)",
   "Risks stay visible without authorization, but read-only and POC verification need an active window.": "Les risques restent visibles sans autorisation, mais la vérification en lecture seule et POC nécessite une fenêtre active.",
-  "Test authorization": "Autorisation de test",
+  "Authorization management": "Gestion des autorisations",
   "New match": "Nouvelle correspondance",
   "Removed match": "Correspondance retirée",
   "No match": "Aucune correspondance",

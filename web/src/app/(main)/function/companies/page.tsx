@@ -54,6 +54,7 @@ import { api } from "@/lib/api";
 import { useCompanyLogo } from "@/lib/company-logo";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
+import { useAuth } from "@/providers/auth-provider";
 
 const SCOPE_KIND_LABEL: Record<string, string> = {
   domain: t("Domain"),
@@ -294,7 +295,7 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         </Button>
         <Button variant="outline" size="sm" className="h-7" onClick={() => setAuthorizationOpen(true)}>
           <ShieldCheckIcon className="size-3.5" />
-          {t("Test authorization")}
+          {t("Authorization management")}
         </Button>
         <EditScopeDialog company={company} onSaved={onSaved} />
         <AppendScopeDialog company={company} onSaved={onSaved} />
@@ -537,11 +538,15 @@ function savedScopeText(company: Company): string {
 }
 
 function CompanyDialog({ onSaved }: { onSaved: () => void }) {
+  const { user } = useAuth();
+  // Default the authorizer to the signed-in operator; the field stays editable
+  // for recording a delegation.
+  const operatorName = (user?.display_name || user?.username || "").trim();
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [scopeText, setScopeText] = React.useState("");
   const [authEnabled, setAuthEnabled] = React.useState(true);
-  const [authorizedBy, setAuthorizedBy] = React.useState("");
+  const [authorizedBy, setAuthorizedBy] = React.useState<string | null>(null);
   const [durationDays, setDurationDays] = React.useState("30");
   const [authConfirmed, setAuthConfirmed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -552,7 +557,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     setName("");
     setScopeText("");
     setAuthEnabled(true);
-    setAuthorizedBy("");
+    setAuthorizedBy(null);
     setDurationDays("30");
     setAuthConfirmed(false);
   }, [open]);
@@ -567,12 +572,13 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       return;
     }
     const days = Number(durationDays);
+    const authorizer = (authorizedBy ?? operatorName).trim();
     if (authEnabled) {
       if (!Number.isInteger(days) || days < 1 || days > 365) {
         toast.error(t("Authorization duration must be between 1 and 365 days"));
         return;
       }
-      if (!authorizedBy.trim()) {
+      if (!authorizer) {
         toast.error(t("Authorizer is required"));
         return;
       }
@@ -589,7 +595,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
         authEnabled
           ? {
               confirmed: true,
-              authorized_by: authorizedBy.trim(),
+              authorized_by: authorizer,
               duration_days: days,
             }
           : undefined,
@@ -676,7 +682,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
                         <FieldLabel htmlFor="company-auth-by">{t("Authorized by")}</FieldLabel>
                         <Input
                           id="company-auth-by"
-                          value={authorizedBy}
+                          value={authorizedBy ?? operatorName}
                           onChange={(event) => setAuthorizedBy(event.target.value)}
                           placeholder="Security lead"
                         />

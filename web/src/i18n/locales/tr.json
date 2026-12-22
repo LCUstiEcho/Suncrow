@@ -6522,7 +6522,7 @@
   "Please confirm you are authorized to test this company": "Bu şirketi test etmeye yetkili olduğunuzu lütfen onaylayın",
   "Register test authorization (default 30 days)": "Test yetkilendirmesi kaydet (varsayılan 30 gün)",
   "Risks stay visible without authorization, but read-only and POC verification need an active window.": "Yetkilendirme olmadan riskler görünür kalır, ancak salt okunur ve POC doğrulaması etkin bir pencere gerektirir.",
-  "Test authorization": "Test yetkilendirmesi",
+  "Authorization management": "Yetkilendirme yönetimi",
   "New match": "Yeni eşleşme",
   "Removed match": "Kaldırılan eşleşme",
   "No match": "Eşleşme yok",
