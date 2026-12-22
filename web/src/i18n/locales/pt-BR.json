@@ -2688,6 +2688,7 @@
   "user": "usuário",
   "User message": "Mensagem do usuário",
   "Username": "Nome de usuário",
+  "Username already exists. Usernames are case-insensitive.": "Esse nome de usuário já existe (não diferencia maiúsculas de minúsculas).",
   "uses the main-context digest": "usa o resumo do contexto principal",
   "Using built-in default": "Usando o padrão integrado",
   "Value": "Valor",

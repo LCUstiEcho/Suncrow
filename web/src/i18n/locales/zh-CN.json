@@ -2747,6 +2747,7 @@
   "user": "用户",
   "User message": "用户消息",
   "Username": "用户名",
+  "Username already exists. Usernames are case-insensitive.": "用户名已存在（不区分大小写）。",
   "uses the main-context digest": "使用主上下文摘要",
   "Using built-in default": "使用内置默认",
   "Value": "值",

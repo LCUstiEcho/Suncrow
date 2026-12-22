@@ -2688,6 +2688,7 @@
   "user": "utilisateur",
   "User message": "Message de l'utilisateur",
   "Username": "Nom d'utilisateur",
+  "Username already exists. Usernames are case-insensitive.": "Ce nom d'utilisateur existe déjà (insensible à la casse).",
   "uses the main-context digest": "utilise la synthèse du contexte principal",
   "Using built-in default": "Utilisation de la valeur par défaut intégrée",
   "Value": "Valeur",

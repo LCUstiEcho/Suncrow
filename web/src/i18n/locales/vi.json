@@ -2688,6 +2688,7 @@
   "user": "người dùng",
   "User message": "Tin nhắn người dùng",
   "Username": "Tên người dùng",
+  "Username already exists. Usernames are case-insensitive.": "Tên người dùng này đã tồn tại (không phân biệt chữ hoa chữ thường).",
   "uses the main-context digest": "dùng bản tổng hợp ngữ cảnh chính",
   "Using built-in default": "Đang dùng mặc định tích hợp sẵn",
   "Value": "Giá trị",

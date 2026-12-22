@@ -221,7 +221,10 @@ export default function ProfilePage() {
               <form onSubmit={saveProfile} className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label>{t("Username")}</Label>
-                  <Input value={user.username} readOnly />
+                  <div className="flex h-8 min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-muted/40 px-2.5 text-sm">
+                    <span className="truncate font-mono text-muted-foreground">{user.username}</span>
+                    <span className="shrink-0 text-muted-foreground text-xs">{t("Read-only")}</span>
+                  </div>
                 </div>
                 <div className="space-y-1.5">
                   <Label>{t("Role")}</Label>

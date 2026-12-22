@@ -2688,6 +2688,7 @@
   "user": "kullanıcı",
   "User message": "Kullanıcı mesajı",
   "Username": "Kullanıcı adı",
+  "Username already exists. Usernames are case-insensitive.": "Bu kullanıcı adı zaten mevcut (büyük/küçük harfe duyarsız).",
   "uses the main-context digest": "ana bağlam özetini kullanır",
   "Using built-in default": "Yerleşik varsayılan kullanılıyor",
   "Value": "Değer",

@@ -254,7 +254,12 @@ export default function UsersPage() {
       setTempPassword(out.temporary_password);
       void load();
     } catch (err) {
-      toast.error((err as Error).message);
+      const message = (err as Error).message;
+      toast.error(
+        message.toLowerCase().includes("username already exists")
+          ? t("Username already exists. Usernames are case-insensitive.")
+          : message,
+      );
     } finally {
       setCreating(false);
     }
