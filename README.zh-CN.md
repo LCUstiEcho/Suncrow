@@ -5,6 +5,17 @@
   </picture>
 </p>
 
+<h1 align="center">Suncrow</h1>
+
+<p align="center">
+  <strong>带证据链的自主渗透测试，覆盖外网、内网与云资源域。</strong>
+</p>
+
+<p align="center">
+  自托管的攻击面情报、AI 驱动测试、原生扫描面、受控访问操作与可追溯证据链，<br>
+  全部收敛在一个操作员控制台中。
+</p>
+
 <p align="center">
   <a href="LICENSE"><img alt="许可证：AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>

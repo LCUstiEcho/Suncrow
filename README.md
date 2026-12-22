@@ -5,6 +5,17 @@
   </picture>
 </p>
 
+<h1 align="center">Suncrow</h1>
+
+<p align="center">
+  <strong>Evidence-backed autonomous pentesting, from external surface to intranet and cloud.</strong>
+</p>
+
+<p align="center">
+  Self-hosted attack-surface intelligence, AI-driven testing, a native scan plane, guarded access
+  operations and a traceable evidence chain in one operator console.
+</p>
+
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0284c7?style=flat-square"></a>
   <a href="https://github.com/LCUstiEcho/Suncrow/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/LCUstiEcho/Suncrow/ci.yml?branch=main&style=flat-square"></a>
