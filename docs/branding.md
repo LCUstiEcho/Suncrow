@@ -16,10 +16,10 @@ setup screens, in the sidebar and in the README.
 | `web/public/logo.webp` | 512×512 WebP fallback, quality 92. |
 | `web/src/app/icon.png` | Next.js app icon. Keep it byte-identical to `logo.png`. |
 | `web/src/app/favicon.ico` | Browser tab icon with 16, 32, 48 and 64 px frames. |
-| `docs/assets/readme-hero-scan.webp` | README hero banner (radar-scan motif), 2560×640 WebP (quality 88). |
-| `docs/assets/readme-hero-scan.png` | 1280×320 PNG fallback referenced by the README `<picture>`. |
-| `docs/assets/readme-hero-scan.zh-CN.webp` | Simplified Chinese README banner, 2560×640 WebP. |
-| `docs/assets/readme-hero-scan.zh-CN.png` | Simplified Chinese 1280×320 PNG fallback. |
+| `docs/assets/readme-hero-scope.webp` | README hero banner (radar scope motif), 2560×640 WebP (quality 88). |
+| `docs/assets/readme-hero-scope.png` | 1280×320 PNG fallback referenced by the README `<picture>`. |
+| `docs/assets/readme-hero-scope.zh-CN.webp` | Simplified Chinese README banner, 2560×640 WebP. |
+| `docs/assets/readme-hero-scope.zh-CN.png` | Simplified Chinese 1280×320 PNG fallback. |
 
 Keep the following rules when changing the mark:
 
@@ -29,12 +29,14 @@ Keep the following rules when changing the mark:
 - Regenerate `logo.png`, `logo.webp`, `icon.png` and `favicon.ico` together. A partial update
   leaves the login screen, sidebar, installed app and tab icon out of sync.
 - Check transparent edges on a dark background before committing.
-- The README banners are laid out at 1280×320 with 28 px rounded corners, a copper rim and a
-  radar-scan scope (bearing ticks, sweep sector, linked signal nodes and a target reticle) baked
-  into the alpha channel (GitHub strips inline `style`), from the 512 px mark, the Burnished
-  Copper Relief palette and a system sans stack; regenerate both language variants together and
-  use fresh filenames when the mark, tagline or artwork changes so GitHub's image cache picks
-  them up.
+- The README banners are laid out at 1280×320 with 28 px rounded corners, a copper rim and an
+  inset radar scope on the 160 px centre line (compass numerals, bearing ticks, sweep beam,
+  a signal constellation spread across all quadrants and a centred lock reticle) over a dotted
+  matrix, with the copy block optically centred on the same axis. Artwork and rounded corners are
+  baked into the alpha channel (GitHub strips inline `style`), drawn from the 512 px mark, the
+  Burnished Copper Relief palette and a system sans stack. Regenerate both language variants
+  together and use fresh filenames when the mark, tagline or artwork changes so GitHub's image
+  cache picks them up.
 
 Next.js adds a content hash to the emitted icon URLs, so a new build produces a new URL. An
 already-open tab can still keep the previous icon until it is reloaded or reopened. Browser
