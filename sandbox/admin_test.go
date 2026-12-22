@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -225,6 +227,19 @@ func TestDeriveRunnerIDIsStableAndRootsDiffer(t *testing.T) {
 	other.HostWorkspaceRoot = "/data/other-tasks"
 	if deriveRunnerID(cfg) == deriveRunnerID(other) {
 		t.Fatalf("deriveRunnerID did not change with workspace root")
+	}
+}
+
+// Under compose the container hostname is the container ID, so hashing it gave
+// a recreated runner a new RunnerID and made it refuse its own leftover task
+// network ("belongs to another runner"). The ID must depend on configured
+// paths only.
+func TestDeriveRunnerIDIgnoresHostname(t *testing.T) {
+	cfg := DockerConfig{HostWorkspaceRoot: "/data/tasks", HostAuditRoot: "/data/audit", TaskNetPrefix: DefaultTaskNetPrefix}
+	sum := sha256.Sum256([]byte("/data/tasks|/data/audit|" + DefaultTaskNetPrefix))
+	want := "runner-" + hex.EncodeToString(sum[:6])
+	if got := deriveRunnerID(cfg); got != want {
+		t.Fatalf("deriveRunnerID = %q, want %q (paths-only hash)", got, want)
 	}
 }
 

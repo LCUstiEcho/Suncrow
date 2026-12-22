@@ -50,7 +50,7 @@ type DockerConfig struct {
 	TaskDNS []string
 	// RunnerID isolates this runner's containers and networks from other
 	// runners sharing the same Docker daemon. Empty derives a stable value
-	// from the host name and workspace/audit roots (see deriveRunnerID).
+	// from the workspace/audit roots and task-net prefix (see deriveRunnerID).
 	RunnerID string
 }
 

@@ -41,15 +41,16 @@ type dockerContainerSummary struct {
 	Labels  map[string]string `json:"Labels"`
 }
 
-// deriveRunnerID returns a stable identifier for this runner instance. It is
+// deriveRunnerID returns a stable identifier for this runner deployment. It is
 // used only as a Docker label filter, never as a secret or authentication
-// credential.
+// credential. It hashes configured paths, not the hostname: inside a compose
+// container the hostname is the container ID, so recreating the container
+// changed the ID and the new runner refused the task networks it had created.
 func deriveRunnerID(cfg DockerConfig) string {
-	host, _ := os.Hostname()
-	sum := sha256.Sum256([]byte(strings.TrimSpace(host) + "|" +
+	sum := sha256.Sum256([]byte(
 		filepath.Clean(cfg.HostWorkspaceRoot) + "|" +
-		filepath.Clean(cfg.HostAuditRoot) + "|" +
-		cfg.TaskNetPrefix))
+			filepath.Clean(cfg.HostAuditRoot) + "|" +
+			cfg.TaskNetPrefix))
 	return "runner-" + hex.EncodeToString(sum[:6])
 }
 
