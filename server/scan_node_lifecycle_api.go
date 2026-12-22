@@ -41,10 +41,16 @@ func (s *Server) enrichScanNodes(items []scan.Node) {
 	if err != nil {
 		commands = nil
 	}
+	workloads, err := store.ScanNodeWorkloads(ids)
+	if err != nil {
+		workloads = nil
+	}
 	for i := range items {
 		health := scan.EvaluateNodeHealth(&items[i], BuildVersion)
 		s.applyScanNodeEndpointHealth(&items[i], &health)
 		items[i].Health = &health
+		workload := workloads[items[i].ID]
+		items[i].Workload = &workload
 		if cmd, ok := commands[items[i].ID]; ok {
 			copy := cmd
 			items[i].LastCommand = &copy
@@ -60,6 +66,10 @@ func (s *Server) enrichOneScanNode(node *scan.Node) {
 	s.applyScanNodeEndpointHealth(node, &health)
 	node.Health = &health
 	if store := s.scanStore(); store != nil {
+		if workloads, err := store.ScanNodeWorkloads([]int64{node.ID}); err == nil {
+			workload := workloads[node.ID]
+			node.Workload = &workload
+		}
 		if commands, err := store.ListScanNodeCommands(node.ID, 1); err == nil && len(commands) > 0 {
 			cmd := commands[0]
 			node.LastCommand = &cmd

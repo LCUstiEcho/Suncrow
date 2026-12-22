@@ -215,6 +215,52 @@ LEFT JOIN c ON c.job_id=ids.job_id`, jobIDs)
 		_ = json.Unmarshal([]byte(engines), &p.Engines)
 		out[id] = p
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	nodes, err := s.ScanJobNodes(jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range out {
+		p.Nodes = nodes[id]
+		out[id] = p
+	}
+	return out, nil
+}
+
+// ScanJobNodes returns the nodes that actually ran work for each job,
+// aggregated from immutable scan_runs snapshots keyed by node name.
+func (s *ScanStore) ScanJobNodes(jobIDs []int64) (map[int64][]scan.JobNodeUsage, error) {
+	out := make(map[int64][]scan.JobNodeUsage, len(jobIDs))
+	if len(jobIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(`
+SELECT w.job_id, n.id, n.name, n.kind,
+       count(*) AS runs,
+       count(*) FILTER (WHERE r.status='running') AS running,
+       count(*) FILTER (WHERE r.status='succeeded') AS succeeded,
+       count(*) FILTER (WHERE r.status IN ('failed','lost','cancelled')) AS failed
+FROM scan_runs r
+JOIN scan_work_items w ON w.id=r.work_item_id
+JOIN scan_nodes n ON n.id=r.node_id
+WHERE w.job_id = ANY($1::bigint[])
+GROUP BY w.job_id, n.id, n.name, n.kind
+ORDER BY w.job_id, n.id`, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var jobID int64
+		var usage scan.JobNodeUsage
+		if err := rows.Scan(&jobID, &usage.NodeID, &usage.NodeName, &usage.NodeKind,
+			&usage.Runs, &usage.Running, &usage.Succeeded, &usage.Failed); err != nil {
+			return nil, err
+		}
+		out[jobID] = append(out[jobID], usage)
+	}
 	return out, rows.Err()
 }
 

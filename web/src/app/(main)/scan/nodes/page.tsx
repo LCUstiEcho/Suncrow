@@ -1051,6 +1051,35 @@ function NodeCard({
   const labels = Object.entries((node.labels ?? {}) as Record<string, unknown>).filter(([, value]) => value !== "");
   const lastHeartbeat = relativeTime(node.last_heartbeat);
   const maxConcurrency = caps.max_concurrency ?? node.max_concurrency;
+  const workload = node.workload ?? { active_work_items: 0, running: 0, leased: 0, active_jobs: 0 };
+  const effectiveCapacity = health?.effective_concurrency ?? maxConcurrency;
+  const activeWork = workload.active_work_items;
+  const loadPct =
+    effectiveCapacity > 0
+      ? Math.min(100, Math.round((activeWork / effectiveCapacity) * 100))
+      : activeWork > 0
+        ? 100
+        : 0;
+  const claimable = node.status === "online" && node.desired_state === "active" && !node.deleted_at;
+  const loadState = !claimable
+    ? "unavailable"
+    : effectiveCapacity <= 0
+      ? "blocked"
+      : activeWork <= 0
+        ? "idle"
+        : activeWork >= effectiveCapacity
+          ? "full"
+          : "working";
+  const loadLabel =
+    loadState === "unavailable"
+      ? t("Unavailable")
+      : loadState === "blocked"
+        ? t("No capacity")
+        : loadState === "idle"
+          ? t("Idle")
+          : loadState === "full"
+            ? t("Full load")
+            : t("Working");
   const drift = node.kind === "remote" && !!health?.version_drift;
   const automaticCommand = node.last_command?.requested_by === "system:auto-upgrade";
   const offline = node.status === "offline";
@@ -1082,6 +1111,22 @@ function NodeCard({
               )}
               <ScanNodeStatusBadge status={node.status} />
               <DesiredStateBadge state={node.desired_state} />
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-[10px]",
+                  loadState === "working"
+                    ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                    : loadState === "full"
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : loadState === "blocked"
+                        ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                        : "text-muted-foreground",
+                )}
+              >
+                <ActivityIcon className="size-3" />
+                {loadLabel}
+              </Badge>
               {health && health.resource_state !== "ok" && health.resource_state !== "unknown" && (
                 <Badge
                   variant="outline"
@@ -1190,6 +1235,31 @@ function NodeCard({
           <Field label={t("Runtime")} value={caps.runtime ?? "—"} />
           <Field label={t("Concurrency")} value={`${maxConcurrency} ${t("slots")}`} />
           <Field label={t("Egress")} value={caps.egress_mode ?? "—"} />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <ActivityIcon className="size-3" />
+              {t("Current load")}
+              <span className="font-medium text-foreground tabular-nums">
+                {activeWork}/{Math.max(0, effectiveCapacity)} {t("slots")}
+              </span>
+            </span>
+            <span className="tabular-nums">{loadPct}%</span>
+          </div>
+          <Progress value={loadPct} className="h-1.5" />
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[10px] text-muted-foreground">
+            <span>{t("{count} active jobs", { count: workload.active_jobs })}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t("{count} running", { count: workload.running })}</span>
+            {workload.leased > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{t("{count} starting", { count: workload.leased })}</span>
+              </>
+            ) : null}
+          </div>
         </div>
 
         <div>

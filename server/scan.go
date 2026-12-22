@@ -85,10 +85,20 @@ func (s *Server) getScanJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	nodesByJob, err := store.ScanJobNodes([]int64{id})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	nodes := nodesByJob[id]
+	if nodes == nil {
+		nodes = []scan.JobNodeUsage{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"job":        job,
 		"steps":      steps,
 		"work_items": items,
+		"nodes":      nodes,
 	})
 }
 

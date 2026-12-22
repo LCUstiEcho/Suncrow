@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { StatCard } from "@/components/stat-card";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -46,7 +47,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
-import type { ScanJob, ScanProfile } from "@/lib/types";
+import type { ScanJob, ScanJobNodeUsage, ScanProfile } from "@/lib/types";
 import { useAuth } from "@/providers/auth-provider";
 
 import {
@@ -76,6 +77,7 @@ type ProgressMap = Record<
     observations: number;
     candidates: number;
     engines: string[];
+    nodes?: ScanJobNodeUsage[];
   }
 >;
 
@@ -99,6 +101,8 @@ export default function ScanJobsPage() {
   const [total, setTotal] = React.useState(0);
   const [status, setStatus] = React.useState("all");
   const [origin, setOrigin] = React.useState("all");
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [loading, setLoading] = React.useState(true);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<number>>(() => new Set());
@@ -111,17 +115,24 @@ export default function ScanJobsPage() {
       const r = await api.scanJobs({
         status: status === "all" ? undefined : status,
         origin: origin === "all" ? undefined : origin,
-        limit: 100,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
+      const nextTotal = r.total ?? 0;
+      if (nextTotal === 0 && page > 1) {
+        setPage(1);
+      } else if (nextTotal > 0 && (page - 1) * pageSize >= nextTotal) {
+        setPage(Math.max(1, Math.ceil(nextTotal / pageSize)));
+      }
       setJobs(r.jobs ?? []);
       setProgress(r.progress ?? {});
-      setTotal(r.total ?? 0);
+      setTotal(nextTotal);
     } catch (err) {
       toast.error(t("Failed to load scan jobs: {error}", { error: (err as Error).message }));
     } finally {
       setLoading(false);
     }
-  }, [status, origin]);
+  }, [status, origin, page, pageSize]);
 
   React.useEffect(() => {
     setLoading(true);
@@ -263,7 +274,14 @@ export default function ScanJobsPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Select value={status} onValueChange={setStatus}>
+        <Select
+          value={status}
+          onValueChange={(value) => {
+            setStatus(value);
+            setPage(1);
+            setSelected(new Set());
+          }}
+        >
           <SelectTrigger className="h-8 w-[170px] text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -275,7 +293,14 @@ export default function ScanJobsPage() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={origin} onValueChange={setOrigin}>
+        <Select
+          value={origin}
+          onValueChange={(value) => {
+            setOrigin(value);
+            setPage(1);
+            setSelected(new Set());
+          }}
+        >
           <SelectTrigger className="h-8 w-[150px] text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -411,7 +436,10 @@ export default function ScanJobsPage() {
         </Card>
       ) : (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <Table className="min-w-[1120px]" containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <Table
+            className="min-w-[1120px]"
+            containerClassName="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-9 pl-4">
@@ -456,6 +484,21 @@ export default function ScanJobsPage() {
               ))}
             </TableBody>
           </Table>
+          <TablePagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              setSelected(new Set());
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+              setSelected(new Set());
+            }}
+          />
         </Card>
       )}
 
@@ -633,6 +676,30 @@ function JobRow({
           title={progress?.engines?.join(", ")}
         >
           {progress?.engines?.length ? progress.engines.join(" · ") : "—"}
+        </div>
+        <div
+          className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground"
+          title={progress?.nodes
+            ?.map((node) => `${node.node_name}: ${node.runs} runs, ${node.running} running`)
+            .join("\n")}
+        >
+          <ServerIcon className="size-3 shrink-0" />
+          {progress?.nodes?.length ? (
+            <span className="truncate">
+              {progress.nodes
+                .slice(0, 3)
+                .map((node) => node.node_name)
+                .join(" · ")}
+              {progress.nodes.length > 3 ? ` +${progress.nodes.length - 3}` : ""}
+              {progress.nodes.some((node) => node.running > 0)
+                ? ` · ${t("{count} running tasks", {
+                    count: progress.nodes.reduce((sum, node) => sum + node.running, 0),
+                  })}`
+                : ""}
+            </span>
+          ) : (
+            <span>{t("Not assigned yet")}</span>
+          )}
         </div>
       </TableCell>
       <TableCell className="max-w-[210px]">

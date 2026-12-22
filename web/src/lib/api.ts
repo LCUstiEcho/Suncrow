@@ -218,6 +218,7 @@ import type {
   ScanInstallContext,
   ScanJob,
   ScanJobAssetDiff,
+  ScanJobNodeUsage,
   ScanNode,
   ScanNodeAutoUpgrade,
   ScanNodeCommand,
@@ -368,6 +369,7 @@ type AdminAuditFilter = {
   target?: string;
   before?: string;
   cursor?: number;
+  offset?: number;
   limit?: number;
 };
 
@@ -378,6 +380,7 @@ type AdminAuthAuditFilter = {
   since?: string;
   before?: string;
   cursor?: number;
+  offset?: number;
   limit?: number;
 };
 
@@ -633,15 +636,31 @@ export const api = {
   revokeAllSessions: () => post<{ revoked: number }>("/auth/sessions/revoke-all"),
 
   // ---- user administration ----
-  adminUsers: (filter: { query?: string; role?: string; status?: string; limit?: number; cursor?: number } = {}) => {
+  adminUsers: (
+    filter: { query?: string; role?: string; status?: string; limit?: number; cursor?: number; offset?: number } = {},
+  ) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(filter)) {
       if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
     }
     const suffix = p.toString() ? `?${p.toString()}` : "";
-    return get<{ users: AdminUserSummary[]; next_cursor: number }>(`/admin/users${suffix}`).then((r) => ({
+    return get<{
+      users: AdminUserSummary[];
+      next_cursor: number;
+      total?: number;
+      summary?: { total: number; administrators: number; disabled: number; active_sessions: number };
+    }>(`/admin/users${suffix}`).then((r) => ({
       users: arr(r.users),
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.users).length,
+      summary: r.summary
+        ? {
+            total: r.summary.total,
+            administrators: r.summary.administrators,
+            disabled: r.summary.disabled,
+            activeSessions: r.summary.active_sessions,
+          }
+        : null,
     }));
   },
   adminUser: (id: number) =>
@@ -672,19 +691,23 @@ export const api = {
   adminUnlinkUserIdentity: (id: number, identityId: number) => del<void>(`/admin/users/${id}/identities/${identityId}`),
   adminMicrosoftSSOStatus: () => get<MicrosoftSSOStatus>("/admin/sso/microsoft/status"),
   adminAudit: (filter: AdminAuditFilter = {}) =>
-    get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${auditFilterQuery(filter)}`).then((r) => ({
+    get<{ events: UserAuditEvent[]; next_cursor: number; total?: number }>(
+      `/admin/audit${auditFilterQuery(filter)}`,
+    ).then((r) => ({
       events: arr(r.events),
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.events).length,
     })),
   adminAuditExport: (filter: AdminAuditFilter = {}) =>
     downloadAuditExport("/admin/audit/export", filter, "suncrow-account-audit.csv"),
   adminAuthAudit: (filter: AdminAuthAuditFilter = {}) =>
-    get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number }>(
+    get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number; total?: number }>(
       `/admin/auth-audit${auditFilterQuery(filter)}`,
     ).then((r) => ({
       events: arr(r.events),
       summary: r.summary ?? { sign_ins: 0, failures: 0, unique_ips: 0 },
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.events).length,
     })),
   adminAuthAuditExport: (filter: AdminAuthAuditFilter = {}) =>
     downloadAuditExport("/admin/auth-audit/export", filter, "suncrow-login-audit.csv"),
@@ -1869,6 +1892,7 @@ export const api = {
     abnormal?: boolean;
     limit?: number;
     cursor?: number;
+    offset?: number;
   }) => {
     const sp = new URLSearchParams();
     if (params?.company_id) sp.set("company_id", String(params.company_id));
@@ -1879,7 +1903,8 @@ export const api = {
     if (params?.abnormal) sp.set("abnormal", "true");
     if (params?.limit) sp.set("limit", String(params.limit));
     if (params?.cursor) sp.set("cursor", String(params.cursor));
-    return get<{ items: ProxyNode[]; next_cursor: number }>(`/proxy/nodes?${sp}`);
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    return get<{ items: ProxyNode[]; next_cursor: number; total: number }>(`/proxy/nodes?${sp}`);
   },
   proxyNode: (id: string) => get<{ node: ProxyNode; audit_tail: ProxyAuditEvent[] }>(`/proxy/nodes/${id}`),
   proxyCreateNode: (input: {
@@ -1911,6 +1936,7 @@ export const api = {
     from?: string;
     to?: string;
     limit?: number;
+    offset?: number;
   }) => {
     const sp = new URLSearchParams();
     if (params?.company_id) sp.set("company_id", String(params.company_id));
@@ -1922,9 +1948,11 @@ export const api = {
     if (params?.from) sp.set("from", params.from);
     if (params?.to) sp.set("to", params.to);
     if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
     return get<{
       items: ProxyAccessAuditItem[];
       next_cursor: number;
+      total: number;
       from: string;
       to: string;
     }>(`/proxy/audit?${sp}`);
@@ -3120,11 +3148,13 @@ export const api = {
           observations: number;
           candidates: number;
           engines: string[];
+          nodes?: ScanJobNodeUsage[];
         }
       >;
     }>(`/scan/jobs${q ? `?${q}` : ""}`);
   },
-  scanJob: (id: number) => get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[] }>(`/scan/jobs/${id}`),
+  scanJob: (id: number) =>
+    get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[]; nodes: ScanJobNodeUsage[] }>(`/scan/jobs/${id}`),
   scanCreateJob: (body: {
     name?: string;
     profile_id?: number;
@@ -3665,9 +3695,12 @@ export const api = {
     limit?: number;
     offset?: number;
   }) =>
-    get<{ sessions: PostexSession[]; count: number }>(`/access/sessions${accessSessionQuery(params)}`).then((r) => ({
+    get<{ sessions: PostexSession[]; count: number; total: number }>(
+      `/access/sessions${accessSessionQuery(params)}`,
+    ).then((r) => ({
       sessions: arr(r.sessions),
       count: r.count ?? 0,
+      total: r.total ?? r.count ?? 0,
     })),
   accessSession: (id: number) => get<PostexSession>(`/access/sessions/${id}`),
   accessSessionActions: (id: number, limit = 50, offset = 0) =>

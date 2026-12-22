@@ -147,8 +147,8 @@ func (t *ToolSet) createScanJobTool() actool.CoreTool {
 				},
 			},
 			"profile_id": idp("optional scan template/profile id; omit to use web-baseline"),
-			"node_placement": map[string]any{"type": "string", "enum": []string{"local_only", "local_first", "auto"},
-				"description": "where to run: local built-in node (default), local first, or any online node; pinned placement is not available to the agent"},
+			"node_placement": map[string]any{"type": "string", "enum": []string{"local_only", "local_first", "auto", "remote_optimized"},
+				"description": "where to run: local built-in node (default), local first, any online node, or capacity-balanced remote nodes with local fallback; pinned placement is not available to the agent"},
 			"allow_remote_overflow": map[string]any{"type": "boolean",
 				"description": "only for local_first: allow overflow to remote nodes when the local node is busy/offline"},
 			"wait_seconds": intp("optional 0-300: wait this long for a terminal status before returning (polling); 0 returns after starting"),
@@ -183,9 +183,9 @@ func (t *ToolSet) createScanJobTool() actool.CoreTool {
 				placement = scan.NodePlacementLocalOnly
 			}
 			switch placement {
-			case scan.NodePlacementLocalOnly, scan.NodePlacementLocalFirst, scan.NodePlacementAuto:
+			case scan.NodePlacementLocalOnly, scan.NodePlacementLocalFirst, scan.NodePlacementAuto, scan.NodePlacementRemoteOptimized:
 			default:
-				return actool.Errorf("node_placement must be local_only, local_first or auto; pinned placement is not available to the agent"), nil
+				return actool.Errorf("node_placement must be local_only, local_first, auto or remote_optimized; pinned placement is not available to the agent"), nil
 			}
 			if a.AllowRemoteOverflow && placement != scan.NodePlacementLocalFirst {
 				return actool.Errorf("allow_remote_overflow is only valid with local_first placement"), nil

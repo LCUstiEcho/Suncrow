@@ -4368,11 +4368,21 @@ export type ScanJobStatus =
 
 export type ScanWorkItemStatus = "pending" | "leased" | "running" | "succeeded" | "failed" | "expired" | "cancelled";
 
-export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "pinned";
+export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "remote_optimized" | "pinned";
 export type ScanTargetSource = "manual" | "asset_library" | "fofa" | "scopesentry" | "ai";
 export type ScanNodeKind = "local" | "remote";
 export type ScanNodeDesiredState = "active" | "draining" | "maintenance" | "disabled";
 export type ScanNodeStatus = "unknown" | "online" | "degraded" | "offline";
+
+export interface ScanJobNodeUsage {
+  node_id: number;
+  node_name: string;
+  node_kind: ScanNodeKind;
+  runs: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+}
 
 export interface ScanJob {
   id: number;
@@ -5435,6 +5445,14 @@ export interface ScanNode {
   created_at: string;
   health?: ScanNodeHealth;
   last_command?: ScanNodeCommand;
+  workload?: ScanNodeWorkload;
+}
+
+export interface ScanNodeWorkload {
+  active_work_items: number;
+  running: number;
+  leased: number;
+  active_jobs: number;
 }
 
 export interface ScanNodeAutoUpgrade {
