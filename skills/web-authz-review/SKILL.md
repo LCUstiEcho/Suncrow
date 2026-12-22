@@ -6,8 +6,9 @@ description: >
   paths, and business-logic limits. Proves a boundary with a second account or role and harmless canaries
   only. Use when asked to audit a web app's authorization model, test IDOR / BFLA / mass assignment on your
   own or permitted target, or review session and upload handling. Not for browser automation mechanics
-  (use playwright-cli), not for protocol-level REST / GraphQL testing (use api-security), not for source
-  review (use codeaudit); never for targets without written authorization.
+  (use playwright-cli), not for protocol-level REST / GraphQL testing (use api-security), not for deep
+  SSRF or proxy/cache protocol review (use web-ssrf-review / web-edge-review), not for source review
+  (use codeaudit); never for targets without written authorization.
 ---
 
 # Web 授权评审（authorization-first web review）
@@ -20,6 +21,9 @@ description: >
 
 - `playwright-cli`：浏览器自动化操作层（页面操作、storage state、请求拦截、tracing）。本 skill 定义「测什么、怎么证明」，需要驱动浏览器时用 `playwright-cli` 执行；两者可同时安装。
 - `api-security`：REST / GraphQL / WebSocket / SOAP 的协议层测试（令牌、GraphQL、限流、数据过度暴露）。本 skill 聚焦 Web 应用的授权模型、会话、浏览器端与业务逻辑；纯接口协议的情形交给 `api-security`，不在这里重复展开。
+- `web-edge-review`：请求走私、重复参数解析差异、缓存投毒 / 欺骗与代理 / Host 转发头信任。本 skill 只做浏览器侧缓存与 Host 相关的浅层观察；边缘协议与缓存边界交给它。
+- `web-file-access-review`：服务端文件系统访问（路径遍历、LFI / RFI、模板 / 视图按路径选择、静态服务、归档解压等）。`WEB-UP5` 只保留入口级下载路径穿越检查；需要验证解码、规范化、包含、静态服务或解压边界时交给它。
+- `web-ssrf-review`：服务端 URL 抓取与出站请求安全。`WEB-IN6` 只保留一条入口级检查；需要验证 scheme、解析、重定向、DNS 与 egress 控制时交给它。
 - `codeaudit`：白盒源码审计。没有源码时走本 skill 的黑盒 / 灰盒流程；有源码时可用 `codeaudit` 定位根因，再回到本 skill 用无害 canary 证明影响。
 - Suncrow 环境：发现的普通 Web 安全 finding 交回 `vuln-triage` 研判、`pentest-report` 出报告；本 skill 只提供证据与方法，不写 finding 状态、不调用写接口。
 
