@@ -490,7 +490,7 @@ var controlPlaneRetryInterval = 5 * time.Second
 // first EOF would burn a restart and discard a freshly leased work item.
 func (c *nodeClient) awaitControlPlane(ctx context.Context) error {
 	deadline := time.Now().Add(controlPlaneStartupTimeout)
-	for {
+	for attempt := 1; ; attempt++ {
 		err := c.heartbeat(ctx)
 		if err == nil {
 			return nil
@@ -499,6 +499,14 @@ func (c *nodeClient) awaitControlPlane(ctx context.Context) error {
 			return err
 		}
 		log.Printf("[scan-node] waiting for control plane: %v", err)
+		// A persisted endpoint from an earlier migration must not wedge
+		// startup after the operator re-points the container at a reachable
+		// control plane: the heartbeat loop's fallback never runs when the
+		// process exits on the startup timeout, so Docker would keep
+		// restarting the node against the same dead persisted URL.
+		if attempt%controlPlaneFallbackAfter == 0 {
+			c.tryFallbackControlPlane(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

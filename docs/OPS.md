@@ -335,6 +335,11 @@ healthy and persists the fallback, so an HTTPS/DNS/certificate failure does not
 leave the node in a permanent retry loop. If the panel later re-advertises the
 new URL and its probe succeeds, the node migrates again automatically.
 
+The same six-failure fallback probe runs during startup while the node is
+waiting for the control plane, so a stale persisted endpoint cannot keep
+restarting the container against a dead address once
+`SUNCROW_SCAN_CONTROL_PLANE` points at a reachable control plane.
+
 Rollback is the same operation in reverse: point `SUNCROW_SCAN_PUBLIC_URL` back
 at the old reachable URL. If a node is stranded, set
 `SUNCROW_SCAN_CONTROL_PLANE_FORCE=1` (and the desired
