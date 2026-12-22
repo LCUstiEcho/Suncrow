@@ -14,9 +14,13 @@ export function updateQuery(values: Record<string, string | null>, mode: "push" 
   window.dispatchEvent(new Event(NAVIGATION_EVENT));
 }
 
+export function queryValueAccepted(value: string, fallback: string, allowed?: readonly string[]) {
+  return !allowed || value === fallback || allowed.includes(value);
+}
+
 export function readQuery(search: string, key: string, fallback: string, allowed?: readonly string[]) {
   const value = new URLSearchParams(search).get(key);
-  return value !== null && (!allowed || allowed.includes(value)) ? value : fallback;
+  return value !== null && queryValueAccepted(value, fallback, allowed) ? value : fallback;
 }
 
 export type OwnerScopeKind = "all" | "unassigned" | "company";
