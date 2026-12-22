@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source srcset="docs/assets/readme-banner.webp" type="image/webp">
-    <img src="docs/assets/readme-banner.png" alt="Suncrow — evidence-backed autonomous pentesting, from external surface to intranet and cloud." width="1280" height="320">
+    <img src="docs/assets/readme-banner.png" alt="Suncrow — evidence-backed autonomous pentesting, from external surface to intranet and cloud." width="1280">
   </picture>
 </p>
 
