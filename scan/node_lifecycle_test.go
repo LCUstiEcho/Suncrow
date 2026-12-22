@@ -78,6 +78,76 @@ func TestEvaluateNodeHealthStopsAtCriticalPressure(t *testing.T) {
 	}
 }
 
+func TestEvaluateNodeHealthAutoModeDerivesFromHardware(t *testing.T) {
+	caps := func(load string) json.RawMessage {
+		return json.RawMessage(`{
+			"max_concurrency": 1,
+			"concurrency_mode": "auto",
+			"hardware": {
+				"cpu_cores": 4,
+				"load_1": ` + load + `,
+				"mem_total_bytes": 4067987456,
+				"mem_available_bytes": 3286863872,
+				"disk_total_bytes": 84053143552,
+				"disk_free_bytes": 47909752832,
+				"interfaces": [{"name":"eth0","state":"up","addresses":["172.17.0.2/16"]}]
+			}
+		}`)
+	}
+
+	node := &Node{Kind: NodeKindRemote, MaxConcurrency: 1, Capabilities: caps("0.2")}
+	health := EvaluateNodeHealth(node, "v1.0.0")
+	if health.ConcurrencyMode != ConcurrencyModeAuto {
+		t.Fatalf("concurrency mode = %q, want auto", health.ConcurrencyMode)
+	}
+	if health.ResourceState != ResourceStateOK {
+		t.Fatalf("resource state = %s, warnings %v", health.ResourceState, health.ResourceWarnings)
+	}
+	if health.ConfiguredConcurrency != 2 || health.EffectiveConcurrency != 2 {
+		t.Fatalf("configured/effective = %d/%d, want 2/2", health.ConfiguredConcurrency, health.EffectiveConcurrency)
+	}
+
+	node.Capabilities = caps("4.1")
+	health = EvaluateNodeHealth(node, "v1.0.0")
+	if health.ResourceState != ResourceStateWarning {
+		t.Fatalf("resource state = %s, want warning", health.ResourceState)
+	}
+	if health.ConfiguredConcurrency != 2 || health.EffectiveConcurrency != 1 {
+		t.Fatalf("configured/effective = %d/%d, want 2/1 under cpu pressure", health.ConfiguredConcurrency, health.EffectiveConcurrency)
+	}
+}
+
+func TestEvaluateNodeHealthFixedCeilingUsesEnvelope(t *testing.T) {
+	node := &Node{
+		Kind:           NodeKindRemote,
+		MaxConcurrency: 6,
+		Capabilities: json.RawMessage(`{
+			"max_concurrency": 6,
+			"concurrency_mode": "fixed",
+			"capacity_envelope": {"engine_cpus": 4, "engine_memory_bytes": 1073741824},
+			"hardware": {
+				"cpu_cores": 8,
+				"load_1": 0.1,
+				"mem_total_bytes": 17179869184,
+				"mem_available_bytes": 12884901888,
+				"disk_total_bytes": 107374182400,
+				"disk_free_bytes": 53687091200,
+				"interfaces": [{"name":"eth0","state":"up","addresses":["10.0.0.2/24"]}]
+			}
+		}`),
+	}
+	health := EvaluateNodeHealth(node, "v1.0.0")
+	if health.ResourceState != ResourceStateOK {
+		t.Fatalf("resource state = %s, warnings %v", health.ResourceState, health.ResourceWarnings)
+	}
+	if health.ConfiguredConcurrency != 6 {
+		t.Fatalf("configured concurrency = %d, want 6", health.ConfiguredConcurrency)
+	}
+	if health.EffectiveConcurrency != 4 {
+		t.Fatalf("effective concurrency = %d, want 4 (cpu envelope bound)", health.EffectiveConcurrency)
+	}
+}
+
 func TestEligibleEnginesFiltersByHardware(t *testing.T) {
 	node := &Node{
 		MaxConcurrency: 2,

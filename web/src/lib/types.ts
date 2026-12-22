@@ -5486,6 +5486,7 @@ export interface ScanNodeHealth {
   version_drift: boolean;
   expected_control_plane_url?: string;
   control_plane_drift: boolean;
+  concurrency_mode?: string;
   effective_concurrency: number;
   configured_concurrency: number;
   resource_state: ScanNodeResourceState;

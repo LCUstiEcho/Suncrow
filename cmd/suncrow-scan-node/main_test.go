@@ -323,24 +323,6 @@ func TestHeartbeatLoopToleratesTransientPanelStalls(t *testing.T) {
 	}
 }
 
-func TestAutoConcurrencyLeavesControlPlaneHeadroom(t *testing.T) {
-	cases := []struct {
-		cpus, memMiB, want int
-	}{
-		{2, 2048, 1},
-		{4, 7700, 1},
-		{4, 16384, 1},
-		{8, 7700, 1},
-		{8, 16384, 2},
-		{16, 32768, 2},
-	}
-	for _, tc := range cases {
-		if got := autoConcurrency(tc.cpus, tc.memMiB); got != tc.want {
-			t.Errorf("autoConcurrency(%d, %d) = %d, want %d", tc.cpus, tc.memMiB, got, tc.want)
-		}
-	}
-}
-
 func TestValidateControlPlaneAllowsPrivateHTTP(t *testing.T) {
 	t.Setenv("SUNCROW_SCAN_ALLOW_INSECURE_HTTP", "0")
 	cases := []struct {

@@ -1264,7 +1264,12 @@ function NodeCard({
 
         <div>
           <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>{t("Effective capacity")}</span>
+            <span className="flex items-center gap-1">
+              {t("Effective capacity")}
+              {health?.concurrency_mode === "auto" ? (
+                <span className="rounded border px-1 text-[9px] uppercase leading-4">{t("Auto")}</span>
+              ) : null}
+            </span>
             <span className="tabular-nums">
               {health?.effective_concurrency ?? maxConcurrency}/{health?.configured_concurrency ?? maxConcurrency}
             </span>

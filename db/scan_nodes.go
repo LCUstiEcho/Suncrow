@@ -512,7 +512,11 @@ FOR UPDATE`, tokenHash(registrationToken)).Scan(&tokenID, &nameHint, &labels, &m
 		return nil, "", errors.New("instance_id is required")
 	}
 	caps := rawJSONOrObject(req.Capabilities)
-	maxConcurrency := scan.ParseNodeCapabilities(caps).MaxConcurrency
+	parsedCaps := scan.ParseNodeCapabilities(caps)
+	maxConcurrency := parsedCaps.MaxConcurrency
+	if parsedCaps.ConcurrencyMode == scan.ConcurrencyModeAuto {
+		maxConcurrency = scan.AutoCapacity(parsedCaps.Hardware, parsedCaps.CapacityEnvelope, scan.NodeKindRemote)
+	}
 	if maxConcurrency <= 0 {
 		maxConcurrency = 1
 	}
@@ -591,8 +595,14 @@ SELECT instance_id, kind, token_revoked_at, deleted_at FROM scan_nodes WHERE id=
 		return nil, ErrScanNodeRevoked
 	}
 	reportedConcurrency := 0
-	if nodeKind == scan.NodeKindRemote {
-		reportedConcurrency = scan.ParseNodeCapabilities(rawJSONOrObject(req.Capabilities)).MaxConcurrency
+	parsedCaps := scan.ParseNodeCapabilities(rawJSONOrObject(req.Capabilities))
+	switch {
+	case parsedCaps.ConcurrencyMode == scan.ConcurrencyModeAuto:
+		reportedConcurrency = scan.AutoCapacity(parsedCaps.Hardware, parsedCaps.CapacityEnvelope, nodeKind)
+	case nodeKind == scan.NodeKindRemote || parsedCaps.ConcurrencyMode == scan.ConcurrencyModeFixed:
+		// Legacy remote nodes (no mode) and explicit operator values report
+		// the ceiling directly. Legacy local nodes keep their seeded value.
+		reportedConcurrency = parsedCaps.MaxConcurrency
 	}
 	if currentInstance != "" && req.InstanceID != "" && currentInstance != req.InstanceID {
 		status := req.Status
