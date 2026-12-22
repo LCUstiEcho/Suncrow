@@ -1,4 +1,7 @@
 {
+  "No exports in this view": "Nenhuma exportação nesta visualização",
+  "Try another status filter.": "Tente outro filtro de status.",
+  "Exports started from assets, companies or findings will appear here with their progress and download links.": "As exportações iniciadas em ativos, empresas ou vulnerabilidades aparecerão aqui com o progresso e os links de download.",
   "Single JSON file grouped by external, intranet and cloud planes": "Arquivo JSON único agrupado pelos planos externa, intranet e nuvem",
   "Asset export": "Exportação de ativos",
   "Asset export · {plane}": "Exportação de ativos · {plane}",

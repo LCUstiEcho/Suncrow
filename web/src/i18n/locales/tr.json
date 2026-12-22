@@ -1,4 +1,7 @@
 {
+  "No exports in this view": "Bu görünümde dışa aktarım yok",
+  "Try another status filter.": "Başka bir durum filtresi deneyin.",
+  "Exports started from assets, companies or findings will appear here with their progress and download links.": "Varlıklar, şirketler veya bulgulardan başlatılan dışa aktarımlar ilerlemeleri ve indirme bağlantılarıyla burada görünür.",
   "Single JSON file grouped by external, intranet and cloud planes": "Dış, iç ve bulut düzlemlerine göre gruplanmış tek JSON dosyası",
   "Asset export": "Varlık dışa aktarımı",
   "Asset export · {plane}": "Varlık dışa aktarımı · {plane}",

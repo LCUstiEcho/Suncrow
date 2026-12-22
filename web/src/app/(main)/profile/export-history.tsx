@@ -2,14 +2,15 @@
 
 import * as React from "react";
 
-import { DownloadIcon, LoaderCircleIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { DownloadIcon, InboxIcon, LoaderCircleIcon, RefreshCwIcon, XIcon } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { ExportJob } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { notifyExportJobsChanged, useExportJobs } from "@/providers/export-jobs-provider";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -44,6 +45,13 @@ export function ExportHistory() {
       return job.status === "succeeded" || job.status === "failed" || job.status === "cancelled";
     return true;
   });
+  const counts = {
+    all: jobs.length,
+    active: jobs.filter((job) => job.status === "queued" || job.status === "running").length,
+    finished: jobs.filter((job) => job.status === "succeeded" || job.status === "failed" || job.status === "cancelled")
+      .length,
+  };
+  const filteredEmpty = jobs.length > 0 && visible.length === 0;
 
   const act = async (job: ExportJob, action: "cancel" | "retry") => {
     setBusy(job.id);
@@ -59,35 +67,67 @@ export function ExportHistory() {
 
   return (
     <Card id="exports" className="min-w-0 scroll-mt-24">
-      <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
-        <div>
-          <CardTitle className="flex items-center gap-2">
-            <DownloadIcon className="size-4" /> {t("Export history")}
-          </CardTitle>
-          <CardDescription>{t("Exports run in the background and are kept for 7 days.")}</CardDescription>
+      <CardHeader>
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/[0.08] text-primary ring-1 ring-primary/10">
+            <DownloadIcon className="size-4" />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <CardTitle>{t("Export history")}</CardTitle>
+            <CardDescription className="text-xs">
+              {t("Exports run in the background and are kept for 7 days.")}
+            </CardDescription>
+          </div>
         </div>
-        <div className="flex items-center gap-1 rounded-lg border p-0.5">
-          {(["all", "active", "finished"] as const).map((value) => (
-            <Button
-              key={value}
-              size="xs"
-              variant={filter === value ? "secondary" : "ghost"}
-              className="h-7 px-2 text-xs"
-              onClick={() => setFilter(value)}
-            >
-              {t(value === "all" ? "All" : value === "active" ? "In progress" : "Finished")}
-            </Button>
-          ))}
-        </div>
+        {jobs.length > 0 && (
+          <CardAction>
+            <div className="flex items-center gap-0.5 rounded-lg bg-muted/55 p-0.5 ring-1 ring-border/70">
+              {(["all", "active", "finished"] as const).map((value) => (
+                <Button
+                  key={value}
+                  size="xs"
+                  variant="ghost"
+                  className={cn(
+                    "h-7 gap-1.5 rounded-md px-2.5 text-xs shadow-none",
+                    filter === value
+                      ? "bg-background text-foreground shadow-sm ring-1 ring-border/60 hover:bg-background"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setFilter(value)}
+                >
+                  {t(value === "all" ? "All" : value === "active" ? "In progress" : "Finished")}
+                  <span className="text-[10px] tabular-nums opacity-60">{counts[value]}</span>
+                </Button>
+              ))}
+            </div>
+          </CardAction>
+        )}
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent className="flex flex-col gap-2.5">
         {loading && jobs.length === 0 && (
-          <div className="flex items-center gap-2 py-5 text-muted-foreground text-xs">
-            <LoaderCircleIcon className="size-4 animate-spin" /> {t("Loading…")}
+          <div className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20">
+            <LoaderCircleIcon className="size-5 animate-spin text-primary" />
+            <span className="text-muted-foreground text-xs">{t("Loading…")}</span>
           </div>
         )}
         {!loading && visible.length === 0 && (
-          <p className="py-5 text-center text-muted-foreground text-sm">{t("No export records yet.")}</p>
+          <div className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-6 text-center">
+            <span className="flex size-10 items-center justify-center rounded-2xl bg-background text-muted-foreground ring-1 ring-border/70 shadow-xs">
+              <InboxIcon className="size-5" />
+            </span>
+            <div className="space-y-1">
+              <p className="font-medium text-sm">
+                {t(filteredEmpty ? "No exports in this view" : "No export records yet.")}
+              </p>
+              <p className="mx-auto max-w-sm text-muted-foreground text-xs leading-relaxed">
+                {t(
+                  filteredEmpty
+                    ? "Try another status filter."
+                    : "Exports started from assets, companies or findings will appear here with their progress and download links.",
+                )}
+              </p>
+            </div>
+          </div>
         )}
         {visible.map((job) => {
           const active = job.status === "queued" || job.status === "running";

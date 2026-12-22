@@ -1,4 +1,7 @@
 {
+  "No exports in this view": "Không có bản ghi xuất nào trong chế độ xem này",
+  "Try another status filter.": "Hãy thử bộ lọc trạng thái khác.",
+  "Exports started from assets, companies or findings will appear here with their progress and download links.": "Các tác vụ xuất bắt đầu từ tài sản, doanh nghiệp hoặc lỗ hổng sẽ hiển thị tại đây cùng tiến độ và liên kết tải xuống.",
   "Single JSON file grouped by external, intranet and cloud planes": "Một tệp JSON duy nhất được nhóm theo các mặt phẳng ngoài, nội bộ và đám mây",
   "Asset export": "Xuất tài sản",
   "Asset export · {plane}": "Xuất tài sản · {plane}",

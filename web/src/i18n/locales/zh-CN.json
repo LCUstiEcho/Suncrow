@@ -1,4 +1,7 @@
 {
+  "No exports in this view": "当前筛选下没有导出记录",
+  "Try another status filter.": "可以切换到其他状态查看。",
+  "Exports started from assets, companies or findings will appear here with their progress and download links.": "从资产、企业或漏洞页面发起的导出会显示在这里，可查看进度、下载结果。",
   "Single JSON file grouped by external, intranet and cloud planes": "单个 JSON 文件，按外网、内网、云三个平面分组",
   "Asset export": "资产导出",
   "Asset export · {plane}": "资产导出 · {plane}",
