@@ -1236,11 +1236,22 @@ func (r *riskVerificationReaper) sweep(ctx context.Context) {
 	if err != nil {
 		log.Printf("[risk-verify] expire POC: %v", err)
 	} else {
+		cancelledScanJobs := map[int64]bool{}
 		for _, ref := range expiredPOC {
-			if ref.ScanJobID > 0 {
-				if err := r.s.m.PG().Scans().CancelScanJob(ref.ScanJobID); err != nil && !errors.Is(err, db.ErrScanJobState) {
-					log.Printf("[risk-verify] cancel expired POC scan job %d: %v", ref.ScanJobID, err)
-				}
+			if ref.ScanJobID <= 0 || cancelledScanJobs[ref.ScanJobID] {
+				continue
+			}
+			active, countErr := store.CountActiveRiskValidationJobsForScanJob(ctx, ref.ScanJobID)
+			if countErr != nil {
+				log.Printf("[risk-verify] check expired POC scan job %d: %v", ref.ScanJobID, countErr)
+				continue
+			}
+			if active > 0 {
+				continue
+			}
+			cancelledScanJobs[ref.ScanJobID] = true
+			if err := r.s.m.PG().Scans().CancelScanJob(ref.ScanJobID); err != nil && !errors.Is(err, db.ErrScanJobState) {
+				log.Printf("[risk-verify] cancel expired POC scan job %d: %v", ref.ScanJobID, err)
 			}
 		}
 	}

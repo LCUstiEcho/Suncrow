@@ -1941,7 +1941,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             <div className="rounded-md border bg-muted/20 p-2.5 text-[11px] text-muted-foreground">
               {batchLevel === "poc"
                 ? t(
-                    "Each external match gets one isolated scan job using its CVE template. Internal and cloud assets are skipped. POC jobs are never created automatically.",
+                    "External matches for the same asset share one isolated scan job with their CVE templates. Internal and cloud assets are skipped. POC jobs are never created automatically.",
                   )
                 : t(
                     "The server derives checks and targets from each match's normalized verification plan. Clients cannot submit checks or targets.",
@@ -2016,7 +2016,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </div>
             <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-[11px] text-muted-foreground">
               {t(
-                "This creates an explicit scan-plane job with one CVE template. It queues behind the POC concurrency limit and only writes evidence after the job completes.",
+                "This queues the CVE template for an explicit scan-plane job on the authorized target; templates for the same asset share one job. It queues behind the POC concurrency limit and only writes evidence after the job completes.",
               )}
             </div>
             <label className="flex items-start gap-2 rounded-md border px-2.5 py-2">

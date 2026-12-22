@@ -26,6 +26,7 @@ const (
 	riskVerificationKindReadOnly = "read_only"
 	riskVerificationKindPOC      = "poc"
 	riskBatchMaxMatches          = 200
+	riskPOCMaxTemplatesPerJob    = 20
 )
 
 var (
@@ -537,19 +538,25 @@ func (s *Server) cancelRiskValidationJob(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid validation id")
 		return
 	}
-	current, err := pg.RiskCalendar().GetRiskValidationJob(r.Context(), id)
+	store := pg.RiskCalendar()
+	current, err := store.GetRiskValidationJob(r.Context(), id)
 	if err != nil {
 		riskWriteDBError(w, err)
 		return
 	}
-	job, err := pg.RiskCalendar().CancelRiskValidationJob(r.Context(), id)
+	job, err := store.CancelRiskValidationJob(r.Context(), id)
 	if err != nil {
 		riskWriteDBError(w, err)
 		return
 	}
 	if current.ScanJobID != nil && *current.ScanJobID > 0 {
-		if err := pg.Scans().CancelScanJob(*current.ScanJobID); err != nil && !errors.Is(err, db.ErrScanJobState) {
-			log.Printf("[risk-verify] cancel POC scan job %d: %v", *current.ScanJobID, err)
+		active, countErr := store.CountActiveRiskValidationJobsForScanJob(r.Context(), *current.ScanJobID)
+		if countErr != nil {
+			log.Printf("[risk-verify] check shared POC scan job %d: %v", *current.ScanJobID, countErr)
+		} else if active == 0 {
+			if err := pg.Scans().CancelScanJob(*current.ScanJobID); err != nil && !errors.Is(err, db.ErrScanJobState) {
+				log.Printf("[risk-verify] cancel POC scan job %d: %v", *current.ScanJobID, err)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, job)
@@ -615,6 +622,47 @@ func riskPOCDispatchFailureCode(code, message string) string {
 	return code
 }
 
+type riskPOCAuthDecision struct {
+	allowed bool
+	code    string
+	err     error
+}
+
+type riskPOCDispatchItem struct {
+	job      *db.RiskValidationJob
+	facts    db.RiskReviewFacts
+	template string
+}
+
+type riskPOCDispatchGroup struct {
+	key         string
+	companyID   int64
+	assetRefID  int64
+	scope       scan.Scope
+	items       []riskPOCDispatchItem
+	templates   []string
+	templateSet map[string]bool
+}
+
+func riskPOCGroupKey(companyID, assetRefID int64) string {
+	return fmt.Sprintf("%d:%d", companyID, assetRefID)
+}
+
+func riskPOCJobName(templates []string, asset string) string {
+	if len(templates) == 1 {
+		return fmt.Sprintf("风险 POC · %s · %s", templates[0], asset)
+	}
+	return fmt.Sprintf("风险 POC · %d 个 CVE · %s", len(templates), asset)
+}
+
+func (s *Server) failRiskValidationJobs(ctx context.Context, store *db.RiskCalendarStore, ids []int64, code, message string) {
+	for _, id := range ids {
+		if err := store.FailRiskValidationJob(ctx, id, code, message); err != nil {
+			log.Printf("[risk-verify] fail POC validation %d: %v", id, err)
+		}
+	}
+}
+
 func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewConfig) error {
 	if !cfg.pocEnabled {
 		return nil
@@ -628,7 +676,7 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 	if free <= 0 {
 		return nil
 	}
-	claimed, err := store.ClaimRiskValidationJobs(ctx, free)
+	claimed, err := store.ClaimRiskValidationJobsByGroup(ctx, free, riskPOCMaxTemplatesPerJob)
 	if err != nil {
 		return err
 	}
@@ -640,24 +688,40 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 		return err
 	}
 	profileID, profileOK := riskPOCProfileID(profiles)
+	if !profileOK {
+		for _, job := range claimed {
+			_ = store.FailRiskValidationJob(ctx, job.ID, "profile_unavailable", "risk-poc-verify profile is unavailable")
+		}
+		return nil
+	}
+
+	matchIDs := make([]int64, 0, len(claimed))
+	for _, job := range claimed {
+		matchIDs = append(matchIDs, job.MatchID)
+	}
+	factsList, factsErr := store.RiskReviewFacts(ctx, matchIDs)
+	factsByMatch := make(map[int64]db.RiskReviewFacts, len(factsList))
+	for _, facts := range factsList {
+		factsByMatch[facts.MatchID] = facts
+	}
+	templateIDs, _, indexReason := riskPOCTemplateIndex()
+	groups := make([]*riskPOCDispatchGroup, 0, free)
+	groupIndex := map[string]*riskPOCDispatchGroup{}
+	authCache := map[string]riskPOCAuthDecision{}
+
 	for _, job := range claimed {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !profileOK {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "profile_unavailable", "risk-poc-verify profile is unavailable")
+		if factsErr != nil {
+			_ = store.FailRiskValidationJob(ctx, job.ID, "authorization_check_failed", "matched risk facts could not be loaded before dispatch")
 			continue
 		}
-		factsList, err := store.RiskReviewFacts(ctx, []int64{job.MatchID})
-		if err != nil || len(factsList) == 0 {
-			code := "authorization_check_failed"
-			if err == nil {
-				code = "match_inactive"
-			}
-			_ = store.FailRiskValidationJob(ctx, job.ID, code, "matched risk is unavailable before dispatch")
+		facts, ok := factsByMatch[job.MatchID]
+		if !ok {
+			_ = store.FailRiskValidationJob(ctx, job.ID, "match_inactive", "matched risk is unavailable before dispatch")
 			continue
 		}
-		facts := factsList[0]
 		if !facts.Active || facts.TriageState == "ignored" || facts.TriageState == "closed" ||
 			facts.AssetRefID != job.AssetRefID || (job.CompanyID > 0 && facts.CompanyID != job.CompanyID) {
 			_ = store.FailRiskValidationJob(ctx, job.ID, "match_inactive", "matched risk changed before dispatch")
@@ -667,59 +731,101 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 			_ = store.FailRiskValidationJob(ctx, job.ID, "plane_unsupported", "POC validation only supports external assets")
 			continue
 		}
-		ids, _, indexReason := riskPOCTemplateIndex()
-		if indexReason != "" || !ids[strings.ToUpper(job.TemplateID)] {
-			code := "template_unavailable"
+		templateID := strings.ToUpper(strings.TrimSpace(job.TemplateID))
+		if indexReason != "" || !templateIDs[templateID] {
 			message := "the server template index no longer contains " + job.TemplateID
 			if indexReason != "" {
 				message = indexReason
 			}
-			_ = store.FailRiskValidationJob(ctx, job.ID, code, message)
+			_ = store.FailRiskValidationJob(ctx, job.ID, "template_unavailable", message)
 			continue
 		}
-		allowed, code, authErr := s.riskVerificationAuthorizationDecision(ctx, facts.CompanyID, facts)
-		if authErr != nil {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "authorization_check_failed", authErr.Error())
+		key := riskPOCGroupKey(facts.CompanyID, facts.AssetRefID)
+		auth, cached := authCache[key]
+		if !cached {
+			allowed, code, authErr := s.riskVerificationAuthorizationDecision(ctx, facts.CompanyID, facts)
+			auth = riskPOCAuthDecision{allowed: allowed, code: code, err: authErr}
+			authCache[key] = auth
+		}
+		if auth.err != nil {
+			_ = store.FailRiskValidationJob(ctx, job.ID, "authorization_check_failed", auth.err.Error())
 			continue
 		}
-		if !allowed {
-			_ = store.FailRiskValidationJob(ctx, job.ID, riskPOCDispatchFailureCode(code, ""), "authorization no longer allows POC dispatch")
+		if !auth.allowed {
+			_ = store.FailRiskValidationJob(ctx, job.ID, riskPOCDispatchFailureCode(auth.code, ""), "authorization no longer allows POC dispatch")
 			continue
 		}
-		scope, err := riskPOCScopeForFacts(facts)
-		if err != nil {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "target_unresolved", err.Error())
+		group := groupIndex[key]
+		if group == nil {
+			scope, scopeErr := riskPOCScopeForFacts(facts)
+			if scopeErr != nil {
+				_ = store.FailRiskValidationJob(ctx, job.ID, "target_unresolved", scopeErr.Error())
+				continue
+			}
+			group = &riskPOCDispatchGroup{
+				key: key, companyID: facts.CompanyID, assetRefID: facts.AssetRefID, scope: scope,
+				templateSet: map[string]bool{},
+			}
+			groupIndex[key] = group
+			groups = append(groups, group)
+		}
+		group.items = append(group.items, riskPOCDispatchItem{job: job, facts: facts, template: templateID})
+		if !group.templateSet[templateID] {
+			group.templateSet[templateID] = true
+			group.templates = append(group.templates, templateID)
+		}
+	}
+
+	for _, group := range groups {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if len(group.items) == 0 {
 			continue
 		}
-		scopeRaw, _ := json.Marshal(scope)
+		jobIDs := make([]int64, 0, len(group.items))
+		groupMatchIDs := make([]int64, 0, len(group.items))
+		items := make([]map[string]any, 0, len(group.items))
+		for _, item := range group.items {
+			jobIDs = append(jobIDs, item.job.ID)
+			groupMatchIDs = append(groupMatchIDs, item.job.MatchID)
+			items = append(items, map[string]any{
+				"match_id": item.job.MatchID, "validation_id": item.job.ID,
+				"cve_id": item.job.CVEID, "template_id": item.template,
+			})
+		}
+		first := group.items[0]
+		assetLabel := riskVerifyFirstNonEmpty(first.facts.DisplayName, first.facts.AssetURL, first.facts.AssetIP)
+		scopeRaw, _ := json.Marshal(group.scope)
 		refRaw, _ := json.Marshal(map[string]any{
-			"match_id": job.MatchID, "asset_ref_id": job.AssetRefID, "cve_id": job.CVEID,
+			"match_id": first.job.MatchID, "asset_ref_id": group.assetRefID, "cve_id": first.job.CVEID,
+			"match_ids": groupMatchIDs, "template_ids": group.templates,
 		})
 		optionsRaw, _ := json.Marshal(map[string]any{
 			"risk_poc": map[string]any{
-				"match_id": job.MatchID, "cve_id": job.CVEID, "template_id": job.TemplateID,
+				"cve_id": first.job.CVEID, "template_id": first.template,
+				"template_ids": group.templates, "match_ids": groupMatchIDs, "items": items,
 			},
 		})
-		name := fmt.Sprintf("风险 POC · %s · %s", job.CVEID, riskVerifyFirstNonEmpty(facts.DisplayName, facts.AssetURL, facts.AssetIP))
 		scanJob, err := s.m.PG().Scans().CreateScanJob(db.CreateScanJobReq{
-			CompanyID: facts.CompanyID, AssetPlane: scan.AssetPlaneExternal,
-			ProfileID: profileID, Name: name, TargetSource: scan.TargetSourceRiskMatch,
+			CompanyID: group.companyID, AssetPlane: scan.AssetPlaneExternal,
+			ProfileID: profileID, Name: riskPOCJobName(group.templates, assetLabel), TargetSource: scan.TargetSourceRiskMatch,
 			Scope: scopeRaw, TargetSourceRef: refRaw, Options: optionsRaw,
 			NodePlacement: scan.NodePlacementLocalOnly,
 		})
 		if err != nil {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "job_create_failed", err.Error())
+			s.failRiskValidationJobs(ctx, store, jobIDs, "job_create_failed", err.Error())
 			continue
 		}
-		if err := store.AttachScanJobToRiskValidation(ctx, job.ID, scanJob.ID, profileID); err != nil {
+		if err := store.AttachScanJobToRiskValidations(ctx, jobIDs, scanJob.ID, profileID); err != nil {
 			_ = s.m.PG().Scans().CancelScanJob(scanJob.ID)
-			_ = store.FailRiskValidationJob(ctx, job.ID, "job_create_failed", err.Error())
+			s.failRiskValidationJobs(ctx, store, jobIDs, "job_create_failed", err.Error())
 			continue
 		}
 		if _, err := s.m.PG().Scans().StartScanJob(scanJob.ID); err != nil {
 			_ = s.m.PG().Scans().CancelScanJob(scanJob.ID)
-			_ = store.FailRiskValidationJob(ctx, job.ID, riskPOCDispatchFailureCode("job_start_failed", err.Error()), err.Error())
-			log.Printf("[risk-verify] POC validation %d scan start failed: %v", job.ID, err)
+			s.failRiskValidationJobs(ctx, store, jobIDs, riskPOCDispatchFailureCode("job_start_failed", err.Error()), err.Error())
+			log.Printf("[risk-verify] POC validation scan start failed for %d validation(s): %v", len(jobIDs), err)
 		}
 	}
 	return nil

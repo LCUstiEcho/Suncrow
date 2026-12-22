@@ -321,18 +321,31 @@ func ensureScanSteps(tx *sql.Tx, job *scan.Job) error {
 	if job.TargetSource == scan.TargetSourceRiskMatch {
 		var options struct {
 			RiskPOC *struct {
-				CVEID      string `json:"cve_id"`
-				TemplateID string `json:"template_id"`
+				CVEID       string   `json:"cve_id"`
+				TemplateID  string   `json:"template_id"`
+				TemplateIDs []string `json:"template_ids"`
 			} `json:"risk_poc"`
 		}
 		_ = json.Unmarshal(job.Options, &options)
 		if options.RiskPOC != nil {
-			templateID := strings.TrimSpace(options.RiskPOC.TemplateID)
-			if templateID == "" {
-				templateID = strings.TrimSpace(options.RiskPOC.CVEID)
+			seen := map[string]bool{}
+			add := func(raw string) {
+				id := strings.ToUpper(strings.TrimSpace(raw))
+				if id == "" || seen[id] || len(riskTemplateIDs) >= 100 {
+					return
+				}
+				seen[id] = true
+				riskTemplateIDs = append(riskTemplateIDs, id)
 			}
-			if templateID != "" {
-				riskTemplateIDs = []string{templateID}
+			for _, id := range options.RiskPOC.TemplateIDs {
+				add(id)
+			}
+			if len(riskTemplateIDs) == 0 {
+				templateID := options.RiskPOC.TemplateID
+				if strings.TrimSpace(templateID) == "" {
+					templateID = options.RiskPOC.CVEID
+				}
+				add(templateID)
 			}
 		}
 	}

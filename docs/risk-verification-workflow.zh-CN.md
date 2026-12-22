@@ -52,6 +52,7 @@
 | R12 | 内置 `risk-poc-verify` profile 会出现在工作流页 | `scan_profiles` 没有 hidden 概念 | 建议接受它作为「POC 验证」内置工作流（人工也能用）；若不希望暴露，需加 hidden 列（迁移），列为开放问题 |
 | R13 | local 节点不可用时 `StartScanJob` 会报错 | `localNodeAvailable` 返回「local scan node is not registered/disabled」 | 派发失败落 `failed(scan_node_unavailable)`，不让 validation job 卡在 `queued`（§7.3） |
 | R14 | 扫描作业的 `asset_plane` 只有 `external` / `intranet` 两种取值（CHECK `ck_scan_jobs_asset_plane`）；风险匹配却含 `external` / `intranet` / `cloud` | 0036 迁移；`scan.ValidScanAssetPlane` | Phase B 的 L3 只开放 `plane='external'` 的匹配（与自动只读候选口径一致）；外网 POC 走扫描节点直连，不依赖代理节点；内网 / 云 POC 才需要 `network_scope` 与代理出口，本阶段批量返回 `skipped(plane_unsupported)`（§5.2、§7.2） |
+| R15 | 批量 POC 为每个 match 创建一个单 CVE `scan_job`，同一资产多个 CVE 会产生大量碎片任务 | `dispatchRiskValidationJobs` 逐 validation 行 `CreateScanJob`；`options.risk_poc` 只有单个模板 | 按 `(company_id, asset_ref_id)` 合并：每个 `scan_job` 最多承载 20 条 validation（模板去重），validation 行仍一 match 一行并共享 `scan_job_id`；`CountRunningRiskValidationJobs` 改按 distinct `scan_job_id` 计数，取消/过期仅在无同作业活动 validation 时取消扫描作业（§7.2、§7.3） |
 
 ## 3. 对象与状态
 
@@ -178,12 +179,13 @@ sweep:
 ### 7.2 作业形态
 
 - 新增内置 profile `risk-poc-verify`：单 stage `vulnerability` / nuclei / `input=http_url`；参数保守：`rate` 取节点默认或更低、`timeout 10`、`retry 1`、`severity` 全量。
-- 每作业参数注入：`scan_jobs.options.risk_poc = {match_id, cve_id, template_id}`；`ensureScanSteps` 仅对 `engine=nuclei` 的 stage 合并：
-  - `params.template_ids = [cve_id]`（新增节点参数 → CLI `-id`）
+- 分组合并：同一 `(company_id, asset_ref_id)` 的 queued validation 合并进一个 `scan_job`，每组最多 20 条（`riskPOCMaxTemplatesPerJob`，模板去重）；每次 sweep 最多为 `POC_MAX_CONCURRENT` 个组创建扫描作业。每个 validation 行仍保留自己的 `match_id / cve_id / template_id`，共享 `scan_job_id`，证据按各自模板独立回写（R15）。
+- 每作业参数注入：`scan_jobs.options.risk_poc = {cve_id, template_id, template_ids, match_ids, items}`（`cve_id/template_id` 保留首条兼容单条读取，`items` 列出每条 validation 的 `match_id / validation_id / cve_id / template_id`）；`ensureScanSteps` 仅对 `engine=nuclei` 的 stage 合并：
+  - `params.template_ids = [去重后的模板 id 列表]`（节点按 `-id` 逗号拼接）
   - `params.templates` 不显式给（沿用节点默认基线模板目录：`http/cves`、`http/cnvd`、`http/vulnerabilities` 等，配合 `-id` 过滤）
 - 节点改动：`cmd/suncrow-scan-node` 的 nuclei 参数组装支持 `template_ids → -id`（`splitTemplateList`，与 `templates` 同风格），并补单测。
 - Scope 只装一个目标：match 资产解析出的主机（与 `riskReviewHost` 同源）。有资产 URL 时用 `{urls:[asset_url]}`；没有资产 URL 时按资产 IP + 端口构造唯一 URL（端口未知按 80、`443/8443` 用 `https`），保证 `input=http_url` 的 stage 能生成工作项；写 `company_id`。
-- `asset_plane='external'`（R14）；`target_source='risk_match'`（迁移 `DROP CONSTRAINT IF EXISTS scan_jobs_target_source_check` 后重建，加入 `'risk_match'`，并加进 `scan.ValidTargetSource`）；`target_source_ref={match_id, asset_ref_id, cve_id}`。
+- `asset_plane='external'`（R14）；`target_source='risk_match'`（迁移 `DROP CONSTRAINT IF EXISTS scan_jobs_target_source_check` 后重建，加入 `'risk_match'`，并加进 `scan.ValidTargetSource`）；`target_source_ref={match_id, asset_ref_id, cve_id, match_ids, template_ids}`。
 - 节点放置沿用默认 `local_only`。
 - 同一 match 任意时刻最多 1 个活动 validation job（部分唯一索引）。
 
@@ -196,11 +198,11 @@ queued ──dispatch──▶ running ──job terminal──▶ completed | f
 deadline_at 到期 → failed(deadline_exceeded)
 ```
 
-- 派发（同一 reaper sweep）：`free = POC_MAX_CONCURRENT − COUNT(running validation jobs)`，取 `queued` 按 id 补满；逐个校验 match active、授权门禁（同 §5.2）、`risk_poc_enabled`、模板 id 仍在索引 → `CreateScanJob` + `StartScanJob` → 写回 `scan_job_id`。
+- 派发（同一 reaper sweep）：`free = POC_MAX_CONCURRENT − COUNT(DISTINCT scan_job_id)`；按 `(company_id, asset_ref_id)` 分组领取 queued validation（每组最多 20 条，组内按 id；该资产已有 running validation 或活动 validation 已绑定扫描作业时本轮跳过，保证同资产分批串行执行）；逐条校验 match active、授权门禁（同 §5.2）、`risk_poc_enabled`、模板 id 仍在索引 → 每组 `CreateScanJob` + 批量写回 `scan_job_id` + `StartScanJob`。组内预检失败的行单独 `failed`，不影响同组其他行。
 - `CreateScanJob` / `StartScanJob` 失败（含 local 节点不可用）→ `failed(scan_node_unavailable | job_create_failed)`，不留在 `queued`（R13）。
 - 回收：sweep 查活动 validation job 的 `scan_jobs.status`；终态则按 §7.4 判定，写 `result / confirmation_level / conclusion_note / error_code`，状态只从 `queued/running` 迁出（晚到的回调不会覆写终态）。
-- 取消：`POST` 取消 → `CancelRiskVerificationRequest` 同款语义：行置 `cancelled`，`CancelScanJob(scan_job_id)`；已终态的作业保持终态。
-- 截止：`deadline_at`（默认取 `riskReviewVerifyDefaultWindow` 30 分钟 + 宽限），到期由 sweep 置 `failed(deadline_exceeded)` 并取消 scan job。
+- 取消：`POST` 取消 → `CancelRiskVerificationRequest` 同款语义：行置 `cancelled`；仅当同一 `scan_job_id` 下已无 queued/running validation 时才 `CancelScanJob(scan_job_id)`，其余共享该作业的验证继续执行。
+- 截止：`deadline_at`（默认取 `riskReviewVerifyDefaultWindow` 30 分钟 + 宽限），到期由 sweep 置 `failed(deadline_exceeded)`；仅当共享 `scan_job_id` 下无其他活动 validation 时才取消 scan job。
 
 ### 7.4 结果判定（确定性，不交给模型）
 
@@ -216,6 +218,7 @@ deadline_at 到期 → failed(deadline_exceeded)
 
 - `scan_candidates` 跨 job 去重：重复候选仍有自己的 `job_id`（`duplicate_of` 指向规范行），按 `job_id` 查不会漏；`template_id` 是新列（R6）。
 - 只有「作业确实完整跑完」才能说 `not_reproduced`；其余一律 `inconclusive` 并带 `error_code`（R2）。
+- 同一 `scan_job` 承载多个模板时，若 job 为 `partial` 或任一 work item 失败，组内未命中行统一判 `inconclusive(job_partial)`，不把部分执行误报为 `not_reproduced`。
 - 判定只读数据，不改 `scan_candidates.state`（候选状态由扫描/复核侧自行管理）。
 
 ### 7.5 证据回写
