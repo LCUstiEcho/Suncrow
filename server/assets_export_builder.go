@@ -237,6 +237,17 @@ func (s *Server) buildAssetsExport(
 		return buf.Bytes(), assetExportFilename(aq, aq.typ, "json", now), "application/json; charset=utf-8", meta, nil
 	case "xlsx":
 		var sheets []assetXLSXSheet
+		companyName := ""
+		if aq.companyID > 0 {
+			company, err := s.companyStore().GetCompany(aq.companyID)
+			if err != nil {
+				return nil, "", "", meta, err
+			}
+			if company == nil {
+				return nil, "", "", meta, fmt.Errorf("company not found")
+			}
+			companyName = company.Name
+		}
 		switch {
 		case aq.typ != "":
 			sheets = []assetXLSXSheet{{Type: aq.typ, Sheet: assetXLSXSheetName(aq.typ)}}
@@ -258,9 +269,15 @@ func (s *Server) buildAssetsExport(
 		_ = f.SetSheetName("Sheet1", "Summary")
 		summary, _ := f.NewStreamWriter("Summary")
 		_ = summary.SetRow("A1", []any{"Suncrow asset export"})
-		_ = summary.SetRow("A2", []any{excelize.Cell{Value: "Field schema", StyleID: labelStyle}, assetExportFieldSchema})
-		_ = summary.SetRow("A3", []any{excelize.Cell{Value: "Scope", StyleID: labelStyle}, assetExportScopeName(aq)})
-		summaryRow := 5
+		summaryRow := 2
+		if aq.companyID > 0 {
+			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Company", StyleID: labelStyle}, companyName})
+			summaryRow++
+		}
+		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Field schema", StyleID: labelStyle}, assetExportFieldSchema})
+		summaryRow++
+		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Scope", StyleID: labelStyle}, assetExportScopeName(aq)})
+		summaryRow += 2
 		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
 			excelize.Cell{Value: "Asset type", StyleID: headerStyle},
 			excelize.Cell{Value: "Sheet", StyleID: headerStyle},

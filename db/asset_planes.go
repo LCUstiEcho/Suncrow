@@ -124,37 +124,37 @@ type AssetPlaneRelationStat struct {
 }
 
 type AssetPlaneItem struct {
-	RefID                int64          `json:"ref_id"`
-	Kind                 string         `json:"kind"`
-	Subtype              string         `json:"subtype,omitempty"`
-	Name                 string         `json:"name"`
-	Secondary            string         `json:"secondary,omitempty"`
-	Scope                string         `json:"scope,omitempty"`
-	Domain               string         `json:"domain,omitempty"`
-	JoinState            string         `json:"join_state,omitempty"`
-	Summary              string         `json:"summary,omitempty"`
-	Status               string         `json:"status"`
-	LastSeen             *time.Time     `json:"last_seen,omitempty"`
-	Freshness            string         `json:"freshness,omitempty"`
-	FacetA               string         `json:"facet_a,omitempty"`
-	FacetB               string         `json:"facet_b,omitempty"`
-	HasMissing           bool           `json:"has_missing"`
-	CriticalRoles        []string       `json:"critical_roles,omitempty"`
-	Services             []string       `json:"services,omitempty"`
-	Sources              []string       `json:"sources,omitempty"`
-	MissingFields        []string       `json:"missing_fields,omitempty"`
-	Tags                 []string       `json:"tags,omitempty"`
-	Attrs                map[string]any `json:"attrs,omitempty"`
+	RefID                int64           `json:"ref_id"`
+	Kind                 string          `json:"kind"`
+	Subtype              string          `json:"subtype,omitempty"`
+	Name                 string          `json:"name"`
+	Secondary            string          `json:"secondary,omitempty"`
+	Scope                string          `json:"scope,omitempty"`
+	Domain               string          `json:"domain,omitempty"`
+	JoinState            string          `json:"join_state,omitempty"`
+	Summary              string          `json:"summary,omitempty"`
+	Status               string          `json:"status"`
+	LastSeen             *time.Time      `json:"last_seen,omitempty"`
+	Freshness            string          `json:"freshness,omitempty"`
+	FacetA               string          `json:"facet_a,omitempty"`
+	FacetB               string          `json:"facet_b,omitempty"`
+	HasMissing           bool            `json:"has_missing"`
+	CriticalRoles        []string        `json:"critical_roles,omitempty"`
+	Services             []string        `json:"services,omitempty"`
+	Sources              []string        `json:"sources,omitempty"`
+	MissingFields        []string        `json:"missing_fields,omitempty"`
+	Tags                 []string        `json:"tags,omitempty"`
+	Attrs                map[string]any  `json:"attrs,omitempty"`
 	AttrsRaw             json.RawMessage `json:"-"`
-	ScreenshotArtifactID int64          `json:"screenshot_artifact_id,omitempty"`
-	ArchivedAt           *time.Time     `json:"archived_at,omitempty"`
-	ArchivedBy           string         `json:"archived_by,omitempty"`
-	ArchiveReason        string         `json:"archive_reason,omitempty"`
-	OwnerScopeID         *int64         `json:"owner_scope_id,omitempty"`
-	OwnerScopeKind       string         `json:"owner_scope_kind,omitempty"`
-	CompanyID            *int64         `json:"company_id,omitempty"`
-	CompanyName          string         `json:"company_name,omitempty"`
-	Unassigned           bool           `json:"unassigned,omitempty"`
+	ScreenshotArtifactID int64           `json:"screenshot_artifact_id,omitempty"`
+	ArchivedAt           *time.Time      `json:"archived_at,omitempty"`
+	ArchivedBy           string          `json:"archived_by,omitempty"`
+	ArchiveReason        string          `json:"archive_reason,omitempty"`
+	OwnerScopeID         *int64          `json:"owner_scope_id,omitempty"`
+	OwnerScopeKind       string          `json:"owner_scope_kind,omitempty"`
+	CompanyID            *int64          `json:"company_id,omitempty"`
+	CompanyName          string          `json:"company_name,omitempty"`
+	Unassigned           bool            `json:"unassigned,omitempty"`
 }
 
 type AssetPlaneFilter struct {

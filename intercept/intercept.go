@@ -1073,8 +1073,12 @@ func (i *Interceptor) SetRulesForTest(rules []db.InterceptRule) {
 	for _, n := range defaultEnabledTools {
 		tools[n] = true
 	}
+	var revision int64
+	if i.db != nil {
+		revision, _ = i.db.GetPolicyRevision()
+	}
 	i.mu.Lock()
-	i.cached, i.enabledTools = out, tools
+	i.cached, i.enabledTools, i.loadedRevision = out, tools, revision
 	i.mu.Unlock()
 }
 

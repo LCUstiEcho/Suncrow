@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -346,11 +347,21 @@ func TestAssetPlaneListTagAndExportHTTP(t *testing.T) {
 		t.Fatalf("csv export status=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
 	}
 	csvBody := rec.Body.String()
-	if !strings.Contains(csvBody, "ref_id,kind,name") || !strings.Contains(csvBody, "EXPORT-HOST") || !strings.Contains(csvBody, "Windows Server 2022") || !strings.Contains(csvBody, "export") {
-		t.Fatalf("csv export body = %s", csvBody)
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(csvBody, "\uFEFF")))
+	header, err := reader.Read()
+	if err != nil {
+		t.Fatalf("read csv header: %v body=%s", err, csvBody)
 	}
-	if strings.Contains(csvBody, "owner_scope_id") {
-		t.Fatalf("csv export leaked internal column: %s", csvBody)
+	columns := planeExportColumns()
+	wantHeader := make([]string, len(columns))
+	for i, column := range columns {
+		wantHeader[i] = column.Name
+	}
+	if !slices.Equal(header, wantHeader) {
+		t.Fatalf("csv export header = %v, want %v", header, wantHeader)
+	}
+	if !strings.Contains(csvBody, "EXPORT-HOST") || !strings.Contains(csvBody, "Windows Server 2022") || !strings.Contains(csvBody, "export") {
+		t.Fatalf("csv export body = %s", csvBody)
 	}
 	rec = call(exportBase("json"), s.exportAssetPlaneItems)
 	if rec.Code != http.StatusOK {
@@ -388,9 +399,8 @@ func TestAssetPlaneListTagAndExportHTTP(t *testing.T) {
 	if rec := call(fmt.Sprintf("/api/asset-planes/intranet/items/export?company_id=%d&format=xml", companyID), s.exportAssetPlaneItems); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad format status=%d", rec.Code)
 	}
-	if rec := call(fmt.Sprintf("/api/asset-planes/intranet/items/export?company_id=%d&type=aad_tenant&format=csv", companyID), s.exportAssetPlaneItems); rec.Code != http.StatusOK {
-		// CSV tolerates an unknown type as an empty filter result like the list endpoint.
-		t.Fatalf("cross-plane type csv status=%d", rec.Code)
+	if rec := call(fmt.Sprintf("/api/asset-planes/intranet/items/export?company_id=%d&type=aad_tenant&format=csv", companyID), s.exportAssetPlaneItems); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_type") {
+		t.Fatalf("cross-plane type csv status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := call(fmt.Sprintf("/api/asset-planes/intranet/items/export?company_id=%d&type=aad_tenant&format=xlsx", companyID), s.exportAssetPlaneItems); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_type") {
 		t.Fatalf("cross-plane type xlsx status=%d body=%s", rec.Code, rec.Body.String())
