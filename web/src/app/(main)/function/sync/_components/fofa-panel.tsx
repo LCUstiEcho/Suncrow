@@ -5,8 +5,6 @@ import * as React from "react";
 import {
   Building2Icon,
   CheckCircle2Icon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   Clock3Icon,
   CopyIcon,
   DatabaseIcon,
@@ -31,6 +29,7 @@ import {
 import { toast } from "sonner";
 
 import { scopeFromLines } from "@/app/(main)/scan/_components/scan-shared";
+import { DEFAULT_TABLE_PAGE_SIZE, TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,6 +57,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type {
@@ -78,7 +78,6 @@ import { useActiveCompanyID } from "@/stores/company/company-store";
 
 const DEFAULT_FIELDS =
   "host,ip,port,protocol,domain,title,server,icp,link,icon_hash,jarm,cname,country,province,city,os";
-const RUN_ITEMS_PAGE = 100;
 const SYNC_MAX_ROWS = 5000;
 const FIELD_OPTIONS = [
   "host",
@@ -128,7 +127,8 @@ export function FofaPanel() {
   const [run, setRun] = React.useState<AssetSourceRun | null>(null);
   const [items, setItems] = React.useState<AssetSourceRunItem[]>([]);
   const [itemsTotal, setItemsTotal] = React.useState(0);
-  const [itemOffset, setItemOffset] = React.useState(0);
+  const [previewPage, setPreviewPage] = React.useState(1);
+  const [previewPageSize, setPreviewPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [authAction, setAuthAction] = React.useState<null | "sync" | "import-selected" | "import-all">(null);
   const [authChecked, setAuthChecked] = React.useState(false);
@@ -191,6 +191,7 @@ export function FofaPanel() {
     () => (onlyUnimported ? items.filter((item) => !item.imported) : items),
     [items, onlyUnimported],
   );
+  const historyPagination = useClientPagination(runs, companyId);
   const fieldTokens = React.useMemo(
     () =>
       fields
@@ -210,28 +211,29 @@ export function FofaPanel() {
     });
   };
 
-  const loadRun = React.useCallback(async (runID: number, offset = 0) => {
-    const [runResult, itemResult] = await Promise.all([
-      api.fofaRun(runID),
-      api.fofaRunItems(runID, RUN_ITEMS_PAGE, offset),
-    ]);
+  const loadRun = React.useCallback(async (runID: number, page = 1, size = DEFAULT_TABLE_PAGE_SIZE) => {
+    const offset = (page - 1) * size;
+    const [runResult, itemResult] = await Promise.all([api.fofaRun(runID), api.fofaRunItems(runID, size, offset)]);
     setRun(runResult.run);
     setItems(itemResult.items ?? []);
     setItemsTotal(itemResult.total ?? 0);
-    setItemOffset(offset);
+    setPreviewPage(page);
+    setPreviewPageSize(size);
     setSelected(new Set());
     setAuthAction(null);
     setAuthChecked(false);
     setImportResult(null);
   }, []);
 
-  const loadItems = async (runID: number, offset: number) => {
+  const loadItems = async (runID: number, page: number, size: number) => {
     setBusy("preview");
     try {
-      const itemResult = await api.fofaRunItems(runID, RUN_ITEMS_PAGE, offset);
+      const itemResult = await api.fofaRunItems(runID, size, (page - 1) * size);
       setItems(itemResult.items ?? []);
       setItemsTotal(itemResult.total ?? 0);
-      setItemOffset(offset);
+      setPreviewPage(page);
+      setPreviewPageSize(size);
+      setSelected(new Set());
     } catch (e) {
       toast.error(t("Failed to load FOFA run: {error}", { error: (e as Error).message }));
     } finally {
@@ -243,7 +245,8 @@ export function FofaPanel() {
     setRun(null);
     setItems([]);
     setItemsTotal(0);
-    setItemOffset(0);
+    setPreviewPage(1);
+    setPreviewPageSize(DEFAULT_TABLE_PAGE_SIZE);
     setSelected(new Set());
     setImportResult(null);
     setSyncSummary(null);
@@ -331,7 +334,8 @@ export function FofaPanel() {
       setRun(r.run);
       setItems(r.items ?? []);
       setItemsTotal(r.stored ?? r.items?.length ?? 0);
-      setItemOffset(0);
+      setPreviewPage(1);
+      setPreviewPageSize(DEFAULT_TABLE_PAGE_SIZE);
       setEffectiveFields(r.fields ?? []);
       setDroppedFields(r.dropped_fields ?? []);
       toast.success(t("FOFA returned {count} rows (total {total})", { count: r.items?.length ?? 0, total: r.total }));
@@ -374,7 +378,8 @@ export function FofaPanel() {
       setRun(r.run);
       setItems(r.items ?? []);
       setItemsTotal(r.stored ?? r.items?.length ?? 0);
-      setItemOffset(0);
+      setPreviewPage(1);
+      setPreviewPageSize(DEFAULT_TABLE_PAGE_SIZE);
       setEffectiveFields(r.fields ?? []);
       setDroppedFields(r.dropped_fields ?? []);
       setSyncSummary({
@@ -516,7 +521,7 @@ export function FofaPanel() {
   const previewRun = async (runID: number) => {
     setBusy("preview");
     try {
-      await loadRun(runID);
+      await loadRun(runID, 1, previewPageSize);
     } catch (e) {
       toast.error(t("Failed to load FOFA run: {error}", { error: (e as Error).message }));
     } finally {
@@ -537,7 +542,7 @@ export function FofaPanel() {
         external_ids: externalIDs,
         confirm_authorized: true,
       });
-      await loadRun(run.id);
+      await loadRun(run.id, previewPage, previewPageSize);
       setImportResult(result);
       toast.success(
         t("Imported {imported} FOFA rows into {company}", { imported: result.imported, company: company?.name ?? "" }),
@@ -560,7 +565,7 @@ export function FofaPanel() {
         external_ids: [],
         confirm_authorized: true,
       });
-      await loadRun(run.id);
+      await loadRun(run.id, previewPage, previewPageSize);
       setImportResult(result);
       toast.success(
         t("Imported {imported} FOFA rows into {company}", { imported: result.imported, company: company?.name ?? "" }),
@@ -1087,96 +1092,81 @@ export function FofaPanel() {
                       variant={onlyUnimported ? "secondary" : "outline"}
                       size="sm"
                       className="h-7"
-                      onClick={() => setOnlyUnimported((value) => !value)}
+                      onClick={() => {
+                        setOnlyUnimported((value) => !value);
+                        setSelected(new Set());
+                      }}
                     >
                       <FilterIcon className="size-3.5" /> {t("Only unimported")}
                     </Button>
                     <Button variant="outline" size="sm" className="h-7" onClick={() => void copyVisibleHosts()}>
                       <CopyIcon className="size-3.5" /> {t("Copy hosts")}
                     </Button>
-                    <span className="text-muted-foreground">
-                      {itemsTotal > 0
-                        ? t("Showing {from}-{to} of {total}", {
-                            from: visibleItems.length === 0 ? 0 : itemOffset + 1,
-                            to: itemOffset + visibleItems.length,
-                            total: itemsTotal,
-                          })
-                        : t("No rows")}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={itemOffset === 0 || busy === "preview"}
-                      onClick={() => void loadItems(run.id, Math.max(0, itemOffset - RUN_ITEMS_PAGE))}
-                    >
-                      <ChevronLeftIcon className="size-4" /> {t("Previous")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={itemOffset + RUN_ITEMS_PAGE >= itemsTotal || busy === "preview"}
-                      onClick={() => void loadItems(run.id, itemOffset + RUN_ITEMS_PAGE)}
-                    >
-                      {t("Next")} <ChevronRightIcon className="size-4" />
-                    </Button>
                   </div>
                 </div>
-                <div className="max-h-[46vh] overflow-auto rounded-md border [&_th]:bg-background [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-8">
-                          <Checkbox
-                            checked={selectableItems.length > 0 && selected.size === selectableItems.length}
-                            onCheckedChange={selectAll}
-                            disabled={selectableItems.length === 0}
-                            aria-label={t("Select all")}
-                          />
-                        </TableHead>
-                        <TableHead>{t("Host")}</TableHead>
-                        <TableHead>{t("IP")}</TableHead>
-                        <TableHead>{t("Port")}</TableHead>
-                        <TableHead>{t("Protocol")}</TableHead>
-                        <TableHead>{t("Title")}</TableHead>
-                        <TableHead>{t("Server")}</TableHead>
-                        <TableHead>{t("Indexed at")}</TableHead>
-                        <TableHead>{t("Imported")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {visibleItems.map((item) => (
-                        <TableRow key={item.id}>
-                          <TableCell>
+                <div className="overflow-hidden rounded-md border">
+                  <div className="scrollbar-soft max-h-[46vh] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                    <Table>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
+                        <TableRow>
+                          <TableHead className="w-8">
                             <Checkbox
-                              checked={item.imported || selected.has(item.external_id)}
-                              onCheckedChange={() => {
-                                if (!item.imported) toggleSelected(item.external_id);
-                              }}
-                              disabled={item.imported}
-                              title={item.imported ? t("Already imported") : undefined}
-                              aria-label={t("Select row")}
+                              checked={selectableItems.length > 0 && selected.size === selectableItems.length}
+                              onCheckedChange={selectAll}
+                              disabled={selectableItems.length === 0}
+                              aria-label={t("Select all")}
                             />
-                          </TableCell>
-                          <TableCell className="max-w-72 truncate font-mono text-xs">
-                            {item.host || item.domain || item.ip}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs">{item.ip}</TableCell>
-                          <TableCell className="tabular-nums text-xs">{item.port ?? ""}</TableCell>
-                          <TableCell className="text-xs">{item.protocol}</TableCell>
-                          <TableCell className="max-w-64 truncate text-xs">{item.title}</TableCell>
-                          <TableCell className="text-xs">{item.server}</TableCell>
-                          <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
-                            {formatTime(item.observed_at)}
-                          </TableCell>
-                          <TableCell>
-                            {item.imported ? <Badge variant="secondary">{t("Imported")}</Badge> : null}
-                          </TableCell>
+                          </TableHead>
+                          <TableHead>{t("Host")}</TableHead>
+                          <TableHead>{t("IP")}</TableHead>
+                          <TableHead>{t("Port")}</TableHead>
+                          <TableHead>{t("Protocol")}</TableHead>
+                          <TableHead>{t("Title")}</TableHead>
+                          <TableHead>{t("Server")}</TableHead>
+                          <TableHead>{t("Indexed at")}</TableHead>
+                          <TableHead>{t("Imported")}</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {visibleItems.map((item) => (
+                          <TableRow key={item.id}>
+                            <TableCell>
+                              <Checkbox
+                                checked={item.imported || selected.has(item.external_id)}
+                                onCheckedChange={() => {
+                                  if (!item.imported) toggleSelected(item.external_id);
+                                }}
+                                disabled={item.imported}
+                                title={item.imported ? t("Already imported") : undefined}
+                                aria-label={t("Select row")}
+                              />
+                            </TableCell>
+                            <TableCell className="max-w-72 truncate font-mono text-xs">
+                              {item.host || item.domain || item.ip}
+                            </TableCell>
+                            <TableCell className="font-mono text-xs">{item.ip}</TableCell>
+                            <TableCell className="tabular-nums text-xs">{item.port ?? ""}</TableCell>
+                            <TableCell className="text-xs">{item.protocol}</TableCell>
+                            <TableCell className="max-w-64 truncate text-xs">{item.title}</TableCell>
+                            <TableCell className="text-xs">{item.server}</TableCell>
+                            <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
+                              {formatTime(item.observed_at)}
+                            </TableCell>
+                            <TableCell>
+                              {item.imported ? <Badge variant="secondary">{t("Imported")}</Badge> : null}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    page={previewPage}
+                    pageSize={previewPageSize}
+                    total={itemsTotal}
+                    onPageChange={(nextPage) => void loadItems(run.id, nextPage, previewPageSize)}
+                    onPageSizeChange={(nextSize) => void loadItems(run.id, 1, nextSize)}
+                  />
                 </div>
                 {importResult && (
                   <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 px-3 py-2">
@@ -1269,70 +1259,79 @@ export function FofaPanel() {
               </Button>
             </div>
           </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Run")}</TableHead>
-                  <TableHead>{t("Query")}</TableHead>
-                  <TableHead>{t("Status")}</TableHead>
-                  <TableHead>{t("Returned")}</TableHead>
-                  <TableHead>{t("Imported")}</TableHead>
-                  <TableHead>{t("Quota")}</TableHead>
-                  <TableHead>{t("Started")}</TableHead>
-                  <TableHead>{t("Actions")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {runs.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="font-mono text-xs">#{r.id}</TableCell>
-                    <TableCell className="max-w-96 truncate font-mono text-xs">{r.query}</TableCell>
-                    <TableCell>
-                      <Badge variant={r.status === "failed" ? "destructive" : "outline"}>{r.status}</Badge>
-                    </TableCell>
-                    <TableCell className="tabular-nums text-xs">{r.returned_count}</TableCell>
-                    <TableCell className="tabular-nums text-xs">{r.imported_count}</TableCell>
-                    <TableCell className="text-xs">
-                      <div className="tabular-nums">{r.consumed_fpoint}</div>
-                      {(r.api_query_count > 0 || r.cached_page_count > 0) && (
-                        <div className="text-[10px] text-muted-foreground">
-                          {t("API {api} · cache {cached}", {
-                            api: r.api_query_count,
-                            cached: r.cached_page_count,
-                          })}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
-                      {formatTime(r.started_at)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void previewRun(r.id)}
-                          disabled={busy === "preview"}
-                        >
-                          <HistoryIcon className="size-3.5" /> {t("Preview")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="text-muted-foreground hover:text-destructive"
-                          onClick={() => setDeleteRunTarget(r)}
-                          disabled={historyBusy}
-                          aria-label={t("Delete run #{id}", { id: r.id })}
-                        >
-                          <Trash2Icon className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
+          <CardContent className="p-0">
+            <div className="scrollbar-soft max-h-[420px] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-card">
+                  <TableRow>
+                    <TableHead>{t("Run")}</TableHead>
+                    <TableHead>{t("Query")}</TableHead>
+                    <TableHead>{t("Status")}</TableHead>
+                    <TableHead>{t("Returned")}</TableHead>
+                    <TableHead>{t("Imported")}</TableHead>
+                    <TableHead>{t("Quota")}</TableHead>
+                    <TableHead>{t("Started")}</TableHead>
+                    <TableHead>{t("Actions")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {historyPagination.pageItems.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="font-mono text-xs">#{r.id}</TableCell>
+                      <TableCell className="max-w-96 truncate font-mono text-xs">{r.query}</TableCell>
+                      <TableCell>
+                        <Badge variant={r.status === "failed" ? "destructive" : "outline"}>{r.status}</Badge>
+                      </TableCell>
+                      <TableCell className="tabular-nums text-xs">{r.returned_count}</TableCell>
+                      <TableCell className="tabular-nums text-xs">{r.imported_count}</TableCell>
+                      <TableCell className="text-xs">
+                        <div className="tabular-nums">{r.consumed_fpoint}</div>
+                        {(r.api_query_count > 0 || r.cached_page_count > 0) && (
+                          <div className="text-[10px] text-muted-foreground">
+                            {t("API {api} · cache {cached}", {
+                              api: r.api_query_count,
+                              cached: r.cached_page_count,
+                            })}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
+                        {formatTime(r.started_at)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void previewRun(r.id)}
+                            disabled={busy === "preview"}
+                          >
+                            <HistoryIcon className="size-3.5" /> {t("Preview")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="text-muted-foreground hover:text-destructive"
+                            onClick={() => setDeleteRunTarget(r)}
+                            disabled={historyBusy}
+                            aria-label={t("Delete run #{id}", { id: r.id })}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <TablePagination
+              page={historyPagination.page}
+              pageSize={historyPagination.pageSize}
+              total={historyPagination.total}
+              onPageChange={historyPagination.setPage}
+              onPageSizeChange={historyPagination.onPageSizeChange}
+            />
           </CardContent>
         </Card>
       )}

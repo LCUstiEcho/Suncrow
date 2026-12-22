@@ -5,6 +5,7 @@ import * as React from "react";
 import { Building2Icon, Loader2Icon, PlugZapIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetSourceConfig, AssetSourceRunItem, Company } from "@/lib/types";
@@ -34,6 +36,7 @@ export function HunterPanel() {
   const [authorized, setAuthorized] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState<"save" | "test" | "search" | "import" | "">("");
+  const itemsPagination = useClientPagination(items, String(runID));
 
   const load = React.useCallback(async () => {
     try {
@@ -312,35 +315,45 @@ export function HunterPanel() {
             </Button>
           </CardHeader>
           <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Host")}</TableHead>
-                  <TableHead>{t("IP")}</TableHead>
-                  <TableHead>{t("Port")}</TableHead>
-                  <TableHead>{t("Title")}</TableHead>
-                  <TableHead>{t("Protocol")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="max-w-[240px] truncate font-mono text-xs">{item.host || "—"}</TableCell>
-                    <TableCell className="font-mono text-xs">{item.ip || "—"}</TableCell>
-                    <TableCell className="tabular-nums">{item.port ?? "—"}</TableCell>
-                    <TableCell className="max-w-[280px] truncate text-sm">{item.title || "—"}</TableCell>
-                    <TableCell className="text-xs">{item.protocol || "—"}</TableCell>
-                  </TableRow>
-                ))}
-                {items.length === 0 ? (
+            <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
-                      {t("No rows returned.")}
-                    </TableCell>
+                    <TableHead>{t("Host")}</TableHead>
+                    <TableHead>{t("IP")}</TableHead>
+                    <TableHead>{t("Port")}</TableHead>
+                    <TableHead>{t("Title")}</TableHead>
+                    <TableHead>{t("Protocol")}</TableHead>
                   </TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {itemsPagination.pageItems.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="max-w-[240px] truncate font-mono text-xs">{item.host || "—"}</TableCell>
+                      <TableCell className="font-mono text-xs">{item.ip || "—"}</TableCell>
+                      <TableCell className="tabular-nums">{item.port ?? "—"}</TableCell>
+                      <TableCell className="max-w-[280px] truncate text-sm">{item.title || "—"}</TableCell>
+                      <TableCell className="text-xs">{item.protocol || "—"}</TableCell>
+                    </TableRow>
+                  ))}
+                  {items.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                        {t("No rows returned.")}
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </TableBody>
+              </Table>
+            </div>
+            <TablePagination
+              page={itemsPagination.page}
+              pageSize={itemsPagination.pageSize}
+              total={itemsPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={itemsPagination.setPage}
+              onPageSizeChange={itemsPagination.onPageSizeChange}
+            />
           </CardContent>
         </Card>
       ) : null}

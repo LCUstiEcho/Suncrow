@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -28,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
@@ -63,6 +65,7 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
   const [entriesTarget, setEntriesTarget] = React.useState<ScanContentSource | null>(null);
   const [entries, setEntries] = React.useState<ScanContentSourceEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = React.useState(false);
+  const entriesPagination = useClientPagination(entries, entriesTarget ? String(entriesTarget.id) : "");
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -205,7 +208,7 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
   } else {
     entriesBody = (
       <table className="w-full text-left text-xs">
-        <thead className="sticky top-0 bg-muted/80 backdrop-blur">
+        <thead className="sticky top-0 z-10 bg-card">
           <tr className="text-[10px] text-muted-foreground uppercase tracking-wide">
             <th className="px-3 py-2 font-medium">{t("Name")}</th>
             <th className="px-3 py-2 font-medium">{t("Status")}</th>
@@ -215,7 +218,7 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
           </tr>
         </thead>
         <tbody>
-          {entries.map((entry) => (
+          {entriesPagination.pageItems.map((entry) => (
             <tr key={entry.id} className="border-t align-top">
               <td className="px-3 py-2">
                 <div className="flex items-center gap-1.5">
@@ -469,7 +472,17 @@ export function ContentSourcesPanel({ onImported }: { onImported: () => void | P
                 : null}
             </DialogDescription>
           </DialogHeader>
-          <div className="max-h-[60vh] overflow-y-auto rounded-lg border">{entriesBody}</div>
+          <div className="scrollbar-soft max-h-[60vh] overflow-y-auto rounded-lg border">{entriesBody}</div>
+          {entries.length > 0 && (
+            <TablePagination
+              page={entriesPagination.page}
+              pageSize={entriesPagination.pageSize}
+              total={entriesPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={entriesPagination.setPage}
+              onPageSizeChange={entriesPagination.onPageSizeChange}
+            />
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setEntriesTarget(null)}>
               {t("Close")}

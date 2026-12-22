@@ -40,6 +40,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { StatCard } from "@/components/stat-card";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -68,6 +69,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { ScanContent, ScanDiscoveryProvider, ScanEnginePack, ScanProfile } from "@/lib/types";
@@ -678,6 +680,7 @@ export default function ScanWorkflowsPage() {
   const [discoveryYAML, setDiscoveryYAML] = React.useState("");
   const [discoveryEnabled, setDiscoveryEnabled] = React.useState(false);
   const [discoveryBusy, setDiscoveryBusy] = React.useState(false);
+  const packsPagination = useClientPagination(packs, "");
 
   const load = React.useCallback(async () => {
     try {
@@ -872,65 +875,75 @@ export default function ScanWorkflowsPage() {
                   "Local runs can use an explicitly allowed unpinned image. Remote nodes only receive packs pinned by a sha256 digest.",
                 )}
               </p>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Engine")}</TableHead>
-                    <TableHead>{t("Version")}</TableHead>
-                    <TableHead>{t("Image")}</TableHead>
-                    <TableHead>{t("Digest")}</TableHead>
-                    <TableHead>{t("Scope")}</TableHead>
-                    <TableHead>{t("Enabled")}</TableHead>
-                    <TableHead>{t("Created")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {packs.map((pack) => (
-                    <TableRow key={pack.id}>
-                      <TableCell>
-                        <Badge variant="secondary" className="font-mono text-[10px]">
-                          {pack.engine}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{pack.version}</TableCell>
-                      <TableCell className="max-w-[260px] truncate font-mono text-[10px]" title={pack.image}>
-                        {pack.image}
-                      </TableCell>
-                      <TableCell>
-                        <DigestBadge digest={pack.image_digest} />
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "text-[10px]",
-                            PINNED_DIGEST.test(pack.image_digest)
-                              ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
-                              : "border-amber-500/30 text-amber-700 dark:text-amber-400",
-                          )}
-                        >
-                          {PINNED_DIGEST.test(pack.image_digest) ? t("All nodes") : t("Local only")}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={pack.enabled ? "default" : "secondary"} className="text-[10px]">
-                          {pack.enabled ? t("Enabled") : t("Disabled")}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <ScanTime value={pack.created_at} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!loading && packs.length === 0 && (
+              <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
-                        {t("No engine packs configured.")}
-                      </TableCell>
+                      <TableHead>{t("Engine")}</TableHead>
+                      <TableHead>{t("Version")}</TableHead>
+                      <TableHead>{t("Image")}</TableHead>
+                      <TableHead>{t("Digest")}</TableHead>
+                      <TableHead>{t("Scope")}</TableHead>
+                      <TableHead>{t("Enabled")}</TableHead>
+                      <TableHead>{t("Created")}</TableHead>
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {packsPagination.pageItems.map((pack) => (
+                      <TableRow key={pack.id}>
+                        <TableCell>
+                          <Badge variant="secondary" className="font-mono text-[10px]">
+                            {pack.engine}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{pack.version}</TableCell>
+                        <TableCell className="max-w-[260px] truncate font-mono text-[10px]" title={pack.image}>
+                          {pack.image}
+                        </TableCell>
+                        <TableCell>
+                          <DigestBadge digest={pack.image_digest} />
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "text-[10px]",
+                              PINNED_DIGEST.test(pack.image_digest)
+                                ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
+                                : "border-amber-500/30 text-amber-700 dark:text-amber-400",
+                            )}
+                          >
+                            {PINNED_DIGEST.test(pack.image_digest) ? t("All nodes") : t("Local only")}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={pack.enabled ? "default" : "secondary"} className="text-[10px]">
+                            {pack.enabled ? t("Enabled") : t("Disabled")}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <ScanTime value={pack.created_at} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!loading && packs.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
+                          {t("No engine packs configured.")}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={packsPagination.page}
+                pageSize={packsPagination.pageSize}
+                total={packsPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={packsPagination.setPage}
+                onPageSizeChange={packsPagination.onPageSizeChange}
+              />
             </CardContent>
           </Card>
         </TabsContent>

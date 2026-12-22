@@ -1180,7 +1180,7 @@ export default function FindingsPage() {
             <FindingsTable
               items={flat.items}
               selectAllLabel={t("Select all on this page")}
-              containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              containerClassName="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain"
               {...rowProps}
             />
             <TablePagination

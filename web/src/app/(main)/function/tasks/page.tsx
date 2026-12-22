@@ -1009,7 +1009,7 @@ export default function TasksPage() {
             ) : (
               <Table
                 className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
-                containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                containerClassName="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain"
               >
                 <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
                   <TableRow className="group">
@@ -2029,7 +2029,7 @@ function TaskArchivesPanel({ onChanged, canOperate }: { onChanged: () => void; c
         ) : (
           <Table
             className="bg-card **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4"
-            containerClassName="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            containerClassName="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <TableHeader className="sticky top-0 z-10 bg-card [&_tr]:border-t">
               <TableRow>

@@ -24,6 +24,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -37,6 +38,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -640,6 +642,7 @@ export default function InterceptPage() {
     () => filterRules(rules, { query, action: actionFilter, status: statusFilter, risk: riskFilter }),
     [rules, query, actionFilter, statusFilter, riskFilter],
   );
+  const rulesPagination = useClientPagination(rows, `${query}|${actionFilter}|${statusFilter}|${riskFilter}`);
   const queryActive = query.trim() !== "";
   const filtersActive = queryActive || actionFilter !== "all" || statusFilter !== "all" || riskFilter !== "all";
 
@@ -1080,7 +1083,7 @@ export default function InterceptPage() {
               </div>
             </div>
 
-            <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
+            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
               {loading ? (
                 <p className="p-6 text-sm text-muted-foreground">{t("Loading…")}</p>
               ) : rules.length === 0 ? (
@@ -1101,147 +1104,161 @@ export default function InterceptPage() {
                   </Button>
                 </div>
               ) : (
-                <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-card">
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="w-[44px] text-right" title={t("Priority (higher numbers match first)")}>
-                        #
-                      </TableHead>
-                      <TableHead className="w-[72px]">{t("Priority")}</TableHead>
-                      <TableHead>{t("Name")}</TableHead>
-                      <TableHead className="w-[80px]">{t("Risk level")}</TableHead>
-                      <TableHead className="w-[90px]">{t("Target")}</TableHead>
-                      <TableHead className="w-[80px]">{t("Type")}</TableHead>
-                      <TableHead>{t("Pattern")}</TableHead>
-                      <TableHead className="w-[72px]">{t("Policy")}</TableHead>
-                      <TableHead className="w-[64px] text-center">{t("Enabled")}</TableHead>
-                      <TableHead className="w-[80px]" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map(({ rule, index }) => {
-                      const pattern = rule.match_type === "argv" ? argvLabel(rule.pattern) : rule.pattern;
-                      return (
-                        <TableRow
-                          key={rule.id}
-                          className={!rule.enabled ? "opacity-40 transition-opacity hover:opacity-100" : ""}
-                        >
-                          <TableCell className="text-right">
-                            <span className="font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
-                          </TableCell>
-                          <TableCell>
-                            <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
-                          </TableCell>
-                          <TableCell className="max-w-[320px]">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openEdit(rule)}
-                                className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline focus-visible:underline focus-visible:outline-none"
-                                title={t("Edit rule")}
-                              >
-                                {rule.name}
-                              </button>
-                              <RuleSourceBadge name={rule.name} />
-                              {rule.repeatable ? (
-                                <Badge
-                                  variant="outline"
-                                  className="h-4 shrink-0 border-info/35 bg-info/10 px-1.5 text-[10px] font-normal text-info"
-                                  title={t("Repeat approval is enabled for this rule")}
-                                >
-                                  {t("Repeatable")}
-                                </Badge>
-                              ) : null}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <StatusBadge
-                              domain="severity"
-                              value={ruleRiskLevel(rule)}
-                              className="px-1.5 py-0 text-[10px]"
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <span className="text-xs text-muted-foreground">
-                              {rule.match_target === "tool_name"
-                                ? t("Tool name")
-                                : rule.match_target === "api_docs"
-                                  ? t("API docs (stateful)")
-                                  : t("Input content")}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <span className="text-xs text-muted-foreground">
-                              {rule.match_type === "regex"
-                                ? t("Regex")
-                                : rule.match_type === "argv"
-                                  ? t("Argv prefix")
-                                  : t("String")}
-                            </span>
-                          </TableCell>
-                          <TableCell className="max-w-[220px]">
-                            <code
-                              className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono"
-                              title={pattern}
-                            >
-                              {pattern}
-                            </code>
-                          </TableCell>
-                          <TableCell>
-                            <ActionBadge action={rule.action} />
-                          </TableCell>
-                          <TableCell className="text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <Switch
-                                checked={rule.enabled}
-                                disabled={pendingToggleIds.has(rule.id)}
-                                onCheckedChange={() => handleToggle(rule)}
-                                aria-label={rule.enabled ? t("Enabled") : t("Disabled")}
-                              />
-                              {pendingToggleIds.has(rule.id) && (
-                                <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center justify-end gap-0.5">
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-7 w-7"
-                                onClick={() => void openHistory(rule)}
-                                title={t("Version history")}
-                                aria-label={t("Version history")}
-                              >
-                                <HistoryIcon className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-7 w-7"
-                                onClick={() => openEdit(rule)}
-                                title={t("Edit rule")}
-                                aria-label={t("Edit rule")}
-                              >
-                                <PencilIcon className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-7 w-7 text-destructive hover:text-destructive"
-                                onClick={() => setDeleteTarget(rule)}
-                                title={t("Delete")}
-                                aria-label={t("Delete")}
-                              >
-                                <Trash2Icon className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          </TableCell>
+                <>
+                  <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                    <Table>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="w-[44px] text-right" title={t("Priority (higher numbers match first)")}>
+                            #
+                          </TableHead>
+                          <TableHead className="w-[72px]">{t("Priority")}</TableHead>
+                          <TableHead>{t("Name")}</TableHead>
+                          <TableHead className="w-[80px]">{t("Risk level")}</TableHead>
+                          <TableHead className="w-[90px]">{t("Target")}</TableHead>
+                          <TableHead className="w-[80px]">{t("Type")}</TableHead>
+                          <TableHead>{t("Pattern")}</TableHead>
+                          <TableHead className="w-[72px]">{t("Policy")}</TableHead>
+                          <TableHead className="w-[64px] text-center">{t("Enabled")}</TableHead>
+                          <TableHead className="w-[80px]" />
                         </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {rulesPagination.pageItems.map(({ rule, index }) => {
+                          const pattern = rule.match_type === "argv" ? argvLabel(rule.pattern) : rule.pattern;
+                          return (
+                            <TableRow
+                              key={rule.id}
+                              className={!rule.enabled ? "opacity-40 transition-opacity hover:opacity-100" : ""}
+                            >
+                              <TableCell className="text-right">
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {index + 1}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
+                              </TableCell>
+                              <TableCell className="max-w-[320px]">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEdit(rule)}
+                                    className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                                    title={t("Edit rule")}
+                                  >
+                                    {rule.name}
+                                  </button>
+                                  <RuleSourceBadge name={rule.name} />
+                                  {rule.repeatable ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="h-4 shrink-0 border-info/35 bg-info/10 px-1.5 text-[10px] font-normal text-info"
+                                      title={t("Repeat approval is enabled for this rule")}
+                                    >
+                                      {t("Repeatable")}
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <StatusBadge
+                                  domain="severity"
+                                  value={ruleRiskLevel(rule)}
+                                  className="px-1.5 py-0 text-[10px]"
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <span className="text-xs text-muted-foreground">
+                                  {rule.match_target === "tool_name"
+                                    ? t("Tool name")
+                                    : rule.match_target === "api_docs"
+                                      ? t("API docs (stateful)")
+                                      : t("Input content")}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <span className="text-xs text-muted-foreground">
+                                  {rule.match_type === "regex"
+                                    ? t("Regex")
+                                    : rule.match_type === "argv"
+                                      ? t("Argv prefix")
+                                      : t("String")}
+                                </span>
+                              </TableCell>
+                              <TableCell className="max-w-[220px]">
+                                <code
+                                  className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono"
+                                  title={pattern}
+                                >
+                                  {pattern}
+                                </code>
+                              </TableCell>
+                              <TableCell>
+                                <ActionBadge action={rule.action} />
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <Switch
+                                    checked={rule.enabled}
+                                    disabled={pendingToggleIds.has(rule.id)}
+                                    onCheckedChange={() => handleToggle(rule)}
+                                    aria-label={rule.enabled ? t("Enabled") : t("Disabled")}
+                                  />
+                                  {pendingToggleIds.has(rule.id) && (
+                                    <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex items-center justify-end gap-0.5">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    onClick={() => void openHistory(rule)}
+                                    title={t("Version history")}
+                                    aria-label={t("Version history")}
+                                  >
+                                    <HistoryIcon className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    onClick={() => openEdit(rule)}
+                                    title={t("Edit rule")}
+                                    aria-label={t("Edit rule")}
+                                  >
+                                    <PencilIcon className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7 text-destructive hover:text-destructive"
+                                    onClick={() => setDeleteTarget(rule)}
+                                    title={t("Delete")}
+                                    aria-label={t("Delete")}
+                                  >
+                                    <Trash2Icon className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    page={rulesPagination.page}
+                    pageSize={rulesPagination.pageSize}
+                    total={rulesPagination.total}
+                    pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                    onPageChange={rulesPagination.setPage}
+                    onPageSizeChange={rulesPagination.onPageSizeChange}
+                  />
+                </>
               )}
             </CardContent>
           </Card>
@@ -1251,7 +1268,7 @@ export default function InterceptPage() {
         <TabsContent
           value="assets"
           forceMount
-          className="mt-4 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
+          className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
         >
           <AssetInterceptPanel onCountChange={setAssetCount} />
         </TabsContent>

@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
-  ChevronDown,
   ExternalLink,
   History,
   KeyRound,
@@ -26,6 +25,7 @@ import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { RequirePermission } from "@/components/require-permission";
 import { StatCard } from "@/components/stat-card";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,8 +101,12 @@ export default function UsersPage() {
   const [role, setRole] = React.useState("all");
   const [status, setStatus] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
-  const [loadingMore, setLoadingMore] = React.useState(false);
-  const [nextCursor, setNextCursor] = React.useState(0);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [total, setTotal] = React.useState(0);
+  const [summary, setSummary] = React.useState(() =>
+    summarizeUsers([] as Pick<AdminUserSummary, "role" | "disabled_at" | "active_sessions">[]),
+  );
   const [breakGlassUser, setBreakGlassUser] = React.useState<AdminUserSummary | null>(null);
 
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -136,7 +140,6 @@ export default function UsersPage() {
   const [detailGuard] = React.useState(createLatestGuard);
 
   const hasFilters = query.trim() !== "" || role !== "all" || status !== "all";
-  const summary = summarizeUsers(users);
   const breakGlass = users.find((u) => u.is_break_glass) ?? breakGlassUser;
   const editingSelf = Boolean(selected && currentUser && String(selected.id) === currentUser.id);
   const roleDiff =
@@ -152,17 +155,23 @@ export default function UsersPage() {
   const load = React.useCallback(async () => {
     const seq = ++listSeq.current;
     setLoading(true);
-    setLoadingMore(false);
     try {
       const out = await api.adminUsers({
         query: query.trim(),
         role: role === "all" ? "" : role,
         status: status === "all" ? "" : status,
-        limit: 50,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       if (seq !== listSeq.current) return;
+      if (out.total === 0 && page > 1) {
+        setPage(1);
+      } else if (out.total > 0 && (page - 1) * pageSize >= out.total) {
+        setPage(Math.max(1, Math.ceil(out.total / pageSize)));
+      }
       setUsers(out.users);
-      setNextCursor(out.nextCursor);
+      setTotal(out.total);
+      setSummary(out.summary ?? summarizeUsers(out.users));
       const nextBreakGlass = out.users.find((u) => u.is_break_glass);
       if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
     } catch (err) {
@@ -170,34 +179,12 @@ export default function UsersPage() {
     } finally {
       if (seq === listSeq.current) setLoading(false);
     }
-  }, [query, role, status]);
+  }, [query, role, status, page, pageSize]);
 
-  async function loadMore() {
-    if (!nextCursor || loadingMore) return;
-    const seq = listSeq.current;
-    setLoadingMore(true);
-    try {
-      const out = await api.adminUsers({
-        query: query.trim(),
-        role: role === "all" ? "" : role,
-        status: status === "all" ? "" : status,
-        cursor: nextCursor,
-        limit: 50,
-      });
-      if (seq !== listSeq.current) return;
-      setUsers((current) => {
-        const seen = new Set(current.map((user) => user.id));
-        return [...current, ...out.users.filter((user) => !seen.has(user.id))];
-      });
-      setNextCursor(out.nextCursor);
-      const nextBreakGlass = out.users.find((u) => u.is_break_glass);
-      if (nextBreakGlass) setBreakGlassUser(nextBreakGlass);
-    } catch (err) {
-      if (seq === listSeq.current) toast.error((err as Error).message);
-    } finally {
-      if (seq === listSeq.current) setLoadingMore(false);
-    }
-  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters reset pagination.
+  React.useEffect(() => {
+    setPage(1);
+  }, [query, role, status]);
 
   React.useEffect(() => {
     if (activeTab !== "users") return;
@@ -507,146 +494,142 @@ export default function UsersPage() {
                       </Select>
                       <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
                         <Users className="size-3.5" />
-                        {t("{count} users", { count: users.length })}
+                        {t("{count} users", { count: total })}
                       </span>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent className="p-0">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead className="pl-4 md:pl-6">{t("User")}</TableHead>
-                        <TableHead>{t("User role")}</TableHead>
-                        <TableHead>{t("Status")}</TableHead>
-                        <TableHead>{t("Active sessions")}</TableHead>
-                        <TableHead className="pr-4 md:pr-6">{t("Last login")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {loading &&
-                        users.length === 0 &&
-                        [0, 1, 2, 3].map((i) => (
-                          <TableRow key={i} className="hover:bg-transparent">
+                  <div className="scrollbar-soft max-h-[60vh] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                    <Table>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="pl-4 md:pl-6">{t("User")}</TableHead>
+                          <TableHead>{t("User role")}</TableHead>
+                          <TableHead>{t("Status")}</TableHead>
+                          <TableHead>{t("Active sessions")}</TableHead>
+                          <TableHead className="pr-4 md:pr-6">{t("Last login")}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {loading &&
+                          users.length === 0 &&
+                          [0, 1, 2, 3].map((i) => (
+                            <TableRow key={i} className="hover:bg-transparent">
+                              <TableCell className="pl-4 md:pl-6">
+                                <div className="flex items-center gap-3">
+                                  <Skeleton className="size-9 rounded-full" />
+                                  <div className="space-y-1.5">
+                                    <Skeleton className="h-4 w-28" />
+                                    <Skeleton className="h-3 w-40" />
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <Skeleton className="h-5 w-16 rounded-full" />
+                              </TableCell>
+                              <TableCell>
+                                <Skeleton className="h-5 w-20 rounded-full" />
+                              </TableCell>
+                              <TableCell>
+                                <Skeleton className="h-4 w-6" />
+                              </TableCell>
+                              <TableCell className="pr-4 md:pr-6">
+                                <Skeleton className="h-4 w-32" />
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        {users.map((u) => (
+                          <TableRow key={u.id} className="cursor-pointer" onClick={() => void openUser(u.id)}>
                             <TableCell className="pl-4 md:pl-6">
                               <div className="flex items-center gap-3">
-                                <Skeleton className="size-9 rounded-full" />
-                                <div className="space-y-1.5">
-                                  <Skeleton className="h-4 w-28" />
-                                  <Skeleton className="h-3 w-40" />
+                                <Avatar className="size-9">
+                                  <AvatarFallback className="bg-primary/10 font-semibold text-primary text-xs">
+                                    {initials(u)}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="truncate font-medium">{u.display_name || u.username}</span>
+                                    {u.is_break_glass && (
+                                      <Badge
+                                        variant="outline"
+                                        className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
+                                      >
+                                        <ShieldCheck className="size-3" /> {t("Break-glass")}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 truncate text-muted-foreground text-xs">
+                                    {u.username}
+                                    {u.email ? ` · ${u.email}` : ""}
+                                  </div>
                                 </div>
                               </div>
                             </TableCell>
                             <TableCell>
-                              <Skeleton className="h-5 w-16 rounded-full" />
+                              <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleLabel(u.role)}</Badge>
                             </TableCell>
                             <TableCell>
-                              <Skeleton className="h-5 w-20 rounded-full" />
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "gap-1.5",
+                                  u.disabled_at
+                                    ? "border-destructive/30 bg-destructive/5 text-destructive"
+                                    : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    u.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                                  )}
+                                />
+                                {u.disabled_at ? t("Disabled") : t("Enabled")}
+                              </Badge>
                             </TableCell>
                             <TableCell>
-                              <Skeleton className="h-4 w-6" />
+                              <span className={cn("tabular-nums", u.active_sessions === 0 && "text-muted-foreground")}>
+                                {u.active_sessions}
+                              </span>
                             </TableCell>
-                            <TableCell className="pr-4 md:pr-6">
-                              <Skeleton className="h-4 w-32" />
+                            <TableCell className="whitespace-nowrap pr-4 text-muted-foreground text-sm md:pr-6">
+                              {time(u.last_login_at)}
                             </TableCell>
                           </TableRow>
                         ))}
-                      {users.map((u) => (
-                        <TableRow key={u.id} className="cursor-pointer" onClick={() => void openUser(u.id)}>
-                          <TableCell className="pl-4 md:pl-6">
-                            <div className="flex items-center gap-3">
-                              <Avatar className="size-9">
-                                <AvatarFallback className="bg-primary/10 font-semibold text-primary text-xs">
-                                  {initials(u)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="truncate font-medium">{u.display_name || u.username}</span>
-                                  {u.is_break_glass && (
-                                    <Badge
-                                      variant="outline"
-                                      className="border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
-                                    >
-                                      <ShieldCheck className="size-3" /> {t("Break-glass")}
-                                    </Badge>
-                                  )}
-                                </div>
-                                <div className="mt-0.5 truncate text-muted-foreground text-xs">
-                                  {u.username}
-                                  {u.email ? ` · ${u.email}` : ""}
-                                </div>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleLabel(u.role)}</Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "gap-1.5",
-                                u.disabled_at
-                                  ? "border-destructive/30 bg-destructive/5 text-destructive"
-                                  : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400",
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "size-1.5 rounded-full",
-                                  u.disabled_at ? "bg-destructive" : "bg-emerald-500",
+                        {!loading && users.length === 0 && (
+                          <TableRow className="hover:bg-transparent">
+                            <TableCell colSpan={5} className="p-0">
+                              <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+                                <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+                                  <Users className="size-5" />
+                                </span>
+                                <p className="font-medium text-sm">{t("No users match the filters")}</p>
+                                {hasFilters && (
+                                  <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
+                                    {t("Clear filters")}
+                                  </Button>
                                 )}
-                              />
-                              {u.disabled_at ? t("Disabled") : t("Enabled")}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <span className={cn("tabular-nums", u.active_sessions === 0 && "text-muted-foreground")}>
-                              {u.active_sessions}
-                            </span>
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap pr-4 text-muted-foreground text-sm md:pr-6">
-                            {time(u.last_login_at)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {!loading && users.length === 0 && (
-                        <TableRow className="hover:bg-transparent">
-                          <TableCell colSpan={5} className="p-0">
-                            <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-                              <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
-                                <Users className="size-5" />
-                              </span>
-                              <p className="font-medium text-sm">{t("No users match the filters")}</p>
-                              {hasFilters && (
-                                <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>
-                                  {t("Clear filters")}
-                                </Button>
-                              )}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                  {nextCursor > 0 && (
-                    <div className="border-t p-3">
-                      <Button
-                        variant="outline"
-                        className="w-full"
-                        disabled={loadingMore}
-                        onClick={() => void loadMore()}
-                      >
-                        {loadingMore ? (
-                          <RefreshCw className="size-4 animate-spin" />
-                        ) : (
-                          <ChevronDown className="size-4" />
+                              </div>
+                            </TableCell>
+                          </TableRow>
                         )}
-                        {loadingMore ? t("Loading…") : t("Load more")}
-                      </Button>
-                    </div>
-                  )}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <TablePagination
+                    page={page}
+                    pageSize={pageSize}
+                    total={total}
+                    pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                    onPageChange={setPage}
+                    onPageSizeChange={(nextSize) => {
+                      setPageSize(nextSize);
+                      setPage(1);
+                    }}
+                  />
                 </CardContent>
               </Card>
             </div>

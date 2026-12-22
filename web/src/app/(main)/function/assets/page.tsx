@@ -12,8 +12,6 @@ import {
   BuildingIcon,
   CameraIcon,
   CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ClockIcon,
   CopyIcon,
   DownloadIcon,
@@ -56,6 +54,7 @@ import {
 } from "@/components/company-picker";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -96,6 +95,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -124,7 +124,6 @@ import type {
   AssetLinks,
   AssetOverview,
   AssetPlane,
-  AssetPlaneRelation,
   AssetProvenance,
   AssetQualityReport,
   AssetSavedView,
@@ -196,7 +195,6 @@ const TABS: { key: AssetTab; label: string; icon: LucideIcon; tone: string }[] =
   ...DATA_TABS,
 ];
 const TAB_KEYS = TABS.map((item) => item.key);
-const PAGE_SIZES = [25, 50, 100, 200];
 const ASSET_EXPORT_MAX_ROWS = 200000;
 const ASSET_XLSX_MAX_ROWS = 100000;
 const EXPORT_FORMATS = [
@@ -638,6 +636,7 @@ export default function AssetsPage() {
   const [qualityLoading, setQualityLoading] = React.useState(false);
   const [qualitySelected, setQualitySelected] = React.useState<Set<number>>(() => new Set());
   const [qualityReviewing, setQualityReviewing] = React.useState(false);
+  const qualityPagination = useClientPagination(qualityRows, `${plane}:${qualityOpen ? "open" : "closed"}`);
   const [overview, setOverview] = React.useState<AssetOverview | null>(null);
   const [health, setHealth] = React.useState<AssetHealth | null>(null);
   const [overviewLoading, setOverviewLoading] = React.useState(false);
@@ -2274,15 +2273,18 @@ export default function AssetsPage() {
             </SheetTitle>
             <SheetDescription>{t("Hidden suspicious assets: {count}", { count: qualityTotal })}</SheetDescription>
           </SheetHeader>
-          <div className="flex-1 overflow-auto">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
             <Table className="min-w-[620px]">
-              <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead className="w-9">
                     <Checkbox
-                      checked={qualityRows.length > 0 && qualitySelected.size === qualityRows.length}
+                      checked={
+                        qualityPagination.pageItems.length > 0 &&
+                        qualitySelected.size === qualityPagination.pageItems.length
+                      }
                       onCheckedChange={(checked) =>
-                        setQualitySelected(new Set(checked ? qualityRows.map((asset) => asset.id) : []))
+                        setQualitySelected(new Set(checked ? qualityPagination.pageItems.map((asset) => asset.id) : []))
                       }
                     />
                   </TableHead>
@@ -2306,7 +2308,7 @@ export default function AssetsPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  qualityRows.map((asset) => (
+                  qualityPagination.pageItems.map((asset) => (
                     <TableRow key={asset.id}>
                       <TableCell>
                         <Checkbox
@@ -2339,6 +2341,19 @@ export default function AssetsPage() {
               </TableBody>
             </Table>
           </div>
+          <TablePagination
+            page={qualityPagination.page}
+            pageSize={qualityPagination.pageSize}
+            total={qualityPagination.total}
+            onPageChange={(nextPage) => {
+              qualityPagination.setPage(nextPage);
+              setQualitySelected(new Set());
+            }}
+            onPageSizeChange={(nextSize) => {
+              qualityPagination.onPageSizeChange(nextSize);
+              setQualitySelected(new Set());
+            }}
+          />
           <div className="flex items-center justify-between gap-2 border-t p-3">
             <span className="text-muted-foreground text-xs tabular-nums">
               {qualitySelected.size > 0
@@ -2653,9 +2668,6 @@ function AssetTable({
   children: React.ReactNode;
 }) {
   const childRows = React.Children.toArray(children);
-  const pageCount = Math.max(1, Math.ceil(total / size));
-  const start = total === 0 ? 0 : page * size + 1;
-  const end = page * size + childRows.length;
   const pageIds = rows.map((row) => row.id);
   const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   const someSelected = pageIds.some((id) => selected.has(id));
@@ -2715,54 +2727,14 @@ function AssetTable({
             </TableBody>
           </Table>
         </div>
-        {total > 0 && (
-          <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
-            <span className="tabular-nums">
-              {start}–{end} / {total}
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              <Select value={String(size)} onValueChange={(value) => onSize(Number(value))}>
-                <SelectTrigger size="sm" className="h-7 w-24 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectGroup>
-                    {PAGE_SIZES.map((value) => (
-                      <SelectItem key={value} value={String(value)}>
-                        {t("{count} / page", { count: value })}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {pageCount > 1 && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="size-7"
-                    disabled={page <= 0}
-                    onClick={() => onPage((current) => Math.max(0, current - 1))}
-                  >
-                    <ChevronLeftIcon />
-                  </Button>
-                  <span className="tabular-nums">
-                    {page + 1} / {pageCount}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="size-7"
-                    disabled={page + 1 >= pageCount}
-                    onClick={() => onPage((current) => Math.min(pageCount - 1, current + 1))}
-                  >
-                    <ChevronRightIcon />
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
+        <TablePagination
+          page={page + 1}
+          pageSize={size}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={(nextPage) => onPage(nextPage - 1)}
+          onPageSizeChange={onSize}
+        />
       </Card>
     </AssetVisibleColumnsContext.Provider>
   );

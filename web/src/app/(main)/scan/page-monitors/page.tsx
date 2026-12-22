@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -23,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Company, PageMonitor } from "@/lib/types";
@@ -59,6 +61,7 @@ export default function PageMonitorsPage() {
   const [editEnabled, setEditEnabled] = React.useState(true);
   const [deleteTarget, setDeleteTarget] = React.useState<PageMonitor | null>(null);
   const [detail, setDetail] = React.useState<PageMonitor | null>(null);
+  const pagination = useClientPagination(monitors, "");
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -190,9 +193,9 @@ export default function PageMonitorsPage() {
             </Badge>
             <span>{t("Content is normalized text; scripts, styles and tags are stripped.")}</span>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
             <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead className="w-28">{t("State")}</TableHead>
                   <TableHead>{t("URL")}</TableHead>
@@ -203,7 +206,7 @@ export default function PageMonitorsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {monitors.map((m) => {
+                {pagination.pageItems.map((m) => {
                   const state = monitorState(m);
                   return (
                     <TableRow key={m.id}>
@@ -259,6 +262,14 @@ export default function PageMonitorsPage() {
               </TableBody>
             </Table>
           </div>
+          <TablePagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            total={pagination.total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={pagination.setPage}
+            onPageSizeChange={pagination.onPageSizeChange}
+          />
         </CardContent>
       </Card>
 

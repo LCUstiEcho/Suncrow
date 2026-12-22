@@ -6,6 +6,7 @@ import { RefreshCwIcon, RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { AssetRefBadges } from "@/components/asset-ref-badges";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,8 +47,6 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
       toast.error(t("Retry failed: {error}", { error: (e as Error).message }));
     }
   }
-
-  const maxPage = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className="flex flex-col gap-3">
@@ -94,94 +93,80 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
         <span className="text-muted-foreground ml-auto text-xs">{t("{count} in total", { count: total })}</span>
       </div>
 
-      <Card className="py-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-40">{t("Time")}</TableHead>
-              <TableHead>{t("Vulnerability")}</TableHead>
-              <TableHead className="w-40">{t("Channel")}</TableHead>
-              <TableHead className="w-24">{t("Status")}</TableHead>
-              <TableHead className="w-16">{t("Attempts")}</TableHead>
-              <TableHead>{t("Error")}</TableHead>
-              <TableHead className="w-20" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
+      <Card className="flex h-[60vh] min-h-[320px] flex-col overflow-hidden py-0">
+        <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+          <Table>
+            <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
-                  {loading ? t("Loading…") : t("No delivery records")}
-                </TableCell>
+                <TableHead className="w-40">{t("Time")}</TableHead>
+                <TableHead>{t("Vulnerability")}</TableHead>
+                <TableHead className="w-40">{t("Channel")}</TableHead>
+                <TableHead className="w-24">{t("Status")}</TableHead>
+                <TableHead className="w-16">{t("Attempts")}</TableHead>
+                <TableHead>{t("Error")}</TableHead>
+                <TableHead className="w-20" />
               </TableRow>
-            ) : (
-              rows.map((d) => (
-                <TableRow key={d.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
-                    {formatTime(d.created_at)}
-                  </TableCell>
-                  <TableCell>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
-                          {statusMeta("severity", d.severity).label}
-                        </Badge>
-                        <span className="truncate text-sm">{d.title || t("(untitled)")}</span>
-                        {d.event_kind === "finding_status_changed" && (
-                          <Badge variant="outline" className="shrink-0">
-                            {t("Status change")}
-                          </Badge>
-                        )}
-                      </div>
-                      <AssetRefBadges refs={d.asset_refs} max={3} />
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-sm">{d.channel_name}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className={toneClasses[statusMeta("delivery", d.state).tone]}>
-                      {statusMeta("delivery", d.state).label}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">{d.attempts}</TableCell>
-                  <TableCell className="text-muted-foreground max-w-md text-xs break-all">{d.last_error}</TableCell>
-                  <TableCell>
-                    {/* Only failed/skipped items get a retry button: re-sending a delivered one would duplicate the push. */}
-                    {(d.state === "failed" || d.state === "skipped") && (
-                      <Button size="sm" variant="outline" onClick={() => retry(d.id)}>
-                        <RotateCcwIcon /> {t("Retry")}
-                      </Button>
-                    )}
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
+                    {loading ? t("Loading…") : t("No delivery records")}
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </Card>
-
-      {maxPage > 1 && (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() => dispatch({ type: "pageStepped", delta: -1 })}
-          >
-            {t("Previous")}
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            {page} / {maxPage}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= maxPage}
-            onClick={() => dispatch({ type: "pageStepped", delta: 1 })}
-          >
-            {t("Next")}
-          </Button>
+              ) : (
+                rows.map((d) => (
+                  <TableRow key={d.id}>
+                    <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+                      {formatTime(d.created_at)}
+                    </TableCell>
+                    <TableCell>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
+                            {statusMeta("severity", d.severity).label}
+                          </Badge>
+                          <span className="truncate text-sm">{d.title || t("(untitled)")}</span>
+                          {d.event_kind === "finding_status_changed" && (
+                            <Badge variant="outline" className="shrink-0">
+                              {t("Status change")}
+                            </Badge>
+                          )}
+                        </div>
+                        <AssetRefBadges refs={d.asset_refs} max={3} />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-sm">{d.channel_name}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className={toneClasses[statusMeta("delivery", d.state).tone]}>
+                        {statusMeta("delivery", d.state).label}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-sm">{d.attempts}</TableCell>
+                    <TableCell className="text-muted-foreground max-w-md text-xs break-all">{d.last_error}</TableCell>
+                    <TableCell>
+                      {/* Only failed/skipped items get a retry button: re-sending a delivered one would duplicate the push. */}
+                      {(d.state === "failed" || d.state === "skipped") && (
+                        <Button size="sm" variant="outline" onClick={() => retry(d.id)}>
+                          <RotateCcwIcon /> {t("Retry")}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
-      )}
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage })}
+          onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+        />
+      </Card>
     </div>
   );
 }

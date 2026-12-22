@@ -24,6 +24,7 @@ import { C2PayloadDialog } from "@/components/access/c2-payload-dialog";
 import { C2ServerDialog } from "@/components/access/c2-server-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAccessStatus } from "@/hooks/use-access-status";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { type ApiError, api } from "@/lib/api";
@@ -150,6 +152,10 @@ export function C2Workspace({
   const [busyProvider, setBusyProvider] = React.useState<number | null>(null);
   const [busyListener, setBusyListener] = React.useState<number | null>(null);
   const [busyPayload, setBusyPayload] = React.useState<number | null>(null);
+  const sessionsPagination = useClientPagination(sessions, String(companyId));
+  const listenersPagination = useClientPagination(listeners, String(companyId));
+  const payloadsPagination = useClientPagination(payloads, String(companyId));
+  const providersPagination = useClientPagination(providers, String(companyId));
   const seq = React.useRef(0);
   const defaultProviderID = React.useMemo(
     () => providers.find((provider) => provider.company_id === companyId)?.id ?? providers[0]?.id ?? null,
@@ -360,7 +366,7 @@ export function C2Workspace({
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-1 flex-col gap-4">
       <PageHeader
         title={t("C2 Server")}
         description={t("Sliver beacon-first sessions. The C2 route is not the target network path.")}
@@ -413,7 +419,7 @@ export function C2Workspace({
         </div>
       )}
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
         <TabsList>
           <TabsTrigger value="sessions" disabled={!status.c2_enabled && !isAdmin}>
             {t("Sessions")}
@@ -423,9 +429,9 @@ export function C2Workspace({
           {isAdmin && <TabsTrigger value="servers">{t("C2 servers")}</TabsTrigger>}
         </TabsList>
 
-        <TabsContent value="sessions" className="pt-2">
-          <Card>
-            <CardContent className="p-3">
+        <TabsContent value="sessions" className="m-0 flex min-h-0 flex-1 flex-col pt-2">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-3">
               {loading ? (
                 <div className="space-y-2">
                   {[0, 1, 2, 3].map((i) => (
@@ -443,9 +449,9 @@ export function C2Workspace({
                   }
                 />
               ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
                   <Table>
-                    <TableHeader>
+                    <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
                         <TableHead>{t("Host")}</TableHead>
                         <TableHead>{t("User")}</TableHead>
@@ -458,7 +464,7 @@ export function C2Workspace({
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {sessions.map((session) => (
+                      {sessionsPagination.pageItems.map((session) => (
                         <TableRow
                           key={session.id}
                           className="cursor-pointer"
@@ -502,13 +508,23 @@ export function C2Workspace({
                 </div>
               )}
             </CardContent>
+            {!loading && sessions.length > 0 && (
+              <TablePagination
+                page={sessionsPagination.page}
+                pageSize={sessionsPagination.pageSize}
+                total={sessionsPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={sessionsPagination.setPage}
+                onPageSizeChange={sessionsPagination.onPageSizeChange}
+              />
+            )}
           </Card>
         </TabsContent>
 
         {canC2Operate && (
-          <TabsContent value="listeners" className="pt-2">
-            <Card>
-              <CardContent className="p-3">
+          <TabsContent value="listeners" className="m-0 flex min-h-0 flex-1 flex-col pt-2">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+              <CardContent className="flex min-h-0 flex-1 flex-col p-3">
                 {loading ? (
                   <div className="space-y-2">
                     {[0, 1, 2].map((i) => (
@@ -524,9 +540,9 @@ export function C2Workspace({
                     onAction={status.c2_enabled ? () => setListenerDialogOpen(true) : undefined}
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-md border">
+                  <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
                     <Table>
-                      <TableHeader>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
                         <TableRow>
                           <TableHead>{t("C2 server")}</TableHead>
                           <TableHead>{t("Listener")}</TableHead>
@@ -540,7 +556,7 @@ export function C2Workspace({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {listeners.map((listener) => {
+                        {listenersPagination.pageItems.map((listener) => {
                           const domains = listener.domains?.join(", ") || "—";
                           const host = formatListenerHost(listener);
                           return (
@@ -601,14 +617,24 @@ export function C2Workspace({
                   </div>
                 )}
               </CardContent>
+              {!loading && listeners.length > 0 && (
+                <TablePagination
+                  page={listenersPagination.page}
+                  pageSize={listenersPagination.pageSize}
+                  total={listenersPagination.total}
+                  pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                  onPageChange={listenersPagination.setPage}
+                  onPageSizeChange={listenersPagination.onPageSizeChange}
+                />
+              )}
             </Card>
           </TabsContent>
         )}
 
         {canC2Operate && (
-          <TabsContent value="payloads" className="pt-2">
-            <Card>
-              <CardContent className="p-3">
+          <TabsContent value="payloads" className="m-0 flex min-h-0 flex-1 flex-col pt-2">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+              <CardContent className="flex min-h-0 flex-1 flex-col p-3">
                 {loading ? (
                   <div className="space-y-2">
                     {[0, 1, 2].map((i) => (
@@ -624,9 +650,9 @@ export function C2Workspace({
                     onAction={status.c2_enabled ? () => setPayloadDialogOpen(true) : undefined}
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-md border">
+                  <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
                     <Table>
-                      <TableHeader>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
                         <TableRow>
                           <TableHead>{t("Name")}</TableHead>
                           <TableHead>{t("C2 server")}</TableHead>
@@ -643,7 +669,7 @@ export function C2Workspace({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {payloads.map((payload) => (
+                        {payloadsPagination.pageItems.map((payload) => (
                           <TableRow key={payload.id}>
                             <TableCell>
                               <div className="flex flex-col">
@@ -713,14 +739,24 @@ export function C2Workspace({
                   </div>
                 )}
               </CardContent>
+              {!loading && payloads.length > 0 && (
+                <TablePagination
+                  page={payloadsPagination.page}
+                  pageSize={payloadsPagination.pageSize}
+                  total={payloadsPagination.total}
+                  pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                  onPageChange={payloadsPagination.setPage}
+                  onPageSizeChange={payloadsPagination.onPageSizeChange}
+                />
+              )}
             </Card>
           </TabsContent>
         )}
 
         {isAdmin && (
-          <TabsContent value="servers" className="pt-2">
-            <Card>
-              <CardContent className="p-3">
+          <TabsContent value="servers" className="m-0 flex min-h-0 flex-1 flex-col pt-2">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+              <CardContent className="flex min-h-0 flex-1 flex-col p-3">
                 {loading ? (
                   <div className="space-y-2">
                     {[0, 1, 2].map((i) => (
@@ -739,9 +775,9 @@ export function C2Workspace({
                     }}
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-md border">
+                  <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
                     <Table>
-                      <TableHeader>
+                      <TableHeader className="sticky top-0 z-10 bg-card">
                         <TableRow>
                           <TableHead>{t("Name")}</TableHead>
                           <TableHead>{t("Company")}</TableHead>
@@ -755,7 +791,7 @@ export function C2Workspace({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {providers.map((provider) => (
+                        {providersPagination.pageItems.map((provider) => (
                           <TableRow key={provider.id}>
                             <TableCell className="font-medium">{provider.name}</TableCell>
                             <TableCell>{provider.company_name || provider.company_id}</TableCell>
@@ -840,6 +876,16 @@ export function C2Workspace({
                   </div>
                 )}
               </CardContent>
+              {!loading && providers.length > 0 && (
+                <TablePagination
+                  page={providersPagination.page}
+                  pageSize={providersPagination.pageSize}
+                  total={providersPagination.total}
+                  pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                  onPageChange={providersPagination.setPage}
+                  onPageSizeChange={providersPagination.onPageSizeChange}
+                />
+              )}
             </Card>
           </TabsContent>
         )}

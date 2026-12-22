@@ -77,28 +77,10 @@ type UserAuditFilter struct {
 	AuthOnly   bool
 	UserOnly   bool
 	Limit      int
+	Offset     int
 }
 
-// ListUserAudit returns auth.* and user.* audit events, newest first.
-func (d *DB) ListUserAudit(f UserAuditFilter) ([]UserAuditEvent, error) {
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	var before any
-	if !f.Before.IsZero() {
-		before = f.Before
-	}
-	var since any
-	if !f.Since.IsZero() {
-		since = f.Since
-	}
-	rows, err := d.Query(`SELECT id, occurred_at, actor_user_id, actor_id, action, target, before, after, remote_addr
-FROM audit_events
-WHERE (action LIKE 'user.%' OR action LIKE 'auth.%')
+const userAuditWhereSQL = `WHERE (action LIKE 'user.%' OR action LIKE 'auth.%')
   AND ($1 = '' OR action = $1)
   AND ($2 = '' OR actor_id = $2)
   AND ($3 = '' OR target = $3)
@@ -110,10 +92,37 @@ WHERE (action LIKE 'user.%' OR action LIKE 'auth.%')
   AND ($7::timestamptz IS NULL OR occurred_at >= $7)
   AND ($8::bigint = 0 OR $4::timestamptz IS NOT NULL OR id < $8)
   AND ($9::boolean = FALSE OR action LIKE 'auth.%')
-  AND ($11::boolean = FALSE OR action LIKE 'user.%')
+  AND ($10::boolean = FALSE OR action LIKE 'user.%')`
+
+func userAuditArgs(f UserAuditFilter) []any {
+	var before any
+	if !f.Before.IsZero() {
+		before = f.Before
+	}
+	var since any
+	if !f.Since.IsZero() {
+		since = f.Since
+	}
+	return []any{f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f.BeforeID, f.AuthOnly,
+		f.UserOnly}
+}
+
+// ListUserAudit returns auth.* and user.* audit events, newest first.
+func (d *DB) ListUserAudit(f UserAuditFilter) ([]UserAuditEvent, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	args := userAuditArgs(f)
+	args = append(args, limit, max(f.Offset, 0))
+	rows, err := d.Query(`SELECT id, occurred_at, actor_user_id, actor_id, action, target, before, after, remote_addr
+FROM audit_events
+`+userAuditWhereSQL+`
 ORDER BY occurred_at DESC, id DESC
-LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f.BeforeID, f.AuthOnly,
-		limit, f.UserOnly)
+LIMIT $11 OFFSET $12`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +140,18 @@ LIMIT $10`, f.Action, f.Actor, f.Target, before, f.RemoteAddr, f.Query, since, f
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// CountUserAudit counts the audit events matching the same filters as
+// ListUserAudit, ignoring the paging window.
+func (d *DB) CountUserAudit(f UserAuditFilter) (int, error) {
+	var total int
+	err := d.QueryRow(`SELECT count(*) FROM audit_events
+`+userAuditWhereSQL, userAuditArgs(f)...).Scan(&total)
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 // AuthAuditSummary is the authentication activity for the current account, IP,

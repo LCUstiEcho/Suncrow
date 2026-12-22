@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 
 import { BackLink } from "@/components/back-link";
+import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -533,50 +534,38 @@ function SyncWorkbench() {
         </div>
 
         {/* List */}
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10">
-                  <Checkbox checked={rows.length > 0 && selected.size === rows.length} onCheckedChange={toggleAll} />
-                </TableHead>
-                <TableHead>{dimension === "project" ? t("Project name") : t("Task name")}</TableHead>
-                {dimension === "project" ? (
-                  <>
-                    <TableHead>{t("Tag")}</TableHead>
-                    <TableHead className="text-right">{t("Assets")}</TableHead>
-                  </>
-                ) : (
-                  <>
-                    <TableHead>{t("Status")}</TableHead>
-                    <TableHead>{t("Time")}</TableHead>
-                  </>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody>{renderRows()}</TableBody>
-          </Table>
-        </div>
-
-        {/* Pagination */}
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1 || loading}
-            onClick={() => dispatch({ type: "pageStepped", delta: -1 })}
-          >
-            {t("Previous")}
-          </Button>
-          <span className="text-muted-foreground text-xs">{t("Page {page}", { page })}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={rows.length < size || loading}
-            onClick={() => dispatch({ type: "pageStepped", delta: 1 })}
-          >
-            {t("Next")}
-          </Button>
+        <div className="overflow-hidden rounded-md border">
+          <div className="scrollbar-soft max-h-[520px] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox checked={rows.length > 0 && selected.size === rows.length} onCheckedChange={toggleAll} />
+                  </TableHead>
+                  <TableHead>{dimension === "project" ? t("Project name") : t("Task name")}</TableHead>
+                  {dimension === "project" ? (
+                    <>
+                      <TableHead>{t("Tag")}</TableHead>
+                      <TableHead className="text-right">{t("Assets")}</TableHead>
+                    </>
+                  ) : (
+                    <>
+                      <TableHead>{t("Status")}</TableHead>
+                      <TableHead>{t("Time")}</TableHead>
+                    </>
+                  )}
+                </TableRow>
+              </TableHeader>
+              <TableBody>{renderRows()}</TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={page}
+            pageSize={size}
+            hasNextPage={rows.length >= size}
+            onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage })}
+            onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+          />
         </div>
 
         {/* Result */}

@@ -27,7 +27,7 @@ import {
 import { toast } from "sonner";
 
 import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
-import { TablePagination } from "@/components/table-pagination";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -1895,7 +1895,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
           page={pageIndex}
           pageSize={pageSize}
           total={page?.total ?? 0}
-          pageSizeOptions={[10, 20, 50, 100]}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
           onPageChange={(next) => {
             setSelectedIDs([]);
             setPageIndex(next);

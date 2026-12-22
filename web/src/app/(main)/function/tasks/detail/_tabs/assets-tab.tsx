@@ -3,8 +3,6 @@
 import * as React from "react";
 
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   GlobeIcon,
   KeyRoundIcon,
   LayoutTemplateIcon,
@@ -20,6 +18,7 @@ import { toast } from "sonner";
 import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,8 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -50,8 +48,6 @@ import type { Asset, NewAssetType, TaskAssetRefItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import { assetsTabReducer, initialAssetsTabState } from "../_state/assets-tab.reducer";
-
-const PAGE_SIZES = [25, 50, 100, 200];
 
 const METHOD_COLOR: Record<string, string> = {
   DELETE: "bg-red-100 text-red-700",
@@ -169,9 +165,6 @@ function AssetCard({
   total: number;
 }) {
   const rows = React.Children.toArray(children);
-  const pageCount = Math.max(1, Math.ceil(total / size));
-  const start = total === 0 ? 0 : page * size + 1;
-  const end = Math.min(total, page * size + rows.length);
   let tableRows: React.ReactNode;
   if (!loaded) {
     tableRows = (
@@ -194,7 +187,7 @@ function AssetCard({
   }
   return (
     <Card className="flex max-h-full min-h-0 flex-col py-0">
-      <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-auto p-0">
+      <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-auto p-0 [&>[data-slot=table-container]]:overflow-visible">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
@@ -207,56 +200,14 @@ function AssetCard({
         </Table>
       </CardContent>
       {total > 0 ? (
-        <CardFooter className="gap-2 px-3 py-1.5 text-muted-foreground text-xs">
-          <Select
-            value={String(size)}
-            onValueChange={(value) => {
-              onSize(Number(value));
-              onPage(0);
-            }}
-          >
-            <SelectTrigger size="sm" className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {PAGE_SIZES.map((value) => (
-                  <SelectItem key={value} value={String(value)}>
-                    {t("{count} / page", { count: value })}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <span className="tabular-nums">
-            {start}–{end} / {total}
-          </span>
-          {pageCount > 1 ? (
-            <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="icon-sm"
-                disabled={page <= 0}
-                onClick={() => onPage(Math.max(0, page - 1))}
-                aria-label={t("Previous page")}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <span className="tabular-nums">
-                {page + 1} / {pageCount}
-              </span>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                disabled={page + 1 >= pageCount}
-                onClick={() => onPage(Math.min(pageCount - 1, page + 1))}
-                aria-label={t("Next page")}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </div>
-          ) : null}
-        </CardFooter>
+        <TablePagination
+          page={page + 1}
+          pageSize={size}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={(nextPage) => onPage(nextPage - 1)}
+          onPageSizeChange={onSize}
+        />
       ) : null}
     </Card>
   );

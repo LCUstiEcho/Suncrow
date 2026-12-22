@@ -131,6 +131,7 @@ type ProxyAccessAuditFilter struct {
 	From      time.Time
 	To        time.Time
 	Limit     int
+	Offset    int
 }
 
 type ProxyAccessAuditItem struct {
@@ -305,6 +306,42 @@ func (s *ProxyNodeStore) List(ctx context.Context, f ProxyNodeFilter) ([]ProxyNo
 		f.Offset = 0
 	}
 
+	whereClause, args := proxyNodeFilterWhere(f)
+	args = append(args, f.Limit, f.Offset)
+	query := proxyNodeSelect + whereClause + fmt.Sprintf(` ORDER BY
+		CASE r.status WHEN 'pending' THEN 0 WHEN 'online' THEN 1 WHEN 'draining' THEN 2
+		              WHEN 'offline' THEN 3 ELSE 4 END,
+		r.created_at DESC, r.id
+		LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProxyNode{}
+	for rows.Next() {
+		node, err := scanProxyNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *node)
+	}
+	return out, rows.Err()
+}
+
+func (s *ProxyNodeStore) Count(ctx context.Context, f ProxyNodeFilter) (int, error) {
+	whereClause, args := proxyNodeFilterWhere(f)
+	var total int
+	err := s.db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM runners r JOIN companies c ON c.id=r.company_id`+whereClause,
+		args...,
+	).Scan(&total)
+	return total, err
+}
+
+func proxyNodeFilterWhere(f ProxyNodeFilter) (string, []any) {
 	var where []string
 	var args []any
 	add := func(cond string, value any) {
@@ -333,32 +370,10 @@ func (s *ProxyNodeStore) List(ctx context.Context, f ProxyNodeFilter) ([]ProxyNo
 		where = append(where, `(r.status='offline' OR r.last_error <> '' OR
 			(r.cert_not_after IS NOT NULL AND r.cert_not_after < now() + interval '30 days'))`)
 	}
-
-	query := proxyNodeSelect + ` WHERE ` + strings.Join(where, " AND ")
 	if len(where) == 0 {
-		query = proxyNodeSelect
+		return "", args
 	}
-	args = append(args, f.Limit, f.Offset)
-	query += fmt.Sprintf(` ORDER BY
-		CASE r.status WHEN 'pending' THEN 0 WHEN 'online' THEN 1 WHEN 'draining' THEN 2
-		              WHEN 'offline' THEN 3 ELSE 4 END,
-		r.created_at DESC, r.id
-		LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ProxyNode{}
-	for rows.Next() {
-		node, err := scanProxyNode(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *node)
-	}
-	return out, rows.Err()
+	return " WHERE " + strings.Join(where, " AND "), args
 }
 
 func (s *ProxyNodeStore) Update(ctx context.Context, id string, patch ProxyNodePatch, actor string) (*ProxyNode, error) {
@@ -696,6 +711,61 @@ func (s *ProxyNodeStore) ListAccessAudit(ctx context.Context, f ProxyAccessAudit
 	if f.Limit > 500 {
 		f.Limit = 500
 	}
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	whereClause, args := proxyAccessAuditWhere(f)
+	args = append(args, f.Limit, f.Offset)
+	query := `
+SELECT a.id, a.occurred_at, COALESCE(a.company_id,0), COALESCE(c.name,''),
+       a.task_id, COALESCE(a.runner_id::text,''), COALESCE(r.name,''),
+       a.action, a.target,
+       CASE WHEN a.action LIKE '%deny%' THEN 'deny' ELSE 'allow' END,
+       COALESCE(a.after->>'reason',''),
+       NULLIF(a.after->>'scope_revision','')::bigint,
+       a.request_id,
+       COALESCE(a.after->>'resolved_ip',''),
+       COALESCE(a.after->>'requested_by','')
+FROM audit_events a
+LEFT JOIN companies c ON c.id=a.company_id
+LEFT JOIN runners r ON r.id=a.runner_id
+` + whereClause + fmt.Sprintf(`
+ORDER BY a.occurred_at DESC, a.id DESC
+LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProxyAccessAuditItem{}
+	for rows.Next() {
+		var item ProxyAccessAuditItem
+		var taskID, scopeRevision sql.NullInt64
+		if err := rows.Scan(&item.ID, &item.OccurredAt, &item.CompanyID, &item.CompanyName,
+			&taskID, &item.RunnerID, &item.NodeName, &item.Action, &item.Target,
+			&item.Decision, &item.Reason, &scopeRevision, &item.RequestID,
+			&item.ResolvedIP, &item.RequestedBy); err != nil {
+			return nil, err
+		}
+		if taskID.Valid {
+			item.TaskID = &taskID.Int64
+		}
+		if scopeRevision.Valid {
+			item.ScopeRevision = &scopeRevision.Int64
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *ProxyNodeStore) CountAccessAudit(ctx context.Context, f ProxyAccessAuditFilter) (int, error) {
+	whereClause, args := proxyAccessAuditWhere(f)
+	var total int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events a`+whereClause, args...).Scan(&total)
+	return total, err
+}
+
+func proxyAccessAuditWhere(f ProxyAccessAuditFilter) (string, []any) {
 	var where = []string{`a.action LIKE 'proxy.%'`, `a.action NOT LIKE 'proxy.node.%'`}
 	var args []any
 	add := func(cond string, value any) {
@@ -737,47 +807,7 @@ func (s *ProxyNodeStore) ListAccessAudit(ctx context.Context, f ProxyAccessAudit
 	if !f.To.IsZero() {
 		add("a.occurred_at < $%d", f.To)
 	}
-	args = append(args, f.Limit)
-	query := `
-SELECT a.id, a.occurred_at, COALESCE(a.company_id,0), COALESCE(c.name,''),
-       a.task_id, COALESCE(a.runner_id::text,''), COALESCE(r.name,''),
-       a.action, a.target,
-       CASE WHEN a.action LIKE '%deny%' THEN 'deny' ELSE 'allow' END,
-       COALESCE(a.after->>'reason',''),
-       NULLIF(a.after->>'scope_revision','')::bigint,
-       a.request_id,
-       COALESCE(a.after->>'resolved_ip',''),
-       COALESCE(a.after->>'requested_by','')
-FROM audit_events a
-LEFT JOIN companies c ON c.id=a.company_id
-LEFT JOIN runners r ON r.id=a.runner_id
-WHERE ` + strings.Join(where, " AND ") + `
-ORDER BY a.occurred_at DESC, a.id DESC
-LIMIT $` + fmt.Sprint(len(args))
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ProxyAccessAuditItem{}
-	for rows.Next() {
-		var item ProxyAccessAuditItem
-		var taskID, scopeRevision sql.NullInt64
-		if err := rows.Scan(&item.ID, &item.OccurredAt, &item.CompanyID, &item.CompanyName,
-			&taskID, &item.RunnerID, &item.NodeName, &item.Action, &item.Target,
-			&item.Decision, &item.Reason, &scopeRevision, &item.RequestID,
-			&item.ResolvedIP, &item.RequestedBy); err != nil {
-			return nil, err
-		}
-		if taskID.Valid {
-			item.TaskID = &taskID.Int64
-		}
-		if scopeRevision.Valid {
-			item.ScopeRevision = &scopeRevision.Int64
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
+	return " WHERE " + strings.Join(where, " AND "), args
 }
 
 const proxyNodeSelect = `

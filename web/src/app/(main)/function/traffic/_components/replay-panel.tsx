@@ -5,6 +5,7 @@ import * as React from "react";
 import { Loader2Icon, PlusIcon, SendIcon, XIcon } from "lucide-react";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
+import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,6 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { ApiError, api } from "@/lib/api";
 import { parseRawRequest, splitReplayHeaders } from "@/lib/replay";
@@ -146,6 +148,10 @@ export function ReplayPanel({
   const sortedHeaders = (result?.headers ?? [])
     .map((h, position) => ({ ...h, position }))
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  const resultHeadersPagination = useClientPagination(
+    sortedHeaders,
+    `${exchange.id}:${result?.status ?? ""}:${result?.raw?.length ?? 0}`,
+  );
 
   return (
     <div className="space-y-4 p-5">
@@ -288,22 +294,33 @@ export function ReplayPanel({
             </div>
           )}
           {sortedHeaders.length > 0 && (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Header")}</TableHead>
-                  <TableHead>{t("Value")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {sortedHeaders.map((h) => (
-                  <TableRow key={h.position}>
-                    <TableCell className="align-top font-mono text-xs">{h.name}</TableCell>
-                    <TableCell className="whitespace-normal break-all font-mono text-xs">{h.value}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <div className="overflow-hidden rounded-md border">
+              <div className="scrollbar-soft max-h-64 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow>
+                      <TableHead>{t("Header")}</TableHead>
+                      <TableHead>{t("Value")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {resultHeadersPagination.pageItems.map((h) => (
+                      <TableRow key={h.position}>
+                        <TableCell className="align-top font-mono text-xs">{h.name}</TableCell>
+                        <TableCell className="whitespace-normal break-all font-mono text-xs">{h.value}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={resultHeadersPagination.page}
+                pageSize={resultHeadersPagination.pageSize}
+                total={resultHeadersPagination.total}
+                onPageChange={resultHeadersPagination.setPage}
+                onPageSizeChange={resultHeadersPagination.onPageSizeChange}
+              />
+            </div>
           )}
           <div className="-mx-5">
             <HttpCodeBlock raw={result.raw} />

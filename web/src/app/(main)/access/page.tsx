@@ -22,6 +22,7 @@ import { AccessPostureBanner } from "@/components/access/access-posture-banner";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { StatCard } from "@/components/stat-card";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -64,11 +65,14 @@ export default function AccessOverviewPage() {
   const [queryInput, setQueryInput, query] = useDebouncedQueryParam("q");
 
   const [sessions, setSessions] = React.useState<PostexSession[]>([]);
+  const [total, setTotal] = React.useState(0);
   const [connections, setConnections] = React.useState<WebShellConnection[]>([]);
   const [counts, setCounts] = React.useState<AccessCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [gcBusy, setGcBusy] = React.useState(false);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const seq = React.useRef(0);
 
   const c2Visible = Boolean(status?.c2_enabled) || can("system_admin");
@@ -85,13 +89,21 @@ export default function AccessOverviewPage() {
             kind: kind === "all" ? undefined : kind,
             status: statusFilter === "all" ? undefined : statusFilter,
             q: query.trim() || undefined,
-            limit: 50,
+            limit: pageSize,
+            offset: (page - 1) * pageSize,
           }),
           api.accessOverview(companyId),
           api.webshellConnections(companyId).catch(() => ({ connections: [], count: 0 })),
         ]);
         if (id !== seq.current) return;
+        const nextTotal = sessionResp.total ?? sessionResp.sessions.length;
+        if (nextTotal === 0 && page > 1) {
+          setPage(1);
+        } else if (nextTotal > 0 && (page - 1) * pageSize >= nextTotal) {
+          setPage(Math.max(1, Math.ceil(nextTotal / pageSize)));
+        }
         setSessions(sessionResp.sessions);
+        setTotal(nextTotal);
         setCounts(countResp);
         setConnections(connectionResp.connections);
       } catch (err) {
@@ -103,12 +115,17 @@ export default function AccessOverviewPage() {
         }
       }
     },
-    [status?.enabled, companyId, kind, statusFilter, query],
+    [status?.enabled, companyId, kind, statusFilter, query, page, pageSize],
   );
 
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters reset pagination.
+  React.useEffect(() => {
+    setPage(1);
+  }, [companyId, kind, statusFilter, query]);
 
   React.useEffect(() => {
     if (!status?.enabled) return;
@@ -220,8 +237,8 @@ export default function AccessOverviewPage() {
         )}
       </div>
 
-      <Card>
-        <CardContent className="flex flex-col gap-3 p-3">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-3">
           <div className="flex flex-wrap items-center gap-2">
             <Input
               value={queryInput}
@@ -251,9 +268,7 @@ export default function AccessOverviewPage() {
                 ))}
               </SelectContent>
             </Select>
-            <span className="ml-auto text-muted-foreground text-xs">
-              {t("{count} sessions", { count: sessions.length })}
-            </span>
+            <span className="ml-auto text-muted-foreground text-xs">{t("{count} sessions", { count: total })}</span>
             <RefreshButton onClick={() => void load()} busy={refreshing} />
           </div>
 
@@ -276,9 +291,9 @@ export default function AccessOverviewPage() {
               onAction={can("operate") ? () => router.push("/access/webshell") : undefined}
             />
           ) : (
-            <div className="overflow-x-auto rounded-md border">
+            <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
                     <TableHead>{t("Target")}</TableHead>
                     <TableHead>{t("Kind")}</TableHead>
@@ -354,6 +369,17 @@ export default function AccessOverviewPage() {
             </div>
           )}
         </CardContent>
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+        />
       </Card>
     </div>
   );

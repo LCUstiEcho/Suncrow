@@ -133,7 +133,7 @@ type PostexActionFilter struct {
 	Offset int
 }
 
-func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*PostexSession, error) {
+func postexSessionFilterWhere(f PostexSessionFilter) (string, []any, error) {
 	args := []any{}
 	where := []string{"1=1"}
 	if f.CompanyID > 0 {
@@ -146,7 +146,7 @@ func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*
 		args = append(args, strings.TrimSpace(f.Kind))
 		where = append(where, fmt.Sprintf("s.kind=$%d", len(args)))
 	default:
-		return nil, fmt.Errorf("invalid kind filter")
+		return "", nil, fmt.Errorf("invalid kind filter")
 	}
 	if f.Status != "" {
 		switch f.Status {
@@ -154,7 +154,7 @@ func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*
 			args = append(args, f.Status)
 			where = append(where, fmt.Sprintf("s.status=$%d", len(args)))
 		default:
-			return nil, fmt.Errorf("invalid status filter")
+			return "", nil, fmt.Errorf("invalid status filter")
 		}
 	}
 	if !f.IncludeC2 {
@@ -183,6 +183,14 @@ func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*
 			OR lower(COALESCE(a.domain,'')) LIKE $%d OR lower(COALESCE(a.ip,'')) LIKE $%d)`,
 			n, n, n, n, n, n))
 	}
+	return strings.Join(where, " AND "), args, nil
+}
+
+func (d *DB) ListPostexSessions(ctx context.Context, f PostexSessionFilter) ([]*PostexSession, error) {
+	whereClause, args, err := postexSessionFilterWhere(f)
+	if err != nil {
+		return nil, err
+	}
 	limit := f.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -209,7 +217,7 @@ FROM postex_sessions s
 LEFT JOIN companies c ON c.id=s.company_id
 LEFT JOIN assets a ON a.id=s.asset_id
 LEFT JOIN c2_providers p ON p.id=s.c2_provider_id
-WHERE `+strings.Join(where, " AND ")+`
+WHERE `+whereClause+`
 ORDER BY (SELECT count(*) FROM postex_actions x WHERE x.session_id=s.id AND x.status='awaiting_approval') DESC,
          s.last_seen_at DESC, s.id DESC
 LIMIT $`+fmt.Sprintf("%d", len(args)-1)+` OFFSET $`+fmt.Sprintf("%d", len(args)), args...)
@@ -226,6 +234,20 @@ LIMIT $`+fmt.Sprintf("%d", len(args)-1)+` OFFSET $`+fmt.Sprintf("%d", len(args))
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func (d *DB) CountPostexSessions(ctx context.Context, f PostexSessionFilter) (int, error) {
+	whereClause, args, err := postexSessionFilterWhere(f)
+	if err != nil {
+		return 0, err
+	}
+	var total int
+	err = d.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM postex_sessions s LEFT JOIN assets a ON a.id=s.asset_id WHERE `+whereClause,
+		args...,
+	).Scan(&total)
+	return total, err
 }
 
 func scanPostexSession(rows *sql.Rows) (*PostexSession, error) {

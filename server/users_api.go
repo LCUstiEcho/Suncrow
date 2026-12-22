@@ -78,12 +78,17 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	cursor, _ := strconv.ParseInt(q.Get("cursor"), 10, 64)
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
 	filter := db.UserListFilter{
 		Query:  q.Get("query"),
 		Role:   q.Get("role"),
 		Status: q.Get("status"),
 		Limit:  atoiDefault(q.Get("limit"), 50),
 		Cursor: cursor,
+		Offset: offset,
 	}
 	if filter.Limit <= 0 {
 		filter.Limit = 50
@@ -100,11 +105,21 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
+	summary, err := pg.SummarizeUsers(filter)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
 	var next int64
 	if len(users) == filter.Limit {
 		next = users[len(users)-1].ID
 	}
-	writeJSON(w, 200, map[string]any{"users": users, "next_cursor": next})
+	writeJSON(w, 200, map[string]any{
+		"users":       users,
+		"next_cursor": next,
+		"total":       summary.Total,
+		"summary":     summary,
+	})
 }
 
 // GET /api/admin/users/{id}
@@ -640,11 +655,16 @@ func (s *Server) adminUserAudit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
+	total, err := pg.CountUserAudit(filter)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
 	var nextCursor int64
 	if len(events) == limit {
 		nextCursor = events[len(events)-1].ID
 	}
-	writeJSON(w, 200, map[string]any{"events": events, "next_cursor": nextCursor})
+	writeJSON(w, 200, map[string]any{"events": events, "next_cursor": nextCursor, "total": total})
 }
 
 // GET /api/admin/auth-audit?query=&ip=&result=&since=&before=&cursor=&limit=
@@ -668,6 +688,11 @@ func (s *Server) adminAuthAudit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
+	total, err := pg.CountUserAudit(filter)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
 	summary, err := pg.SummarizeAuthAudit(filter)
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
@@ -681,6 +706,7 @@ func (s *Server) adminAuthAudit(w http.ResponseWriter, r *http.Request) {
 		"events":      events,
 		"summary":     summary,
 		"next_cursor": nextCursor,
+		"total":       total,
 	})
 }
 

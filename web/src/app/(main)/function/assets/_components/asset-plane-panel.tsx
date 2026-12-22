@@ -10,7 +10,6 @@ import {
   ArrowRightIcon,
   BoxesIcon,
   Building2Icon,
-  ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   Clock3Icon,
@@ -39,6 +38,7 @@ import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { RefreshButton } from "@/components/refresh-button";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -164,7 +164,6 @@ function queryBoolean(value: boolean | undefined): "true" | "false" | null {
   return value ? "true" : "false";
 }
 
-const PAGE_SIZES = [25, 50, 100];
 const PLANE_EXPORT_MAX_ROWS = 200000;
 const PLANE_XLSX_MAX_ROWS = 100000;
 const SYNC_STATUS_FILTER_OPTIONS = [
@@ -609,7 +608,7 @@ export function AssetPlanePanel({
   const [urlReadyKey, setUrlReadyKey] = React.useState("");
   const preserveFiltersOnTypeChangeRef = React.useRef<string | null>(null);
   const [page, setPage] = React.useState(0);
-  const [pageSize, setPageSize] = React.useState(25);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [refreshTick, setRefreshTick] = React.useState(0);
   const [filtersCollapsed, setFiltersCollapsed] = React.useState(false);
   const [filtersOpen, setFiltersOpen] = React.useState(false);
@@ -1404,9 +1403,6 @@ export function AssetPlanePanel({
   );
   const items = list?.items ?? [];
   const total = list?.total ?? 0;
-  const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
-  const firstItem = total === 0 ? 0 : page * pageSize + 1;
-  const lastItem = total === 0 ? 0 : Math.min(total, page * pageSize + items.length);
   const pageIds = items.map((item) => item.ref_id);
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedRefs.has(id));
   const somePageSelected = pageIds.some((id) => selectedRefs.has(id));
@@ -1890,66 +1886,17 @@ export function AssetPlanePanel({
                   )}
                 </div>
 
-                {total > 0 && (
-                  <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
-                    <span className="tabular-nums">
-                      {firstItem}–{lastItem} / {total}
-                    </span>
-                    <div className="ml-auto flex items-center gap-2">
-                      <Select
-                        value={String(pageSize)}
-                        onValueChange={(value) => {
-                          setPageSize(Number(value));
-                          setPage(0);
-                        }}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="h-7 w-24 text-xs"
-                          aria-label={planeText("每页数量", "Page size")}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent position="popper">
-                          <SelectGroup>
-                            {PAGE_SIZES.map((size) => (
-                              <SelectItem key={size} value={String(size)}>
-                                {planeText(`${size} 条/页`, `${size} / page`)}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                      {lastPage > 0 && (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            className="size-7"
-                            disabled={page <= 0 || listLoading}
-                            onClick={() => setPage((value) => Math.max(0, value - 1))}
-                            aria-label={planeText("上一页", "Previous page")}
-                          >
-                            <ChevronLeftIcon />
-                          </Button>
-                          <span className="tabular-nums">
-                            {page + 1} / {lastPage + 1}
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            className="size-7"
-                            disabled={page >= lastPage || listLoading}
-                            onClick={() => setPage((value) => Math.min(lastPage, value + 1))}
-                            aria-label={planeText("下一页", "Next page")}
-                          >
-                            <ChevronRightIcon />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
+                <TablePagination
+                  page={page + 1}
+                  pageSize={pageSize}
+                  total={total}
+                  pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                  onPageChange={(nextPage) => setPage(nextPage - 1)}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(0);
+                  }}
+                />
               </Card>
             </div>
           </>

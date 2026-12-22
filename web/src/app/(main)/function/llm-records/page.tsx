@@ -2,18 +2,10 @@
 
 import * as React from "react";
 
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CopyIcon,
-  Loader2Icon,
-  SearchIcon,
-  Trash2Icon,
-  XIcon,
-} from "lucide-react";
+import { CheckIcon, CopyIcon, Loader2Icon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -87,8 +79,6 @@ function CopyButton({ text }: { text: string }) {
     </Button>
   );
 }
-
-const PAGE_SIZES = [25, 50, 100];
 
 export default function LLMRecordsPage() {
   const [state, dispatch] = React.useReducer(llmRecordsPageReducer, initialLLMRecordsPageState);
@@ -234,10 +224,6 @@ export default function LLMRecordsPage() {
     };
   }, [selected]);
 
-  const totalPages = Math.max(1, Math.ceil(total / size));
-  const rangeStart = total === 0 ? 0 : page * size + 1;
-  const rangeEnd = page * size + records.length;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <PageHeader
@@ -297,22 +283,6 @@ export default function LLMRecordsPage() {
           <Trash2Icon className="size-3.5" />
           {t("Delete task conversations")}
         </Button>
-        <Select
-          value={String(size)}
-          onValueChange={(v) => dispatch({ type: "pagination/sizeChanged", size: Number(v) })}
-        >
-          <SelectTrigger size="sm" className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {t("{count} / page", { count: n })}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
         {/* Recording on/off — off means no LLM calls are recorded */}
         <div className="flex items-center gap-2 rounded-md border px-2.5 py-1">
           <Switch
@@ -332,39 +302,12 @@ export default function LLMRecordsPage() {
             {recEnabled ? t("Recording") : t("Off")}
           </label>
         </div>
-
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">
-            {rangeStart}–{rangeEnd} / {total}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page <= 0}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: page - 1 })}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page + 1} / {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page + 1 >= totalPages}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: Math.min(totalPages - 1, page + 1) })}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
       </div>
 
       {/* History table + inline detail (Burp-style split) */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
@@ -444,6 +387,14 @@ export default function LLMRecordsPage() {
               </TableBody>
             </Table>
           </div>
+          <TablePagination
+            page={page + 1}
+            pageSize={size}
+            total={total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage - 1 })}
+            onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+          />
         </Card>
 
         {/* Inline detail panel */}

@@ -13,12 +13,12 @@ import {
   PlayIcon,
   RefreshCwIcon,
   RotateCcwIcon,
-  SearchIcon,
   ShieldAlertIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +38,7 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
-import type { AssetCollectionGap, AssetCollectionGapPage, AssetGapReason, AssetGapStatus } from "@/lib/types";
+import type { AssetCollectionGap, AssetCollectionGapPage, AssetGapReason } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
@@ -106,6 +106,8 @@ export default function AssetCollectionGapsPage() {
   const [reason, setReason] = useQueryState("reason", "");
   const ownerScope = ownerScopeParam || (companyID ? `company:${companyID}` : "");
   const [page, setPage] = React.useState<AssetCollectionGapPage | null>(null);
+  const [currentPage, setCurrentPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [snoozeTarget, setSnoozeTarget] = React.useState<AssetCollectionGap | null>(null);
@@ -123,8 +125,14 @@ export default function AssetCollectionGapsPage() {
         plane: plane || undefined,
         status: status || undefined,
         reason: reason || undefined,
-        limit: 100,
+        limit: pageSize,
+        offset: (currentPage - 1) * pageSize,
       });
+      if (next.total === 0 && currentPage > 1) {
+        setCurrentPage(1);
+      } else if (next.total > 0 && (currentPage - 1) * pageSize >= next.total) {
+        setCurrentPage(Math.max(1, Math.ceil(next.total / pageSize)));
+      }
       setPage(next);
     } catch (error) {
       toast.error(t("Failed to load collection gaps"), {
@@ -133,6 +141,11 @@ export default function AssetCollectionGapsPage() {
     } finally {
       setLoading(false);
     }
+  }, [ownerScope, plane, reason, status, currentPage, pageSize]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters reset pagination.
+  React.useEffect(() => {
+    setCurrentPage(1);
   }, [ownerScope, plane, reason, status]);
 
   React.useEffect(() => {
@@ -365,9 +378,9 @@ export default function AssetCollectionGapsPage() {
               <p className="text-muted-foreground text-xs">{t("Try recalculating or clear the current filters.")}</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="scrollbar-soft max-h-[60vh] overflow-auto">
               <table className="w-full text-sm">
-                <thead className="border-b bg-muted/30 text-left text-muted-foreground text-xs">
+                <thead className="sticky top-0 z-10 border-b bg-card text-left text-muted-foreground text-xs">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">{t("Gap")}</th>
                     <th className="px-3 py-2.5 font-medium">{t("Entity")}</th>
@@ -504,6 +517,19 @@ export default function AssetCollectionGapsPage() {
                 </tbody>
               </table>
             </div>
+          )}
+          {!loading && (page?.total ?? 0) > 0 && (
+            <TablePagination
+              page={currentPage}
+              pageSize={pageSize}
+              total={page?.total ?? 0}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+            />
           )}
         </CardContent>
       </Card>

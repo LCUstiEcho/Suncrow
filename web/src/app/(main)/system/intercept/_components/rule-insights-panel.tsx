@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -27,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type {
@@ -412,6 +414,7 @@ export function RuleInsightsPanel({
   }
 
   const activeRules = React.useMemo(() => (insights?.rules ?? []).filter((row) => row.hits > 0), [insights]);
+  const activeRulesPagination = useClientPagination(activeRules, days);
   const ruleByID = React.useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules]);
   const approvalRate = insights?.approval_rate === undefined ? "—" : `${insights.approval_rate.toFixed(1)}%`;
   const runtimePaused = Boolean(
@@ -637,7 +640,7 @@ export function RuleInsightsPanel({
           ) : null}
         </div>
 
-        <CardContent className="min-h-0 flex-1 overflow-auto p-0 [&_[data-slot=table-container]]:overflow-visible">
+        <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
           {loading && !insights ? (
             <p className="p-6 text-sm text-muted-foreground">{t("Loading…")}</p>
           ) : error && !insights ? (
@@ -652,151 +655,166 @@ export function RuleInsightsPanel({
               </p>
             </div>
           ) : (
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>{t("Rule")}</TableHead>
-                  <TableHead className="w-[72px] text-right">{t("Hits")}</TableHead>
-                  <TableHead className="w-[150px]">{t("Approval rate")}</TableHead>
-                  <TableHead>{t("Recent requests")}</TableHead>
-                  <TableHead className="w-[190px]">{t("Recommendation")}</TableHead>
-                  <TableHead className="w-[178px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {activeRules.map((row) => {
-                  const rule = ruleByID.get(row.rule_id);
-                  return (
-                    <TableRow key={row.rule_id} className={!row.enabled ? "opacity-60" : ""}>
-                      <TableCell className="max-w-[260px]">
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate text-sm font-medium" title={row.name}>
-                              {row.name}
-                            </span>
-                            {!row.enabled ? (
-                              <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal">
-                                {t("Disabled")}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <StatusBadge
-                            domain="severity"
-                            value={row.risk_level}
-                            className="w-fit px-1.5 py-0 text-[10px]"
-                          />
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">{row.hits}</TableCell>
-                      <TableCell className="text-xs">
-                        <RateCell row={row} />
-                      </TableCell>
-                      <TableCell className="max-w-[360px]">
-                        {(row.sample_groups?.length
-                          ? row.sample_groups
-                          : row.samples?.map((sample) => ({
-                              signature: sample,
-                              sample,
-                              count: 1,
-                              pending_id: undefined,
-                            }))
-                        )?.length ? (
-                          <div className="flex flex-col gap-1">
+            <>
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>{t("Rule")}</TableHead>
+                      <TableHead className="w-[72px] text-right">{t("Hits")}</TableHead>
+                      <TableHead className="w-[150px]">{t("Approval rate")}</TableHead>
+                      <TableHead>{t("Recent requests")}</TableHead>
+                      <TableHead className="w-[190px]">{t("Recommendation")}</TableHead>
+                      <TableHead className="w-[178px]" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {activeRulesPagination.pageItems.map((row) => {
+                      const rule = ruleByID.get(row.rule_id);
+                      return (
+                        <TableRow key={row.rule_id} className={!row.enabled ? "opacity-60" : ""}>
+                          <TableCell className="max-w-[260px]">
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate text-sm font-medium" title={row.name}>
+                                  {row.name}
+                                </span>
+                                {!row.enabled ? (
+                                  <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal">
+                                    {t("Disabled")}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <StatusBadge
+                                domain="severity"
+                                value={row.risk_level}
+                                className="w-fit px-1.5 py-0 text-[10px]"
+                              />
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs tabular-nums">{row.hits}</TableCell>
+                          <TableCell className="text-xs">
+                            <RateCell row={row} />
+                          </TableCell>
+                          <TableCell className="max-w-[360px]">
                             {(row.sample_groups?.length
                               ? row.sample_groups
-                              : (row.samples ?? []).map((sample) => ({
+                              : row.samples?.map((sample) => ({
                                   signature: sample,
                                   sample,
                                   count: 1,
                                   pending_id: undefined,
                                 }))
-                            )
-                              .slice(0, 2)
-                              .map((group, index) => (
-                                <div key={`${row.rule_id}-${index}`} className="flex min-w-0 items-center gap-1">
-                                  <code
-                                    className="block min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-0.5 text-[11px]"
-                                    title={group.sample}
-                                  >
-                                    {group.sample}
-                                  </code>
-                                  {group.count > 1 ? (
-                                    <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px] tabular-nums">
-                                      ×{group.count}
-                                    </Badge>
-                                  ) : null}
-                                  {rule && group.pending_id ? (
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      className="h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-foreground"
-                                      title={t("Save as regression sample")}
-                                      onClick={() => openSampleDialog(rule, group.pending_id)}
-                                    >
-                                      <FlagIcon className="h-3 w-3" />
-                                    </Button>
-                                  ) : null}
-                                </div>
-                              ))}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-auto max-w-[180px] whitespace-normal px-2 py-1 text-[11px] font-medium",
-                            RECOMMENDATION_TONE[row.recommendation],
-                          )}
-                        >
-                          {t(RECOMMENDATION_LABEL[row.recommendation])}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 px-2 text-xs"
-                            disabled={!rule || rule.match_target === "api_docs"}
-                            title={
-                              rule?.match_target === "api_docs"
-                                ? t("Preview is unavailable for API documentation rules")
-                                : undefined
-                            }
-                            onClick={() => rule && openPreview(rule)}
-                          >
-                            <EyeIcon className="h-3.5 w-3.5" />
-                            {t("Preview")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2 text-xs"
-                            disabled={!rule}
-                            onClick={() => rule && onEdit(rule)}
-                          >
-                            {t("Edit rule")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                            disabled={!rule}
-                            title={t("Regression samples")}
-                            onClick={() => rule && openSampleDialog(rule)}
-                          >
-                            <FlagIcon className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+                            )?.length ? (
+                              <div className="flex flex-col gap-1">
+                                {(row.sample_groups?.length
+                                  ? row.sample_groups
+                                  : (row.samples ?? []).map((sample) => ({
+                                      signature: sample,
+                                      sample,
+                                      count: 1,
+                                      pending_id: undefined,
+                                    }))
+                                )
+                                  .slice(0, 2)
+                                  .map((group, index) => (
+                                    <div key={`${row.rule_id}-${index}`} className="flex min-w-0 items-center gap-1">
+                                      <code
+                                        className="block min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-0.5 text-[11px]"
+                                        title={group.sample}
+                                      >
+                                        {group.sample}
+                                      </code>
+                                      {group.count > 1 ? (
+                                        <Badge
+                                          variant="secondary"
+                                          className="h-4 shrink-0 px-1 text-[10px] tabular-nums"
+                                        >
+                                          ×{group.count}
+                                        </Badge>
+                                      ) : null}
+                                      {rule && group.pending_id ? (
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+                                          title={t("Save as regression sample")}
+                                          onClick={() => openSampleDialog(rule, group.pending_id)}
+                                        >
+                                          <FlagIcon className="h-3 w-3" />
+                                        </Button>
+                                      ) : null}
+                                    </div>
+                                  ))}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "h-auto max-w-[180px] whitespace-normal px-2 py-1 text-[11px] font-medium",
+                                RECOMMENDATION_TONE[row.recommendation],
+                              )}
+                            >
+                              {t(RECOMMENDATION_LABEL[row.recommendation])}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs"
+                                disabled={!rule || rule.match_target === "api_docs"}
+                                title={
+                                  rule?.match_target === "api_docs"
+                                    ? t("Preview is unavailable for API documentation rules")
+                                    : undefined
+                                }
+                                onClick={() => rule && openPreview(rule)}
+                              >
+                                <EyeIcon className="h-3.5 w-3.5" />
+                                {t("Preview")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-xs"
+                                disabled={!rule}
+                                onClick={() => rule && onEdit(rule)}
+                              >
+                                {t("Edit rule")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                                disabled={!rule}
+                                title={t("Regression samples")}
+                                onClick={() => rule && openSampleDialog(rule)}
+                              >
+                                <FlagIcon className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={activeRulesPagination.page}
+                pageSize={activeRulesPagination.pageSize}
+                total={activeRulesPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={activeRulesPagination.setPage}
+                onPageSizeChange={activeRulesPagination.onPageSizeChange}
+              />
+            </>
           )}
         </CardContent>
       </Card>

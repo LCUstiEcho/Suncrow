@@ -5,8 +5,6 @@ import * as React from "react";
 import {
   ArrowDownWideNarrowIcon,
   ArrowUpNarrowWideIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   DownloadIcon,
   EraserIcon,
   FilterXIcon,
@@ -24,6 +22,7 @@ import { toast } from "sonner";
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
 import { PageHeader } from "@/components/page-header";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -88,8 +87,6 @@ function requestWithHost(raw: string, exchange: TrafficExchange): string {
 // Fixed method set (server filters exact-match); avoids deriving options from a
 // single page, which would only ever list the methods on that page.
 const METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
-const PAGE_SIZES = [25, 50, 100, 200];
-
 // Server-sortable columns. The list is sent to the backend verbatim as `sort`,
 // which whitelists these same names, so keep them in sync with traffic.Page.
 const SORT_FIELDS = ["ts", "status", "resp_len"] as const;
@@ -392,9 +389,6 @@ export default function TrafficPage() {
 
   const exchanges = React.useMemo(() => traffic?.exchanges ?? [], [traffic]);
   const total = traffic?.total ?? exchanges.length;
-  const pageCount = Math.max(1, Math.ceil(total / size));
-  const rangeStart = total === 0 ? 0 : page * size + 1;
-  const rangeEnd = page * size + exchanges.length;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
@@ -681,48 +675,6 @@ export default function TrafficPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select
-              value={String(size)}
-              onValueChange={(v) => dispatch({ type: "pagination/sizeChanged", size: Number(v) })}
-            >
-              <SelectTrigger size="sm" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {t("{count} / page", { count: n })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="tabular-nums">
-                {rangeStart}–{rangeEnd} / {total}
-              </span>
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-8"
-                disabled={page <= 0}
-                onClick={() => dispatch({ type: "previousPageRequested" })}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <span className="tabular-nums">
-                {page + 1} / {pageCount}
-              </span>
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-8"
-                disabled={page + 1 >= pageCount}
-                onClick={() => dispatch({ type: "nextPageRequested", pageCount })}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </div>
           </div>
 
           {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
@@ -822,7 +774,7 @@ export default function TrafficPage() {
           {/* History table */}
           <div className="flex min-h-0 flex-1 flex-col">
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-              <div className="min-h-0 flex-1 overflow-auto">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
                   <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
@@ -928,6 +880,14 @@ export default function TrafficPage() {
                   </TableBody>
                 </Table>
               </div>
+              <TablePagination
+                page={page + 1}
+                pageSize={size}
+                total={total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage - 1 })}
+                onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+              />
             </Card>
           </div>
 

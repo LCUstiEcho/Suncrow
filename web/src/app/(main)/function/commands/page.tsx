@@ -2,15 +2,15 @@
 
 import * as React from "react";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon } from "lucide-react";
+import { BarChart3Icon, Loader2Icon, SearchIcon } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useRecordHistory } from "@/hooks/use-record-history";
@@ -42,7 +42,6 @@ function truncate(s: string, maxLen: number): string {
   return first.slice(0, maxLen) + "…";
 }
 
-const PAGE_SIZES = [25, 50, 100];
 const CMD_MAX_LEN = 80;
 
 export default function CommandsPage() {
@@ -109,10 +108,6 @@ export default function CommandsPage() {
   const statsTotal = stats.items.reduce((n, s) => n + s.total, 0);
   const statsErrors = stats.items.reduce((n, s) => n + s.errors, 0);
   const statsMax = stats.items.reduce((n, s) => Math.max(n, s.total), 0);
-  const totalPages = Math.max(1, Math.ceil(total / size));
-  const rangeStart = total === 0 ? 0 : page * size + 1;
-  const rangeEnd = page * size + commands.length;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <PageHeader
@@ -142,22 +137,6 @@ export default function CommandsPage() {
           value={filters.task}
           onChange={(e) => dispatch({ type: "taskFilterChanged", task: e.target.value })}
         />
-        <Select
-          value={String(size)}
-          onValueChange={(v) => dispatch({ type: "pagination/sizeChanged", size: Number(v) })}
-        >
-          <SelectTrigger size="sm" className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {t("{count} / page", { count: n })}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
         <Button
           variant="outline"
           size="sm"
@@ -167,108 +146,87 @@ export default function CommandsPage() {
           <BarChart3Icon className="size-4" />
           {t("Stats")}
         </Button>
-
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">
-            {rangeStart}–{rangeEnd} / {total}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page <= 0}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: page - 1 })}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page + 1} / {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page + 1 >= totalPages}
-            onClick={() => dispatch({ type: "pagination/pageChanged", page: Math.min(totalPages - 1, page + 1) })}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
       </div>
 
       {/* History table */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col">
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+          <Table>
+            <TableHeader className="sticky top-0 z-10 bg-card">
+              <TableRow>
+                <TableHead className="w-[130px]">{t("Time")}</TableHead>
+                <TableHead className="w-[60px]">{t("Task")}</TableHead>
+                <TableHead className="w-[90px]">{t("Worker")}</TableHead>
+                <TableHead className="w-[110px]">{t("Tool")}</TableHead>
+                <TableHead>{t("Input")}</TableHead>
+                <TableHead className="w-[60px]">{t("Status")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading && commands.length === 0 ? (
                 <TableRow>
-                  <TableHead className="w-[130px]">{t("Time")}</TableHead>
-                  <TableHead className="w-[60px]">{t("Task")}</TableHead>
-                  <TableHead className="w-[90px]">{t("Worker")}</TableHead>
-                  <TableHead className="w-[110px]">{t("Tool")}</TableHead>
-                  <TableHead>{t("Input")}</TableHead>
-                  <TableHead className="w-[60px]">{t("Status")}</TableHead>
+                  <TableCell colSpan={6} className="py-12 text-center">
+                    <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading && commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center">
-                      <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+              ) : commands.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
+                    {t("No tool execution records yet")}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                commands.map((cmd) => (
+                  <TableRow
+                    key={cmd.id}
+                    className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
+                    onClick={() => selectCommand(cmd)}
+                  >
+                    <TableCell className="text-xs text-muted-foreground tabular-nums">
+                      {formatShortDateTime(cmd.created_at)}
+                    </TableCell>
+                    <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="text-xs font-mono">
+                        {cmd.worker || "-"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary" className="text-xs font-mono">
+                        {cmd.tool || "-"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-w-0">
+                      <code className="block truncate font-mono text-xs">
+                        {truncate(toolInput(cmd.command), CMD_MAX_LEN)}
+                      </code>
+                    </TableCell>
+                    <TableCell>
+                      {cmd.is_error ? (
+                        <Badge variant="destructive" className="text-xs">
+                          {t("Failed")}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="border-success/30 bg-success/10 text-xs text-success">
+                          {t("Success")}
+                        </Badge>
+                      )}
                     </TableCell>
                   </TableRow>
-                ) : commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
-                      {t("No tool execution records yet")}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  commands.map((cmd) => (
-                    <TableRow
-                      key={cmd.id}
-                      className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
-                      onClick={() => selectCommand(cmd)}
-                    >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {formatShortDateTime(cmd.created_at)}
-                      </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-xs font-mono">
-                          {cmd.worker || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="text-xs font-mono">
-                          {cmd.tool || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-0">
-                        <code className="block truncate font-mono text-xs">
-                          {truncate(toolInput(cmd.command), CMD_MAX_LEN)}
-                        </code>
-                      </TableCell>
-                      <TableCell>
-                        {cmd.is_error ? (
-                          <Badge variant="destructive" className="text-xs">
-                            {t("Failed")}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="border-success/30 bg-success/10 text-xs text-success">
-                            {t("Success")}
-                          </Badge>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </Card>
-      </div>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+        <TablePagination
+          page={page + 1}
+          pageSize={size}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage - 1 })}
+          onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+        />
+      </Card>
 
       {/* Tool call stats: the same set of records as the table (same filters, no pagination) */}
       <Dialog open={stats.open} onOpenChange={(open) => dispatch({ type: "statsOpenChanged", open })}>

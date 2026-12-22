@@ -5,6 +5,7 @@ import * as React from "react";
 import { Building2Icon, Loader2Icon, PlugZapIcon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetSourceConfig, Company, ICPLookupRow } from "@/lib/types";
@@ -29,6 +31,7 @@ export function ICPPanel() {
   const [enabled, setEnabled] = React.useState(false);
   const [overwrite, setOverwrite] = React.useState(false);
   const [rows, setRows] = React.useState<ICPLookupRow[]>([]);
+  const rowsPagination = useClientPagination(rows, `${rows.length}:${rows[0]?.domain ?? ""}:${rows[0]?.icp ?? ""}`);
   const [manual, setManual] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState<"save" | "test" | "lookup" | "manual" | "">("");
@@ -250,9 +253,9 @@ export function ICPPanel() {
             <CardTitle className="text-base">{t("Lookup results")}</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="max-h-72 overflow-auto">
+            <div className="scrollbar-soft max-h-72 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
                     <TableHead>{t("Domain")}</TableHead>
                     <TableHead>{t("ICP")}</TableHead>
@@ -261,7 +264,7 @@ export function ICPPanel() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map((row) => (
+                  {rowsPagination.pageItems.map((row) => (
                     <TableRow key={row.domain}>
                       <TableCell className="font-mono text-xs">{row.domain}</TableCell>
                       <TableCell>{row.icp || "—"}</TableCell>
@@ -274,6 +277,14 @@ export function ICPPanel() {
                 </TableBody>
               </Table>
             </div>
+            <TablePagination
+              page={rowsPagination.page}
+              pageSize={rowsPagination.pageSize}
+              total={rowsPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={rowsPagination.setPage}
+              onPageSizeChange={rowsPagination.onPageSizeChange}
+            />
           </CardContent>
         </Card>
       ) : null}

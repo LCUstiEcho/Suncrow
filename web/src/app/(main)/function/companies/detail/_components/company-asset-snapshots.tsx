@@ -5,10 +5,13 @@ import * as React from "react";
 import { ArrowDownIcon, ArrowRightIcon, ArrowUpIcon, CameraIcon, DownloadIcon, HistoryIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -152,41 +155,45 @@ function SnapshotDiffTable({ before, after }: { before: CompanyAssetSnapshot; af
   const format = (value: number | null, percent?: boolean) =>
     value == null ? "—" : `${value.toLocaleString()}${percent ? "%" : ""}`;
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b bg-muted/40 text-left text-muted-foreground">
-            <th className="px-3 py-2 font-medium">{t("Metric")}</th>
-            <th className="px-3 py-2 text-right font-medium">{t("Before")}</th>
-            <th className="px-3 py-2 text-right font-medium">{t("After")}</th>
-            <th className="px-3 py-2 text-right font-medium">{t("Change")}</th>
-          </tr>
-        </thead>
-        <tbody>
+    <div className="scrollbar-soft max-h-96 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
+      <Table className="text-xs">
+        <TableHeader className="sticky top-0 z-10 bg-card [&_th]:h-auto [&_th]:px-3 [&_th]:py-2 text-muted-foreground">
+          <TableRow className="hover:bg-transparent">
+            <TableHead>{t("Metric")}</TableHead>
+            <TableHead className="text-right">{t("Before")}</TableHead>
+            <TableHead className="text-right">{t("After")}</TableHead>
+            <TableHead className="text-right">{t("Change")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {groups.map((group) => (
             <React.Fragment key={group.label}>
-              <tr className="border-b bg-muted/20">
-                <td
+              <TableRow className="bg-muted/20 hover:bg-muted/20">
+                <TableCell
                   colSpan={4}
                   className="px-3 py-1.5 font-medium text-[11px] text-muted-foreground uppercase tracking-wide"
                 >
                   {group.label}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
               {group.rows.map((row) => (
-                <tr key={row.key} className="border-b last:border-b-0">
-                  <td className="px-3 py-1.5">{row.label}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{format(row.before, row.percent)}</td>
-                  <td className="px-3 py-1.5 text-right font-medium tabular-nums">{format(row.after, row.percent)}</td>
-                  <td className="px-3 py-1.5 text-right">
+                <TableRow key={row.key}>
+                  <TableCell className="px-3 py-1.5">{row.label}</TableCell>
+                  <TableCell className="px-3 py-1.5 text-right tabular-nums">
+                    {format(row.before, row.percent)}
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5 text-right font-medium tabular-nums">
+                    {format(row.after, row.percent)}
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5 text-right">
                     <DeltaCell before={row.before} after={row.after} percent={row.percent} />
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
             </React.Fragment>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -228,6 +235,7 @@ function snapshotChangeDetail(item: CompanySnapshotEntityChange): string {
 }
 
 function SnapshotEntityDiff({ diff }: { diff: CompanySnapshotDiff }) {
+  const entityPagination = useClientPagination(diff.items ?? [], `${diff.total}:${diff.items?.length ?? 0}`);
   if (!diff.available) {
     return (
       <p className="rounded-lg border border-dashed px-3 py-3 text-muted-foreground text-xs">
@@ -261,30 +269,39 @@ function SnapshotEntityDiff({ diff }: { diff: CompanySnapshotDiff }) {
           </span>
         )}
       </div>
-      <div className="max-h-72 overflow-auto rounded-lg border">
-        <table className="w-full text-xs">
-          <thead className="sticky top-0 border-b bg-muted/60 text-left text-muted-foreground">
-            <tr>
-              <th className="px-3 py-1.5 font-medium">{t("Change")}</th>
-              <th className="px-3 py-1.5 font-medium">{t("Entity")}</th>
-              <th className="px-3 py-1.5 font-medium">{t("Details")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {diff.items.map((item, index) => (
-              <tr key={`${item.ref_id}-${item.change_kind}-${index}`} className="border-b last:border-b-0">
-                <td className="whitespace-nowrap px-3 py-1.5">
-                  {SNAPSHOT_CHANGE_LABEL[item.change_kind] ?? item.change_kind}
-                </td>
-                <td className="max-w-56 px-3 py-1.5">
-                  <span className="truncate font-medium">{item.name || `#${item.ref_id}`}</span>
-                  <span className="ml-1.5 text-muted-foreground text-[10px]">{item.plane}</span>
-                </td>
-                <td className="px-3 py-1.5 text-muted-foreground">{snapshotChangeDetail(item)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="overflow-hidden rounded-lg border">
+        <div className="scrollbar-soft max-h-72 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+          <Table className="text-xs">
+            <TableHeader className="sticky top-0 z-10 bg-card text-muted-foreground [&_th]:h-auto [&_th]:px-3 [&_th]:py-1.5 [&_th]:font-medium">
+              <TableRow className="hover:bg-transparent">
+                <TableHead>{t("Change")}</TableHead>
+                <TableHead>{t("Entity")}</TableHead>
+                <TableHead>{t("Details")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entityPagination.pageItems.map((item, index) => (
+                <TableRow key={`${item.ref_id}-${item.change_kind}-${index}`}>
+                  <TableCell className="whitespace-nowrap px-3 py-1.5">
+                    {SNAPSHOT_CHANGE_LABEL[item.change_kind] ?? item.change_kind}
+                  </TableCell>
+                  <TableCell className="max-w-56 px-3 py-1.5">
+                    <span className="truncate font-medium">{item.name || `#${item.ref_id}`}</span>
+                    <span className="ml-1.5 text-muted-foreground text-[10px]">{item.plane}</span>
+                  </TableCell>
+                  <TableCell className="px-3 py-1.5 text-muted-foreground">{snapshotChangeDetail(item)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        <TablePagination
+          page={entityPagination.page}
+          pageSize={entityPagination.pageSize}
+          total={entityPagination.total}
+          onPageChange={entityPagination.setPage}
+          onPageSizeChange={entityPagination.onPageSizeChange}
+        />
       </div>
     </div>
   );
