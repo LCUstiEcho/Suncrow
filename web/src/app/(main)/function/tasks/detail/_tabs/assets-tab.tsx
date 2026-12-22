@@ -193,7 +193,7 @@ function AssetCard({
     );
   }
   return (
-    <Card className="flex min-h-0 flex-1 flex-col py-0">
+    <Card className="flex max-h-full min-h-0 flex-col py-0">
       <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-auto p-0">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
@@ -483,21 +483,22 @@ export function AssetsTab({ taskId, assetRefs }: { taskId: string; assetRefs?: T
       <Tabs
         value={tab}
         onValueChange={(value) => dispatch({ type: "tabChanged", tab: value as NewAssetType })}
-        className="flex min-h-0 flex-1 flex-col gap-2"
+        className="flex min-h-0 flex-1 flex-col gap-3"
       >
-        <div className="overflow-x-auto overflow-y-hidden">
-          <TabsList className="w-max">
-            {TABS.map((item) => (
-              <TabsTrigger key={item.key} value={item.key}>
-                <item.icon data-icon="inline-start" />
-                {item.label}
-                <span className="text-muted-foreground tabular-nums">{counts[item.key] ?? 0}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 overflow-x-auto overflow-y-hidden">
+            <TabsList className="w-max">
+              {TABS.map((item) => (
+                <TabsTrigger key={item.key} value={item.key}>
+                  <item.icon data-icon="inline-start" />
+                  {item.label}
+                  <span className="text-muted-foreground tabular-nums">{counts[item.key] ?? 0}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          <div className="ml-auto min-w-0 max-w-2xl flex-1 basis-[280px]">{searchBox}</div>
         </div>
-
-        {searchBox}
 
         <TabsContent value="root_domain" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AssetCard cols={[t("Domain"), t("ICP record"), t("Source"), t("Actions")]} {...commonCardProps}>

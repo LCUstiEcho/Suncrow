@@ -360,7 +360,7 @@ export function AssetDslSearch({
   const cursorPos = () => inputRef.current?.selectionStart ?? query.length;
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <div className="relative w-full max-w-2xl">
         <div
           className={cn(
