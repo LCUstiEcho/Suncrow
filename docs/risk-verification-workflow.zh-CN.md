@@ -18,11 +18,11 @@
 已落地：
 
 - L0 规则复核 + L1 AI 复核产出 `risk_review_suggestions`：`verdict`、`recommended_action`、`verification_plan {goal, checks}`（AI 建议才有 plan，规则建议通常为空）。
-- L2 只读验证：`risk_verification_requests` + `risk_verify` 受限任务（服务端执行，模型无工具）。checks 白名单：`http_fingerprint`、`version_probe`、`nuclei_tech`（仅 28 个技术识别模板）、`tls_cert`；`mode ∈ detect_only | template_scan`。
+- L2 只读验证：`risk_verification_requests` + `risk_verify` 受限任务（服务端执行，模型无工具）。同一企业、同一资产的多条请求合并到一个共享任务（单任务最多 20 条），每条请求仍独立保存状态、observation 与证据；同一资产串行执行。checks 白名单：`http_fingerprint`、`version_probe`、`nuclei_tech`（仅 28 个技术识别模板）、`tls_cert`；`mode ∈ detect_only | template_scan`。
 - 结果回写：reaper 轮询任务终态 → `GetRiskVerificationObservation` → `AggregateRiskVerificationObservation` → `CompleteRiskVerificationRequest` → `ApplyRiskVerificationEvidence`（单调更新 match 的 `evidence_level` / `exploitability_state`，写 `risk_intel_match_events`，不改 `triage_state`）。
-- 单条手动发起：`POST /api/scan/risk/matches/{id}/verification`；`createRiskVerificationInternal` 建完请求后**立刻** `spawnRiskVerificationTask`。
+- 单条手动发起：`POST /api/scan/risk/matches/{id}/verification`；`createRiskVerificationInternal` 只创建 `queued` 请求，由 reaper 按资产批量领取后创建共享任务。
 - 自动只读验证：`runRiskReviewSweep`（`riskReviewSweeper`，默认 10 分钟）里调 `runRiskAutoVerifications`；候选来自 `ListRiskAutoVerificationCandidates`（fresh、`likely_affected`/`needs_verification`、`recommended_action=verify`、**仅 `plane='external'`**、需有效企业授权窗口 + 已批准范围）；总是 `mode=detect_only`，checks 来自 `riskAutoVerificationChecks(plan)`；并发上限 `SUNCROW_RISK_VERIFY_MAX_CONCURRENT`（默认 1）。
-- `riskVerificationReaper`（单例角色 `risk-verify-reaper`，30 秒 tick）已负责：`ExpireRiskVerificationRequests` + 对任务已终态的请求做 `reconcileRiskVerificationRequest`。
+- `riskVerificationReaper`（单例角色 `risk-verify-reaper`，30 秒 tick）已负责：过期请求按任务检查剩余活动请求后终结、对任务已终态的请求做 `reconcileRiskVerificationRequest`、按资产分组派发共享任务。
 - 扫描平面：`scan_jobs` / `scan_profiles` / `scan_steps` / `scan_nodes`；`ensureScanSteps` 在 `StartScanJob` 时把 profile 定义的 stages 写进 `scan_steps.config`；nuclei 阶段已有参数 `templates`、`template_urls`、`severity`、`dast`、`timeout`、`retry` 等，**没有** `-id`/`template_ids`；输出落 `scan_candidates`（不是 finding），模板 id 在 `data->>'template-id'`。
 - 风险 ↔ finding：`risk_intel_finding_links`（`manual` / `created_from_risk`）、`CreateFindingFromRisk(ctx, matchID, taskID, …)`；`findings.task_id` 是 `REFERENCES tasks(id)`。
 
@@ -53,6 +53,7 @@
 | R13 | local 节点不可用时 `StartScanJob` 会报错 | `localNodeAvailable` 返回「local scan node is not registered/disabled」 | 派发失败落 `failed(scan_node_unavailable)`，不让 validation job 卡在 `queued`（§7.3） |
 | R14 | 扫描作业的 `asset_plane` 只有 `external` / `intranet` 两种取值（CHECK `ck_scan_jobs_asset_plane`）；风险匹配却含 `external` / `intranet` / `cloud` | 0036 迁移；`scan.ValidScanAssetPlane` | Phase B 的 L3 只开放 `plane='external'` 的匹配（与自动只读候选口径一致）；外网 POC 走扫描节点直连，不依赖代理节点；内网 / 云 POC 才需要 `network_scope` 与代理出口，本阶段批量返回 `skipped(plane_unsupported)`（§5.2、§7.2） |
 | R15 | 批量 POC 为每个 match 创建一个单 CVE `scan_job`，同一资产多个 CVE 会产生大量碎片任务 | `dispatchRiskValidationJobs` 逐 validation 行 `CreateScanJob`；`options.risk_poc` 只有单个模板 | 按 `(company_id, asset_ref_id)` 合并：每个 `scan_job` 最多承载 20 条 validation（模板去重），validation 行仍一 match 一行并共享 `scan_job_id`；`CountRunningRiskValidationJobs` 改按 distinct `scan_job_id` 计数，取消/过期仅在无同作业活动 validation 时取消扫描作业（§7.2、§7.3） |
+| R16 | 批量 L2 只读验证为每条请求创建一个 `risk_verify` 任务，同一资产多个 CVE 会产生大量碎片任务 | `dispatchRiskVerifications` 逐 request 调用 `spawnRiskVerificationTask` | 按 `(company_id, asset_ref_id)` 分组领取：每组最多 20 条请求共享一个 `risk_verify` 任务，单条请求仍独立保存 observation / result / evidence；同一资产已有活动请求时串行；并发按 distinct `task_id` 计数。取消或过期仅在共享任务无其他 queued/running 请求时才取消任务 |
 
 ## 3. 对象与状态
 
@@ -143,11 +144,11 @@ sweep:
   1. ExpireRiskVerificationRequests（deadline 到期 → failed/deadline_exceeded）
      + expire 到期的 risk_validation_jobs
   2. reconcile：任务/作业终态 → 完成或失败（含证据回写）
-  3. dispatch（只读）：free = MAX_CONCURRENT − COUNT(running)
-     取 queued 请求 ORDER BY id LIMIT free，逐个：
+  3. dispatch（只读）：free = MAX_CONCURRENT − COUNT(DISTINCT running task_id) − 未绑定任务的 running 请求数
+     按 (company_id, asset_ref_id) 分组领取最多 free 组、每组最多 20 条 queued 请求；同资产已有活动请求时跳过：
        - 重读 facts：inactive / 换公司 → fail
        - riskVerificationExecutionAllowed 不过 → fail(code)
-       - spawnRiskVerificationTask + AttachTask（queued → running）
+       - 每组一个 spawnRiskVerificationTask，批量 AttachTask；共享任务逐请求执行
   4. dispatch（POC）：见 §7.3
 ```
 
@@ -155,14 +156,15 @@ sweep:
 
 - `createRiskVerificationInternal` 不再直接 `spawnRiskVerificationTask`；自动路径 `runRiskAutoVerifications` 也只入队（受 `MAX_QUEUE` 限制）。
 - `CreateRiskVerificationRequest` 的并发锁保留，但比较口径改为「`running` 数 vs `MAX_CONCURRENT`」+「`queued` 数 vs `MAX_QUEUE`」；server 侧 `createRiskVerificationInternal` 里同样按 `queued + running` 预检 `verifyMaxRunning` 的旧逻辑一并改掉。
-- 选行 + 状态更新同事务，`FOR UPDATE SKIP LOCKED`，多实例安全。
-- 派发前**重新**跑门禁（授权 / 范围 / 开关 / 绑定），失败写 `error_code`，不静默丢。
+- 选行 + 状态更新同事务，`FOR UPDATE SKIP LOCKED`，多实例安全；`COUNT(running)` 按共享 `task_id` 去重，避免一个任务内 20 条请求占满 20 个并发槽。
+- 派发前**重新**跑门禁（授权 / 范围 / 开关 / 绑定），失败只终结当前请求并写 `error_code`，同组其他请求继续。
+- 绑定任务允许部分成功：领取到绑定之间被取消或过期的请求不阻断同组仍有效的请求；全部失效时创建的任务直接记失败。
 
 新增配置：
 
 | 配置 | env | 默认 | 说明 |
 | --- | --- | --- | --- |
-| 只读并发上限 | `SUNCROW_RISK_VERIFY_MAX_CONCURRENT`（已有，默认 1） | 1 | 同时 `running` 的只读验证请求 |
+| 只读并发上限 | `SUNCROW_RISK_VERIFY_MAX_CONCURRENT`（已有，默认 1） | 1 | 同时运行中的只读验证任务数；共享任务内多条请求只计一个槽 |
 | POC 并发上限 | `SUNCROW_RISK_POC_MAX_CONCURRENT`（新） | 1 | 同时 `running` 的 POC 验证作业（与只读分开，互不占用） |
 | 队列上限 | `SUNCROW_RISK_VERIFY_MAX_QUEUE`（新） | 200 | 每 kind 同时 `queued` 的行数 |
 | POC 开关 | `SUNCROW_RISK_POC`（新） + pg setting `risk_poc_enabled` | false | L3 总开关 |
@@ -349,4 +351,4 @@ Phase C（可选）：
 - L3 POC 不进入默认后台自动路径：必须显式触发（单条或批量）。
 - 不修改历史匹配、不自动改 `triage_state`、不自动创建 finding。
 - 不复用 `risk_verify` 任务执行利用模板：`risk_verify` 保持纯只读语义。
-- 不做 batch 落表；不做跨 match 的模板合并扫描（一 match 一作业，保证归因唯一）。
+- 不做 batch 落表；POC 可在同一 `scan_job` 内承载同一资产的多条 match 验证（模板去重），每条 validation 仍按 match 独立记录结果与归因。

@@ -362,21 +362,52 @@ func (s *Server) riskVerificationExecutionAllowed(ctx context.Context, req *db.R
 	return s.riskVerificationAuthorizationDecision(ctx, facts.CompanyID, facts)
 }
 
-func (s *Server) spawnRiskVerificationTask(ctx context.Context, req *db.RiskVerificationRequest, facts db.RiskReviewFacts, cfg riskReviewConfig) (int64, error) {
+// spawnRiskVerificationTask creates one restricted task for a batch of
+// read-only verification requests that belong to the same company and asset.
+// The task is the audit/cancel container; each request still keeps its own
+// observation, result and evidence write-back.
+func (s *Server) spawnRiskVerificationTask(ctx context.Context, reqs []*db.RiskVerificationRequest, assetLabel string, cfg riskReviewConfig) (int64, error) {
+	if len(reqs) == 0 {
+		return 0, errors.New("no verification requests to dispatch")
+	}
 	store := s.m.PG().RiskCalendar()
-	name := fmt.Sprintf("风险验证 · %s · %s", facts.CVEID, riskVerifyFirstNonEmpty(facts.DisplayName, facts.AssetURL, facts.AssetIP))
+	cves := make([]string, 0, len(reqs))
+	seenCVE := map[string]bool{}
+	checks := make([]string, 0, 6)
+	seenCheck := map[string]bool{}
+	ids := make([]int64, 0, len(reqs))
+	for _, req := range reqs {
+		ids = append(ids, req.ID)
+		if cve := strings.TrimSpace(req.CVEID); cve != "" && !seenCVE[cve] {
+			seenCVE[cve] = true
+			cves = append(cves, cve)
+		}
+		for _, check := range req.Checks {
+			if !seenCheck[check] {
+				seenCheck[check] = true
+				checks = append(checks, check)
+			}
+		}
+	}
+	name := ""
+	if len(reqs) == 1 {
+		cve := riskVerifyFirstNonEmpty(strings.TrimSpace(reqs[0].CVEID), "CVE")
+		name = fmt.Sprintf("风险验证 · %s · %s", cve, assetLabel)
+	} else {
+		name = fmt.Sprintf("风险验证 · %d 个 CVE · %s", len(reqs), assetLabel)
+	}
 	description := fmt.Sprintf("Restricted read-only verification for %s (%s). Checks: %s.",
-		facts.CVEID, req.Mode, strings.Join(req.Checks, ", "))
-	goal := fmt.Sprintf("Verify CVE %s on the single matched asset with the server-side verification allowlist; the model has no tools in this task.", facts.CVEID)
+		riskVerifyFirstNonEmpty(strings.Join(cves, ", "), "matched risk"), reqs[0].Mode, strings.Join(checks, ", "))
+	goal := fmt.Sprintf("Verify %d matched CVE(s) on one authorized asset with the server-side verification allowlist; the model has no tools in this task.", len(reqs))
 	var companyIDs []int64
-	if req.CompanyID > 0 {
-		companyIDs = []int64{req.CompanyID}
+	if reqs[0].CompanyID > 0 {
+		companyIDs = []int64{reqs[0].CompanyID}
 	}
 	targetGate := false
 	timeout := int(cfg.verifyDeadline.Seconds()) + 60
 	t, err := s.m.CreateTaskWithOptions(description, goal, db.TaskCreateOptions{
 		Name: name, CompanyIDs: companyIDs, TimeoutSeconds: timeout, TaskMode: db.TaskModeRiskVerify,
-		CreatedByUserID: riskPrincipalIDFromCtxValue(req.RequestedBy), TargetGate: &targetGate,
+		CreatedByUserID: riskPrincipalIDFromCtxValue(reqs[0].RequestedBy), TargetGate: &targetGate,
 	})
 	if err != nil {
 		return 0, err
@@ -385,8 +416,25 @@ func (s *Server) spawnRiskVerificationTask(ctx context.Context, req *db.RiskVeri
 	if err != nil || taskID <= 0 {
 		return 0, fmt.Errorf("invalid verification task id %q", t.ID)
 	}
-	if err := store.AttachTaskToRiskVerificationRequest(ctx, req.ID, taskID); err != nil {
+	attached, err := store.AttachTaskToRiskVerificationRequests(ctx, ids, taskID)
+	if err != nil {
+		if won, markErr := s.m.SetTaskStatusGuarded(t.ID, "failed", "attach_request_failed"); markErr != nil {
+			log.Printf("[risk-verify] task %s: failed to persist failed: %v", t.ID, markErr)
+		} else if won {
+			go s.reconcileConcurrency()
+		}
 		return taskID, err
+	}
+	if attached == 0 {
+		if won, markErr := s.m.SetTaskStatusGuarded(t.ID, "failed", "requests_no_longer_active"); markErr != nil {
+			log.Printf("[risk-verify] task %s: failed to persist failed: %v", t.ID, markErr)
+		} else if won {
+			go s.reconcileConcurrency()
+		}
+		return taskID, nil
+	}
+	if attached < len(ids) {
+		log.Printf("[risk-verify] task %s: attached %d of %d requests; others became terminal before binding", t.ID, attached, len(ids))
 	}
 	s.launchTask(t, "", false)
 	return taskID, nil
@@ -450,12 +498,17 @@ func (s *Server) cancelRiskVerification(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if current.TaskID != nil && *current.TaskID > 0 {
-		if won, err := s.m.SetTaskStatusGuarded(strconv.FormatInt(*current.TaskID, 10), "failed", "cancelled_by_user"); err != nil {
-			log.Printf("[risk-verify] cancel task %d: %v", *current.TaskID, err)
-		} else if won {
-			go s.reconcileConcurrency()
+		active, countErr := pg.RiskCalendar().CountActiveRiskVerificationRequestsForTask(r.Context(), *current.TaskID)
+		if countErr != nil {
+			log.Printf("[risk-verify] cancel task %d: count remaining requests: %v", *current.TaskID, countErr)
+		} else if active == 0 {
+			if won, err := s.m.SetTaskStatusGuarded(strconv.FormatInt(*current.TaskID, 10), "failed", "cancelled_by_user"); err != nil {
+				log.Printf("[risk-verify] cancel task %d: %v", *current.TaskID, err)
+			} else if won {
+				go s.reconcileConcurrency()
+			}
+			s.cancelRiskVerifyTask(*current.TaskID)
 		}
-		s.cancelRiskVerifyTask(*current.TaskID)
 	}
 	writeJSON(w, http.StatusOK, req)
 }
@@ -515,41 +568,113 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	store := s.m.PG().RiskCalendar()
-	req, err := store.GetRiskVerificationRequestByTaskID(ctx, taskID)
+	reqs, err := store.ListRiskVerificationRequestsByTaskID(ctx, taskID)
 	if err != nil {
-		log.Printf("[risk-verify] task %s: request lookup failed: %v", t.ID, err)
+		log.Printf("[risk-verify] task %s: request list failed: %v", t.ID, err)
 		s.failRiskVerifyTask(t, "request_lookup_failed", err.Error())
 		return
 	}
-	if req.Status != "queued" && req.Status != "running" {
+	if len(reqs) == 0 {
+		if !isTerminalStatus(t.lifecycleSnapshot().Status) {
+			s.failRiskVerifyTask(t, "requests_no_longer_active", "no active verification requests remain for this task")
+		}
 		return
 	}
-	if !s.requireRiskVerificationExecutionAllowed(ctx, t, req) {
+	observedIDs := make([]int64, 0, len(reqs))
+	failureCode := ""
+	failureMessage := ""
+	for _, req := range reqs {
+		if ctx.Err() != nil || isTerminalStatus(t.lifecycleSnapshot().Status) {
+			return
+		}
+		result := s.runRiskVerifyRequest(ctx, t, store, req)
+		if result.observed {
+			observedIDs = append(observedIDs, req.ID)
+		}
+		if result.failureCode != "" && failureCode == "" {
+			failureCode = result.failureCode
+			failureMessage = result.failureMessage
+		}
+	}
+	if ctx.Err() != nil || isTerminalStatus(t.lifecycleSnapshot().Status) {
 		return
+	}
+	if len(observedIDs) > 0 {
+		s.completeRiskVerifyTask(t)
+		for _, requestID := range observedIDs {
+			s.reconcileRiskVerificationRequest(context.Background(), requestID)
+		}
+		return
+	}
+	if failureCode == "" {
+		failureCode = s.riskVerifySkippedReason(ctx, store, reqs)
+		failureMessage = "all verification requests ended before a read-only observation was written"
+	}
+	s.failRiskVerifyTask(t, failureCode, failureMessage)
+}
+
+type riskVerifyRequestResult struct {
+	observed       bool
+	failureCode    string
+	failureMessage string
+}
+
+func (s *Server) runRiskVerifyRequest(
+	ctx context.Context,
+	t *Task,
+	store *db.RiskCalendarStore,
+	req *db.RiskVerificationRequest,
+) riskVerifyRequestResult {
+	status, err := store.RiskVerificationRequestStatus(ctx, req.ID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return riskVerifyRequestResult{}
+		}
+		return s.failRiskVerifyRequest(t, req, "status_lookup_failed", err.Error())
+	}
+	if status != "running" {
+		return riskVerifyRequestResult{}
+	}
+	if allowed, code, message := s.riskVerificationRequestAllowed(ctx, t, req); !allowed {
+		if ctx.Err() != nil {
+			return riskVerifyRequestResult{}
+		}
+		return s.failRiskVerifyRequest(t, req, code, message)
 	}
 	target, err := store.GetRiskVerificationTarget(ctx, req.ID)
 	if err != nil {
-		s.failRiskVerifyTask(t, "target_lookup_failed", err.Error())
-		_ = store.FailRiskVerificationRequest(context.Background(), req.ID, "tool_error", "target lookup failed")
-		return
+		if ctx.Err() != nil {
+			return riskVerifyRequestResult{}
+		}
+		return s.failRiskVerifyRequest(t, req, "target_lookup_failed", err.Error())
 	}
 	targetURL, err := riskVerifyTargetURL(target)
 	if err != nil {
-		_ = store.FailRiskVerificationRequest(context.Background(), req.ID, "tool_error", err.Error())
-		s.failRiskVerifyTask(t, "target_unresolved", err.Error())
-		return
+		return s.failRiskVerifyRequest(t, req, "target_unresolved", err.Error())
 	}
 	checks := make([]db.RiskVerificationCheck, 0, len(target.Checks))
 	fetched := false
 	var probe *riskVerifyProbe
 	if len(target.Checks) > 0 {
 		for _, check := range target.Checks {
-			status, err := store.RiskVerificationRequestStatus(ctx, req.ID)
-			if err != nil || status != "running" {
-				return
+			if ctx.Err() != nil || isTerminalStatus(t.lifecycleSnapshot().Status) {
+				return riskVerifyRequestResult{}
 			}
-			if !s.requireRiskVerificationExecutionAllowed(ctx, t, req) {
-				return
+			status, err := store.RiskVerificationRequestStatus(ctx, req.ID)
+			if err != nil {
+				if ctx.Err() != nil {
+					return riskVerifyRequestResult{}
+				}
+				return s.failRiskVerifyRequest(t, req, "status_lookup_failed", err.Error())
+			}
+			if status != "running" {
+				return riskVerifyRequestResult{}
+			}
+			if allowed, code, message := s.riskVerificationRequestAllowed(ctx, t, req); !allowed {
+				if ctx.Err() != nil {
+					return riskVerifyRequestResult{}
+				}
+				return s.failRiskVerifyRequest(t, req, code, message)
 			}
 			if check == riskVerifyCheckTLSCert {
 				checks = append(checks, riskVerifyTLSCertCheck(ctx, targetURL))
@@ -573,44 +698,83 @@ func (s *Server) runRiskVerifyTask(parent context.Context, t *Task) {
 			}
 		}
 	}
-	if status, err := store.RiskVerificationRequestStatus(ctx, req.ID); err != nil || status != "running" {
-		return
+	if ctx.Err() != nil || isTerminalStatus(t.lifecycleSnapshot().Status) {
+		return riskVerifyRequestResult{}
+	}
+	status, err = store.RiskVerificationRequestStatus(ctx, req.ID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return riskVerifyRequestResult{}
+		}
+		return s.failRiskVerifyRequest(t, req, "status_lookup_failed", err.Error())
+	}
+	if status != "running" {
+		return riskVerifyRequestResult{}
 	}
 	summary := buildRiskVerifySummary(checks)
-	evidence := db.RiskVerificationObservationEvidence{Checks: checks, Summary: summary}
 	if _, err := store.UpsertRiskVerificationObservation(ctx, req.ID, map[string]any{
 		"checks": checks, "summary": summary,
 	}); err != nil {
 		if ctx.Err() != nil || errors.Is(err, db.ErrRiskVerificationState) {
-			return
+			return riskVerifyRequestResult{}
 		}
-		s.failRiskVerifyTask(t, "observation_write_failed", err.Error())
-		_ = store.FailRiskVerificationRequest(context.Background(), req.ID, "tool_error", err.Error())
-		return
+		return s.failRiskVerifyRequest(t, req, "observation_write_failed", err.Error())
 	}
-	_ = evidence
 	s.engine.emitActivity(t, db.Activity{Worker: "risk-verify", Kind: "result", Summary: truncateActivityText(summary, 500), Detail: summary})
+	return riskVerifyRequestResult{observed: true}
+}
+
+func (s *Server) riskVerificationRequestAllowed(ctx context.Context, t *Task, req *db.RiskVerificationRequest) (bool, string, string) {
+	allowed, code, err := s.riskVerificationExecutionAllowed(ctx, req)
+	if err == nil && allowed {
+		return true, "", ""
+	}
+	message := "verification is no longer authorized: " + code
+	if err != nil {
+		if code == "" {
+			code = "authorization_check_failed"
+		}
+		message = "verification authorization check failed: " + err.Error()
+	}
+	log.Printf("[risk-verify] task %s request %d stopped: %s", t.ID, req.ID, message)
+	return false, code, message
+}
+
+func (s *Server) failRiskVerifyRequest(t *Task, req *db.RiskVerificationRequest, code, message string) riskVerifyRequestResult {
+	if code == "" {
+		code = "tool_error"
+	}
+	log.Printf("[risk-verify] task %s request %d failed (%s): %s", t.ID, req.ID, code, message)
+	if err := s.m.PG().RiskCalendar().FailRiskVerificationRequest(context.Background(), req.ID, code, message); err != nil {
+		log.Printf("[risk-verify] task %s request %d: persist failure: %v", t.ID, req.ID, err)
+	}
+	s.engine.emitActivity(t, db.Activity{
+		Worker: "risk-verify", Kind: "result", IsError: true,
+		Summary: truncateActivityText(code, 500),
+		Detail:  truncateActivityText(message, 2000),
+	})
+	return riskVerifyRequestResult{failureCode: code, failureMessage: message}
+}
+
+func (s *Server) riskVerifySkippedReason(ctx context.Context, store *db.RiskCalendarStore, reqs []*db.RiskVerificationRequest) string {
+	for _, req := range reqs {
+		current, err := store.GetRiskVerificationRequest(ctx, req.ID)
+		if err != nil {
+			continue
+		}
+		if current.ErrorCode != "" {
+			return current.ErrorCode
+		}
+	}
+	return "verification_not_executed"
+}
+
+func (s *Server) completeRiskVerifyTask(t *Task) {
 	if won, err := s.m.SetTaskStatusGuarded(t.ID, "done", ""); err != nil {
 		log.Printf("[risk-verify] task %s: failed to persist done: %v", t.ID, err)
 	} else if won {
 		go s.reconcileConcurrency()
 	}
-	s.reconcileRiskVerificationRequest(context.Background(), req.ID)
-}
-
-func (s *Server) requireRiskVerificationExecutionAllowed(ctx context.Context, t *Task, req *db.RiskVerificationRequest) bool {
-	allowed, code, err := s.riskVerificationExecutionAllowed(ctx, req)
-	if err == nil && allowed {
-		return true
-	}
-	message := "verification is no longer authorized: " + code
-	if err != nil {
-		message = "verification authorization check failed: " + err.Error()
-	}
-	log.Printf("[risk-verify] task %s request %d stopped: %s", t.ID, req.ID, message)
-	s.failRiskVerifyTask(t, code, message)
-	_ = s.m.PG().RiskCalendar().FailRiskVerificationRequest(context.Background(), req.ID, code, message)
-	return false
 }
 
 func (s *Server) failRiskVerifyTask(t *Task, code, message string) {
@@ -1226,10 +1390,21 @@ func (r *riskVerificationReaper) sweep(ctx context.Context) {
 	if err != nil {
 		log.Printf("[risk-verify] expire: %v", err)
 	} else {
+		seenTasks := map[int64]bool{}
 		for _, ref := range expired {
-			if ref.TaskID > 0 {
-				r.s.markRiskVerifyTaskTerminal(ref.TaskID, "failed", "deadline_exceeded")
+			if ref.TaskID <= 0 || seenTasks[ref.TaskID] {
+				continue
 			}
+			seenTasks[ref.TaskID] = true
+			active, countErr := store.CountActiveRiskVerificationRequestsForTask(ctx, ref.TaskID)
+			if countErr != nil {
+				log.Printf("[risk-verify] check expired task %d: %v", ref.TaskID, countErr)
+				continue
+			}
+			if active > 0 {
+				continue
+			}
+			r.s.markRiskVerifyTaskTerminal(ref.TaskID, "failed", "deadline_exceeded")
 		}
 	}
 	expiredPOC, err := store.ExpireRiskValidationJobs(ctx)
@@ -1259,7 +1434,12 @@ func (r *riskVerificationReaper) sweep(ctx context.Context) {
 	if err != nil {
 		log.Printf("[risk-verify] terminal list: %v", err)
 	} else {
+		seenTasks := map[int64]bool{}
 		for _, item := range terminal {
+			if !seenTasks[item.TaskID] {
+				seenTasks[item.TaskID] = true
+				r.s.cancelRiskVerifyTask(item.TaskID)
+			}
 			r.s.reconcileRiskVerificationRequest(ctx, item.RequestID)
 		}
 	}

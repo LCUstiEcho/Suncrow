@@ -27,6 +27,7 @@ const (
 	riskVerificationKindPOC      = "poc"
 	riskBatchMaxMatches          = 200
 	riskPOCMaxTemplatesPerJob    = 20
+	riskVerifyMaxRequestsPerTask = 20
 )
 
 var (
@@ -917,20 +918,40 @@ func (s *Server) dispatchRiskVerifications(ctx context.Context, cfg riskReviewCo
 	if free <= 0 {
 		return nil
 	}
-	claimed, err := store.ClaimRiskVerificationRequests(ctx, free)
+	claimed, err := store.ClaimRiskVerificationRequestsByGroup(ctx, free, riskVerifyMaxRequestsPerTask)
 	if err != nil {
 		return err
 	}
+	if len(claimed) == 0 {
+		return nil
+	}
+	matchIDs := make([]int64, 0, len(claimed))
+	for _, req := range claimed {
+		matchIDs = append(matchIDs, req.MatchID)
+	}
+	factsList, factsErr := store.RiskReviewFacts(ctx, matchIDs)
+	factsByMatch := make(map[int64]db.RiskReviewFacts, len(factsList))
+	for _, facts := range factsList {
+		factsByMatch[facts.MatchID] = facts
+	}
+	groups := make([]*riskVerifyDispatchGroup, 0, free)
+	groupIndex := map[string]*riskVerifyDispatchGroup{}
 	for _, req := range claimed {
 		if ctx.Err() != nil {
 			return nil
 		}
-		factsList, err := store.RiskReviewFacts(ctx, []int64{req.MatchID})
-		if err != nil || len(factsList) == 0 {
+		if req.Status != "running" {
+			continue
+		}
+		if factsErr != nil {
 			_ = store.FailRiskVerificationRequest(ctx, req.ID, "authorization_check_failed", "matched risk is unavailable before dispatch")
 			continue
 		}
-		facts := factsList[0]
+		facts, ok := factsByMatch[req.MatchID]
+		if !ok {
+			_ = store.FailRiskVerificationRequest(ctx, req.ID, "authorization_check_failed", "matched risk is unavailable before dispatch")
+			continue
+		}
 		if facts.AssetRefID != req.AssetRefID || (req.CompanyID > 0 && facts.CompanyID != req.CompanyID) {
 			_ = store.FailRiskVerificationRequest(ctx, req.ID, "target_binding_changed", "matched risk changed before dispatch")
 			continue
@@ -944,12 +965,40 @@ func (s *Server) dispatchRiskVerifications(ctx context.Context, cfg riskReviewCo
 			_ = store.FailRiskVerificationRequest(ctx, req.ID, code, "verification is no longer allowed")
 			continue
 		}
-		if _, err := s.spawnRiskVerificationTask(ctx, req, facts, cfg); err != nil {
-			_ = store.FailRiskVerificationRequest(ctx, req.ID, "task_create_failed", err.Error())
-			log.Printf("[risk-verify] dispatch request %d: %v", req.ID, err)
+		key := fmt.Sprintf("%d:%d", facts.CompanyID, facts.AssetRefID)
+		group := groupIndex[key]
+		if group == nil {
+			group = &riskVerifyDispatchGroup{
+				companyID: facts.CompanyID, assetRefID: facts.AssetRefID,
+				assetLabel: riskVerifyFirstNonEmpty(facts.DisplayName, facts.AssetURL, facts.AssetIP),
+			}
+			groupIndex[key] = group
+			groups = append(groups, group)
+		}
+		group.requests = append(group.requests, req)
+	}
+	for _, group := range groups {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if len(group.requests) == 0 {
+			continue
+		}
+		if _, err := s.spawnRiskVerificationTask(ctx, group.requests, group.assetLabel, cfg); err != nil {
+			for _, req := range group.requests {
+				_ = store.FailRiskVerificationRequest(ctx, req.ID, "task_create_failed", err.Error())
+			}
+			log.Printf("[risk-verify] dispatch %d request(s) for asset %d: %v", len(group.requests), group.assetRefID, err)
 		}
 	}
 	return nil
+}
+
+type riskVerifyDispatchGroup struct {
+	companyID  int64
+	assetRefID int64
+	assetLabel string
+	requests   []*db.RiskVerificationRequest
 }
 
 func (s *Server) riskPOCQueueStats(ctx context.Context) (queued, running int) {

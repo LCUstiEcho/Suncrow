@@ -330,11 +330,18 @@ func (s *Server) runRiskReviewSweep(ctx context.Context) error {
 		}
 	}
 	if aiCandidateTotal > 0 {
-		active, err := store.HasActiveRiskReviewRun(ctx)
+		used, err := store.RiskReviewDailyCallsUsed(ctx)
 		if err != nil {
 			return err
 		}
-		if !active {
+		gateReason := ""
+		if used < cfg.dailyLimit {
+			gateReason, err = store.RiskReviewAutoRunGate(ctx, time.Now().UTC().Add(-cfg.sweepInterval))
+			if err != nil {
+				return err
+			}
+		}
+		if used < cfg.dailyLimit && gateReason == "" {
 			for companyID, ids := range aiCandidates {
 				for start := 0; start < len(ids); start += db.RiskReviewMaxIDsPerRun {
 					end := start + db.RiskReviewMaxIDsPerRun
