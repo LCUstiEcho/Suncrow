@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { ArchiveIcon, BrainIcon, CheckIcon, CircleAlertIcon, CopyIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { BackLink } from "@/components/back-link";
@@ -41,6 +41,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
+import { copyText } from "@/lib/utils";
 
 import { initialTaskDetailState, taskDetailReducer } from "./_state/task-detail.reducer";
 import { initTaskLLMControlState, type TaskLLMDraft, taskLLMControlReducer } from "./_state/task-llm-control.reducer";
@@ -376,6 +377,12 @@ function TaskDetailInner() {
     }
   }
 
+  async function copyTaskId() {
+    if (!task) return;
+    if (await copyText(task.id)) toast.success(t("Copied"));
+    else toast.error(t("Copy failed; select the text manually to copy"));
+  }
+
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
@@ -452,6 +459,16 @@ function TaskDetailInner() {
               >
                 {task.name || task.description}
               </h1>
+              <button
+                type="button"
+                onClick={() => void copyTaskId()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-muted-foreground text-xs transition-colors hover:bg-muted/70 hover:text-foreground"
+                title={t("Task ID")}
+                aria-label={`${t("Task ID")} #${task.id}`}
+              >
+                #{task.id}
+                <CopyIcon className="size-3 opacity-70" />
+              </button>
               {task.goal ? (
                 <>
                   <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
@@ -461,9 +478,6 @@ function TaskDetailInner() {
                 </>
               ) : null}
             </div>
-            <code className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
-              {task.id}
-            </code>
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
