@@ -325,6 +325,11 @@ function FindingDetailInner() {
           <StatusBadge domain="finding" value={finding.status} dot />
           <ReportStateBadge state={finding.report_state} />
           <VerificationBadge finding={finding} />
+          {finding.finding_case_id && (
+            <Link href={`/function/findings/issue?id=${finding.finding_case_id}`}>
+              <Badge variant="secondary">{t("Issue #{id}", { id: finding.finding_case_id })}</Badge>
+            </Link>
+          )}
           {finding.inherited && finding.source_task_id && (
             <Badge variant="outline">{t("Source task #{id} · read-only", { id: finding.source_task_id })}</Badge>
           )}
@@ -555,7 +560,9 @@ function FindingDetailInner() {
 
                 <FieldRow label={t("Finding case")}>
                   {finding.finding_case_id ? (
-                    <Badge variant="secondary">{t("Case #{id}", { id: finding.finding_case_id })}</Badge>
+                    <Link href={`/function/findings/issue?id=${finding.finding_case_id}`}>
+                      <Badge variant="secondary">{t("Issue #{id}", { id: finding.finding_case_id })}</Badge>
+                    </Link>
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}

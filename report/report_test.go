@@ -345,24 +345,24 @@ func TestFindingsCSVNeutralizesFormulas(t *testing.T) {
 	}
 	row := records[1]
 	want := map[int]string{
-		1: `'=HYPERLINK("http://evil.example/x","x")`,
-		2: `'+cmd`,
-		6: `'@SUM(1+1)`,
-		8: `'-2+3`,
+		2: `'=HYPERLINK("http://evil.example/x","x")`,
+		3: `'+cmd`,
+		7: `'@SUM(1+1)`,
+		9: `'-2+3`,
 	}
 	for i, prefix := range want {
 		if row[i] != prefix {
 			t.Errorf("col %d = %q, want %q", i, row[i], prefix)
 		}
 	}
-	if strings.HasPrefix(row[3], "'") {
-		t.Errorf("plain severity %q should not be prefixed", row[3])
+	if strings.HasPrefix(row[4], "'") {
+		t.Errorf("plain severity %q should not be prefixed", row[4])
 	}
-	if len(records[0]) != 13 || records[0][11] != "Asset Refs" || records[0][12] != "Duplicate Of" {
+	if len(records[0]) != 14 || records[0][1] != "Issue ID" || records[0][12] != "Asset Refs" || records[0][13] != "Duplicate Of" {
 		t.Fatalf("CSV header = %#v", records[0])
 	}
-	if row[11] != "intranet/host:dc01.lab.test; cloud/app_sp:app-1" {
-		t.Errorf("asset refs column = %q", row[11])
+	if row[12] != "intranet/host:dc01.lab.test; cloud/app_sp:app-1" {
+		t.Errorf("asset refs column = %q", row[12])
 	}
 }
 

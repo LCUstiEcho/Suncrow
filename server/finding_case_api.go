@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -145,6 +146,702 @@ func (s *Server) findingCasesReady(w http.ResponseWriter) bool {
 	return true
 }
 
+type findingCaseRelationBody struct {
+	FindingA     int64    `json:"finding_a"`
+	FindingB     int64    `json:"finding_b"`
+	RelationKind string   `json:"relation_kind"`
+	Direction    string   `json:"direction"`
+	Rationale    string   `json:"rationale"`
+	Confidence   *float64 `json:"confidence"`
+}
+
+func relationInputs(in []findingCaseRelationBody) []db.FindingCaseRelationInput {
+	out := make([]db.FindingCaseRelationInput, 0, len(in))
+	for _, r := range in {
+		out = append(out, db.FindingCaseRelationInput{
+			FindingA: r.FindingA, FindingB: r.FindingB, RelationKind: r.RelationKind,
+			Direction: r.Direction, Rationale: r.Rationale, Confidence: r.Confidence,
+		})
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Global issue endpoints
+// ---------------------------------------------------------------------------
+
+func (s *Server) listGlobalFindingCases(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	q := r.URL.Query()
+	limit := findingPaginationParam(q.Get("limit"), 50, 200)
+	offset := 0
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			offset = v
+		}
+	}
+	items, total, err := s.m.pg.ListFindingCasesGlobal(q.Get("state"), limit, offset)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  items,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
+}
+
+func (s *Server) globalFindingCaseStats(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	st, err := s.m.pg.FindingCaseGlobalStats()
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) createGlobalFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	var body struct {
+		Title      string                    `json:"title"`
+		Summary    string                    `json:"summary"`
+		FindingIDs []int64                   `json:"finding_ids"`
+		Relations  []findingCaseRelationBody `json:"relations"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseRequestBytes) {
+		return
+	}
+	actor := s.findingCaseActor(r)
+	c, err := s.m.pg.CreateGlobalFindingCase(actor, body.Title, body.Summary, body.FindingIDs, relationInputs(body.Relations))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.create", c.TaskID, c.ID, map[string]any{
+		"finding_ids": body.FindingIDs,
+		"title":       c.Title,
+	})
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) getFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	c, err := s.m.pg.GetFindingCaseByID(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) mergeIntoFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		FindingIDs   []int64                   `json:"finding_ids"`
+		Relations    []findingCaseRelationBody `json:"relations"`
+		SourceCaseID int64                     `json:"source_case_id"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseRequestBytes) {
+		return
+	}
+	actor := s.findingCaseActor(r)
+	var (
+		c   *db.FindingCase
+		err error
+	)
+	switch {
+	case body.SourceCaseID > 0:
+		c, err = s.m.pg.MergeFindingCases(caseID, body.SourceCaseID, relationInputs(body.Relations), actor)
+	case len(body.Relations) == 0:
+		// Legacy panel request: findings only -> legacy_manual edges to the anchor.
+		c, err = s.m.pg.MergeIntoGlobalFindingCaseLegacy(caseID, body.FindingIDs, actor)
+	default:
+		c, err = s.m.pg.MergeIntoGlobalFindingCase(caseID, body.FindingIDs, relationInputs(body.Relations), actor)
+	}
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.merge", c.TaskID, caseID, map[string]any{
+		"finding_ids":    body.FindingIDs,
+		"source_case_id": body.SourceCaseID,
+	})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) detachFindingCaseMember(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		FindingID int64  `json:"finding_id"`
+		Reason    string `json:"reason"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	if body.FindingID <= 0 {
+		writeErr(w, http.StatusBadRequest, "finding_id is required")
+		return
+	}
+	if strings.TrimSpace(body.Reason) == "" {
+		writeErr(w, http.StatusBadRequest, "reason is required to detach a finding")
+		return
+	}
+	c, err := s.m.pg.DetachFindingFromCaseGlobal(caseID, body.FindingID, body.Reason, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.detach", c.TaskID, caseID, map[string]any{
+		"finding_id": body.FindingID,
+		"reason":     strings.TrimSpace(body.Reason),
+		"state":      c.State,
+	})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) dissolveFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength != 0 {
+		if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+			return
+		}
+	}
+	c, err := s.m.pg.DissolveFindingCase(caseID, s.findingCaseActor(r), body.Reason)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.dissolve", c.TaskID, caseID, map[string]any{"state": c.State})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) splitFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		FindingIDs []int64                   `json:"finding_ids"`
+		Relations  []findingCaseRelationBody `json:"relations"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseRequestBytes) {
+		return
+	}
+	c, err := s.m.pg.SplitFindingCaseMembers(caseID, body.FindingIDs, relationInputs(body.Relations), s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.split", c.TaskID, c.ID, map[string]any{
+		"source_case_id": caseID,
+		"finding_ids":    body.FindingIDs,
+	})
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) patchFindingCaseMeta(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		ExpectedVersion  int64   `json:"expected_version"`
+		Title            *string `json:"title"`
+		Summary          *string `json:"summary"`
+		RootCause        *string `json:"root_cause"`
+		RelationSummary  *string `json:"relation_summary"`
+		PrimaryFindingID *int64  `json:"primary_finding_id"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	if body.Title == nil && body.Summary == nil && body.RootCause == nil && body.RelationSummary == nil && body.PrimaryFindingID == nil {
+		writeErr(w, http.StatusBadRequest, "at least one metadata field must be provided")
+		return
+	}
+	c, err := s.m.pg.UpdateFindingCaseMeta(caseID, body.ExpectedVersion, db.FindingCaseMetaPatch{
+		Title: body.Title, Summary: body.Summary, RootCause: body.RootCause,
+		RelationSummary: body.RelationSummary, PrimaryFindingID: body.PrimaryFindingID,
+	}, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.meta_update", c.TaskID, caseID, map[string]any{"version": c.Version})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) confirmFindingCaseSeverity(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		Severity  string `json:"severity"`
+		Rationale string `json:"rationale"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	c, err := s.m.pg.ConfirmFindingCaseSeverity(caseID, body.Severity, body.Rationale, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.severity_confirm", c.TaskID, caseID, map[string]any{
+		"severity": c.Severity, "rationale": strings.TrimSpace(body.Rationale),
+	})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) resetFindingCaseSeverity(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	c, err := s.m.pg.ResetFindingCaseSeverity(caseID, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.severity_reset", c.TaskID, caseID, map[string]any{"severity": c.Severity})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) addFindingCaseRelation(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body findingCaseRelationBody
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	c, err := s.m.pg.AddFindingCaseRelation(caseID, relationInputs([]findingCaseRelationBody{body})[0], s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.relation_add", c.TaskID, caseID, map[string]any{
+		"finding_a": body.FindingA, "finding_b": body.FindingB, "relation_kind": body.RelationKind,
+	})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) removeFindingCaseRelation(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	relationID, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("relation_id")), 10, 64)
+	if err != nil || relationID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid relation id")
+		return
+	}
+	c, err := s.m.pg.RemoveFindingCaseRelation(caseID, relationID, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.relation_remove", c.TaskID, caseID, map[string]any{"relation_id": relationID})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) reviewFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		FindingID         int64  `json:"finding_id"`
+		Decision          string `json:"decision"`
+		Reason            string `json:"reason"`
+		RootCauseEvidence string `json:"root_cause_evidence"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	if body.FindingID <= 0 {
+		writeErr(w, http.StatusBadRequest, "finding_id is required")
+		return
+	}
+	decision := strings.ToLower(strings.TrimSpace(body.Decision))
+	if decision != db.FindingCaseDecisionMerged && decision != db.FindingCaseDecisionIndependent {
+		writeErr(w, http.StatusBadRequest, "decision must be merged or independent")
+		return
+	}
+	c, err := s.m.pg.GetFindingCaseByID(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	review, err := s.m.pg.RecordFindingCaseReviewGlobal(caseID, body.FindingID, decision, body.Reason, body.RootCauseEvidence, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.review", c.TaskID, caseID, map[string]any{
+		"finding_id":          body.FindingID,
+		"decision":            review.Decision,
+		"requested":           decision,
+		"downgraded":          decision != review.Decision,
+		"root_cause_provided": strings.TrimSpace(body.RootCauseEvidence) != "",
+	})
+	writeJSON(w, http.StatusOK, review)
+}
+
+// updateFindingCaseReport keeps the legacy combined patch body
+// (expected_version + title/summary/severity/report) working while the new
+// report-only body (expected_report_version + report) writes a new immutable
+// report version.
+func (s *Server) updateFindingCaseReport(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	var body struct {
+		ExpectedVersion       *int64  `json:"expected_version"`
+		ExpectedReportVersion *int64  `json:"expected_report_version"`
+		Title                 *string `json:"title"`
+		Summary               *string `json:"summary"`
+		Severity              *string `json:"severity"`
+		Report                *string `json:"report"`
+		Note                  *string `json:"note"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseRequestBytes) {
+		return
+	}
+	if body.Title == nil && body.Summary == nil && body.Severity == nil && body.Report == nil {
+		writeErr(w, http.StatusBadRequest, "at least one of title, summary, severity or report must be provided")
+		return
+	}
+	actor := s.findingCaseActor(r)
+	current, err := s.m.pg.GetFindingCaseByID(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	if body.Report != nil {
+		expected := current.ReportVersion
+		if body.ExpectedReportVersion != nil {
+			expected = *body.ExpectedReportVersion
+		} else if body.ExpectedVersion != nil {
+			expected = *body.ExpectedVersion
+		} else {
+			writeErr(w, http.StatusBadRequest, "expected_report_version is required")
+			return
+		}
+		if expected < 0 {
+			writeErr(w, http.StatusBadRequest, "expected_report_version must not be negative")
+			return
+		}
+		note := ""
+		if body.Note != nil {
+			note = *body.Note
+		}
+		current, err = s.m.pg.UpdateFindingCaseReportManual(caseID, expected, *body.Report, actor, note)
+		if err != nil {
+			writeFindingCaseError(w, err)
+			return
+		}
+	}
+	if body.Title != nil || body.Summary != nil {
+		patch := db.FindingCaseMetaPatch{}
+		if body.Title != nil {
+			patch.Title = body.Title
+		}
+		if body.Summary != nil {
+			patch.Summary = body.Summary
+		}
+		current, err = s.m.pg.UpdateFindingCaseMeta(caseID, current.Version, patch, actor)
+		if err != nil {
+			writeFindingCaseError(w, err)
+			return
+		}
+	}
+	if body.Severity != nil {
+		want := strings.ToLower(strings.TrimSpace(*body.Severity))
+		if want != "" && want != strings.ToLower(strings.TrimSpace(current.Severity)) {
+			current, err = s.m.pg.ConfirmFindingCaseSeverity(caseID, want, "manual report panel", actor)
+			if err != nil {
+				writeFindingCaseError(w, err)
+				return
+			}
+		}
+	}
+	s.auditFindingCase(r, "finding_case.report_update", current.TaskID, caseID, map[string]any{
+		"report_version": current.ReportVersion,
+		"title":          current.Title,
+		"severity":       current.Severity,
+	})
+	writeJSON(w, http.StatusOK, current)
+}
+
+func (s *Server) generateFindingCaseReport(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	if _, err := s.m.pg.GetFindingCaseByID(caseID); err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	if err := s.m.pg.QueueFindingCaseReport(caseID); err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.report_generate", 0, caseID, map[string]any{"status": db.ReportStatusQueued})
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": db.ReportStatusQueued})
+}
+
+func (s *Server) restoreAutoFindingCaseReport(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	c, err := s.m.pg.SetFindingCaseReportModeAuto(caseID, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) listFindingCaseReportVersions(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	if _, err := s.m.pg.GetFindingCaseByID(caseID); err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	items, err := s.m.pg.ListFindingCaseReportVersions(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) getFindingCaseReportVersion(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	version, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("version")), 10, 64)
+	if err != nil || version <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid report version")
+		return
+	}
+	lang := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	v, err := s.m.pg.GetFindingCaseReportVersion(caseID, version, lang)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	if (lang == "zh" || lang == "zh-cn" || lang == "zh-hans") && strings.TrimSpace(v.ReportZH) == "" && strings.TrimSpace(v.Report) != "" {
+		if provider, _, ok := s.globalProvider(); ok {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), findingReportZHMaxTimeout)
+			translated, terr := translateFindingReport(ctx, provider, v.Report)
+			cancel()
+			if terr != nil {
+				log.Printf("[finding-case] translate report version %d/%d: %v", caseID, version, terr)
+			} else if perr := s.m.pg.PutFindingCaseReportTranslation(v.ID, lang, translated, "auto-ai", "", ""); perr != nil {
+				log.Printf("[finding-case] persist report translation: %v", perr)
+			} else {
+				v.ReportZH = translated
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) restoreFindingCaseReportVersion(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	version, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("version")), 10, 64)
+	if err != nil || version <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid report version")
+		return
+	}
+	c, err := s.m.pg.RestoreFindingCaseReportVersion(caseID, version, s.findingCaseActor(r))
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.report_restore", c.TaskID, caseID, map[string]any{
+		"restored_from": version, "report_version": c.ReportVersion,
+	})
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) recomputeFindingCase(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	c, err := s.m.pg.RecomputeFindingCase(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// ---------------------------------------------------------------------------
+// Suggestions (rule / AI proposals; never applied automatically when AI)
+// ---------------------------------------------------------------------------
+
+func (s *Server) listFindingCaseSuggestions(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	limit := findingPaginationParam(r.URL.Query().Get("limit"), 50, 200)
+	items, err := s.m.pg.ListFindingCaseSuggestions(state, limit)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) decideFindingCaseSuggestion(w http.ResponseWriter, r *http.Request, accept bool) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid suggestion id")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength != 0 {
+		if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+			return
+		}
+	}
+	sg, err := s.m.pg.DecideFindingCaseSuggestion(id, accept, s.findingCaseActor(r), body.Reason)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sg)
+}
+
+func (s *Server) acceptFindingCaseSuggestion(w http.ResponseWriter, r *http.Request) {
+	s.decideFindingCaseSuggestion(w, r, true)
+}
+
+func (s *Server) rejectFindingCaseSuggestion(w http.ResponseWriter, r *http.Request) {
+	s.decideFindingCaseSuggestion(w, r, false)
+}
+
+// ---------------------------------------------------------------------------
+// Legacy task-scoped endpoints (kept for the old task panel)
+// ---------------------------------------------------------------------------
+
 func (s *Server) listFindingCases(w http.ResponseWriter, r *http.Request) {
 	if !s.findingCasesReady(w) {
 		return
@@ -160,10 +857,13 @@ func (s *Server) listFindingCases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := findingPaginationParam(r.URL.Query().Get("limit"), 50, 200)
-	cases, err := s.m.pg.ListFindingCases(taskID, limit)
+	cases, err := s.m.pg.ListGlobalFindingCasesForTask(taskID, limit)
 	if err != nil {
 		writeFindingCaseError(w, err)
 		return
+	}
+	for _, c := range cases {
+		c.TaskID = taskID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"task_id": i64s(taskID),
@@ -204,211 +904,4 @@ func (s *Server) createFindingCase(w http.ResponseWriter, r *http.Request) {
 		"title":       c.Title,
 	})
 	writeJSON(w, http.StatusCreated, c)
-}
-
-func (s *Server) getFindingCase(w http.ResponseWriter, r *http.Request) {
-	if !s.findingCasesReady(w) {
-		return
-	}
-	caseID, ok := parseFindingCaseID(r, "case_id")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "invalid finding case id")
-		return
-	}
-	taskID, err := s.m.pg.FindingCaseTaskID(caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	c, err := s.m.pg.GetFindingCase(taskID, caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, c)
-}
-
-func (s *Server) mergeIntoFindingCase(w http.ResponseWriter, r *http.Request) {
-	if !s.findingCasesReady(w) {
-		return
-	}
-	caseID, ok := parseFindingCaseID(r, "case_id")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "invalid finding case id")
-		return
-	}
-	taskID, err := s.m.pg.FindingCaseTaskID(caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	var body struct {
-		FindingIDs []int64 `json:"finding_ids"`
-	}
-	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
-		return
-	}
-	c, err := s.m.pg.MergeIntoFindingCase(taskID, caseID, body.FindingIDs, s.findingCaseActor(r))
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	s.auditFindingCase(r, "finding_case.merge", taskID, caseID, map[string]any{
-		"finding_ids": body.FindingIDs,
-	})
-	writeJSON(w, http.StatusOK, c)
-}
-
-func (s *Server) detachFindingCaseMember(w http.ResponseWriter, r *http.Request) {
-	if !s.findingCasesReady(w) {
-		return
-	}
-	caseID, ok := parseFindingCaseID(r, "case_id")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "invalid finding case id")
-		return
-	}
-	taskID, err := s.m.pg.FindingCaseTaskID(caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	var body struct {
-		FindingID int64  `json:"finding_id"`
-		Reason    string `json:"reason"`
-	}
-	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
-		return
-	}
-	if body.FindingID <= 0 {
-		writeErr(w, http.StatusBadRequest, "finding_id is required")
-		return
-	}
-	if strings.TrimSpace(body.Reason) == "" {
-		writeErr(w, http.StatusBadRequest, "reason is required to detach a finding")
-		return
-	}
-	c, err := s.m.pg.DetachFindingFromCase(taskID, caseID, body.FindingID, body.Reason, s.findingCaseActor(r))
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	s.auditFindingCase(r, "finding_case.detach", taskID, caseID, map[string]any{
-		"finding_id": body.FindingID,
-		"reason":     strings.TrimSpace(body.Reason),
-		"state":      c.State,
-	})
-	writeJSON(w, http.StatusOK, c)
-}
-
-func (s *Server) reviewFindingCase(w http.ResponseWriter, r *http.Request) {
-	if !s.findingCasesReady(w) {
-		return
-	}
-	caseID, ok := parseFindingCaseID(r, "case_id")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "invalid finding case id")
-		return
-	}
-	taskID, err := s.m.pg.FindingCaseTaskID(caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	var body struct {
-		FindingID         int64  `json:"finding_id"`
-		Decision          string `json:"decision"`
-		Reason            string `json:"reason"`
-		RootCauseEvidence string `json:"root_cause_evidence"`
-	}
-	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
-		return
-	}
-	if body.FindingID <= 0 {
-		writeErr(w, http.StatusBadRequest, "finding_id is required")
-		return
-	}
-	decision := strings.ToLower(strings.TrimSpace(body.Decision))
-	if decision != db.FindingCaseDecisionMerged && decision != db.FindingCaseDecisionIndependent {
-		writeErr(w, http.StatusBadRequest, "decision must be merged or independent")
-		return
-	}
-	review, err := s.m.pg.RecordFindingCaseReview(taskID, caseID, body.FindingID, decision, body.Reason, body.RootCauseEvidence, s.findingCaseActor(r))
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	s.auditFindingCase(r, "finding_case.review", taskID, caseID, map[string]any{
-		"finding_id":          body.FindingID,
-		"decision":            review.Decision,
-		"requested":           decision,
-		"downgraded":          decision != review.Decision,
-		"reason":              review.Reason,
-		"root_cause_provided": strings.TrimSpace(body.RootCauseEvidence) != "",
-	})
-	writeJSON(w, http.StatusOK, review)
-}
-
-func (s *Server) updateFindingCaseReport(w http.ResponseWriter, r *http.Request) {
-	if !s.findingCasesReady(w) {
-		return
-	}
-	caseID, ok := parseFindingCaseID(r, "case_id")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "invalid finding case id")
-		return
-	}
-	taskID, err := s.m.pg.FindingCaseTaskID(caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	var body struct {
-		ExpectedVersion *int64  `json:"expected_version"`
-		Title           *string `json:"title"`
-		Summary         *string `json:"summary"`
-		Severity        *string `json:"severity"`
-		Report          *string `json:"report"`
-	}
-	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseRequestBytes) {
-		return
-	}
-	if body.ExpectedVersion == nil || *body.ExpectedVersion <= 0 {
-		writeErr(w, http.StatusBadRequest, "expected_version is required and must be positive")
-		return
-	}
-	if body.Title == nil && body.Summary == nil && body.Severity == nil && body.Report == nil {
-		writeErr(w, http.StatusBadRequest, "at least one of title, summary, severity or report must be provided")
-		return
-	}
-	current, err := s.m.pg.GetFindingCase(taskID, caseID)
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	title, summary, severity, report := current.Title, current.Summary, current.Severity, current.Report
-	if body.Title != nil {
-		title = *body.Title
-	}
-	if body.Summary != nil {
-		summary = *body.Summary
-	}
-	if body.Severity != nil {
-		severity = *body.Severity
-	}
-	if body.Report != nil {
-		report = *body.Report
-	}
-	c, err := s.m.pg.UpdateFindingCaseReport(taskID, caseID, *body.ExpectedVersion, title, summary, severity, report, s.findingCaseActor(r))
-	if err != nil {
-		writeFindingCaseError(w, err)
-		return
-	}
-	s.auditFindingCase(r, "finding_case.report_update", taskID, caseID, map[string]any{
-		"expected_version": *body.ExpectedVersion,
-		"new_version":      c.ReportVersion,
-		"title":            c.Title,
-		"severity":         c.Severity,
-	})
-	writeJSON(w, http.StatusOK, c)
 }

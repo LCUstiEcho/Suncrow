@@ -127,11 +127,25 @@ func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary
 	if nodeID > 0 {
 		nid = &nodeID
 	}
-	id, _, err := insertFindingRow(d, findingInsert{
+	tx, err := d.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	id, _, err := insertFindingRow(tx, findingInsert{
 		taskID: tid, nodeID: nid, vulnclass: vulnclass, name: name, severity: severity,
 		summary: summary, evidence: evidence, worker: worker, assetIDsJSON: string(aidsJSON),
 	})
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	if err := projectFindingDuplicateCaseTx(tx, id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // findingQuerier is implemented by *DB and *sql.Tx; both insert paths share it

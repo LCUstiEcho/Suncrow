@@ -112,6 +112,7 @@ type RiskIntelFindingLink struct {
 	Name       string `json:"finding_name"`
 	Severity   string `json:"finding_severity"`
 	Status     string `json:"finding_status"`
+	IssueKey   string `json:"issue_key,omitempty"`
 }
 
 type RiskIntelMatchEvent struct {
@@ -189,6 +190,15 @@ func validRiskExploitabilityState(state string) bool {
 	return false
 }
 
+// riskFindingIssueKeySQL maps a risk_intel_finding_links row aliased "l" to a
+// typed issue key: the active issue that currently contains the linked
+// finding, otherwise the finding itself. The prefix keeps case ids and finding
+// ids from colliding (they come from independent sequences).
+const riskFindingIssueKeySQL = `COALESCE(
+    (SELECT 'case:' || c.id FROM finding_case_members m JOIN finding_cases c ON c.id = m.case_id
+      WHERE m.finding_id = l.finding_id AND c.state = 'active' LIMIT 1),
+    'finding:' || l.finding_id::text)`
+
 const riskQueueSelect = `
 SELECT m.id, m.cve_id, c.title, c.description, c.vendor, c.product,
        c.severity, c.cvss, c.epss, c.epss_percentile, c.epss_scored,
@@ -203,7 +213,7 @@ SELECT m.id, m.cve_id, c.title, c.description, c.vendor, c.product,
        r.id, r.plane, r.kind, COALESCE(NULLIF(r.display_name, ''), NULLIF(r.ref_key, ''), ''),
        COALESCE(a.url, ''), COALESCE(a.ip, ''), COALESCE(a.port, 0),
        COALESCE(s.company_id, 0), COALESCE(co.name, ''),
-       (SELECT COUNT(*) FROM risk_intel_finding_links l WHERE l.match_id=m.id),
+       (SELECT COUNT(DISTINCT ` + riskFindingIssueKeySQL + `) FROM risk_intel_finding_links l WHERE l.match_id=m.id),
 	r.archived_at IS NOT NULL, COALESCE(m.review_facts_digest, ''),
 	COALESCE(m.triage_source, ''), COALESCE(m.triage_rule_id, '')
 FROM risk_intel_matches m
@@ -447,7 +457,7 @@ func (s *RiskCalendarStore) GetMatch(ctx context.Context, id int64) (*RiskIntelM
 	linkRows, err := s.db.QueryContext(ctx, `
 SELECT l.id,l.match_id,l.cve_id,l.asset_ref_id,l.finding_id,l.source,l.note,
        to_char(l.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-       COALESCE(f.name,''),COALESCE(f.severity,''),COALESCE(f.status,'')
+       COALESCE(f.name,''),COALESCE(f.severity,''),COALESCE(f.status,''),`+riskFindingIssueKeySQL+`
 FROM risk_intel_finding_links l JOIN findings f ON f.id=l.finding_id
 WHERE l.match_id=$1 ORDER BY l.created_at DESC,l.id DESC`, id)
 	if err != nil {
@@ -457,7 +467,7 @@ WHERE l.match_id=$1 ORDER BY l.created_at DESC,l.id DESC`, id)
 	for linkRows.Next() {
 		var link RiskIntelFindingLink
 		if err := linkRows.Scan(&link.ID, &link.MatchID, &link.CVEID, &link.AssetRefID, &link.FindingID,
-			&link.Source, &link.Note, &link.CreatedAt, &link.Name, &link.Severity, &link.Status); err != nil {
+			&link.Source, &link.Note, &link.CreatedAt, &link.Name, &link.Severity, &link.Status, &link.IssueKey); err != nil {
 			return nil, err
 		}
 		detail.Links = append(detail.Links, link)

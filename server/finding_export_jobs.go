@@ -33,6 +33,25 @@ func exportJobCreatedBy(r *http.Request) string {
 	return "operator"
 }
 
+// findingIssueMap resolves finding id -> current active issue id for exports
+// that do not go through the FindingDTO presenter (CSV / Markdown / ZIP).
+func (s *Server) findingIssueMap(fs []*db.DBFinding) map[int64]int64 {
+	if s.m == nil || s.m.pg == nil || len(fs) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(fs))
+	for _, f := range fs {
+		if f != nil && f.ID > 0 {
+			ids = append(ids, f.ID)
+		}
+	}
+	out, err := s.m.pg.FindingCaseIDsByFindingIDs(ids)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 func exportJobOwner(r *http.Request) db.ExportJobOwner {
 	owner := db.ExportJobOwner{Name: exportJobCreatedBy(r)}
 	if principal := principalFromContext(r); principal != nil && principal.User != nil {
@@ -246,6 +265,7 @@ func (s *Server) buildFindingsExport(ctx context.Context, job *db.ExportJob, fil
 	if err != nil {
 		return nil, "", "", err
 	}
+	issues := s.findingIssueMap(fs)
 	stage, err := os.MkdirTemp("", "suncrow-finding-export-job-")
 	if err != nil {
 		return nil, "", "", err
@@ -263,16 +283,16 @@ func (s *Server) buildFindingsExport(ctx context.Context, job *db.ExportJob, fil
 	}
 	switch job.Format {
 	case "md-single":
-		return []byte(report.FindingsMarkdown(fs, now)), "suncrow-findings-" + stamp + ".md", "text/markdown; charset=utf-8", nil
+		return []byte(report.FindingsMarkdownWithIssues(fs, now, issues)), "suncrow-findings-" + stamp + ".md", "text/markdown; charset=utf-8", nil
 	case "md-zip":
 		path := filepath.Join(stage, "findings.zip")
-		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
+		if err := buildFindingsEvidenceZip(path, fs, stage, now, issues); err != nil {
 			return nil, "", "", err
 		}
 		raw, err := os.ReadFile(path)
 		return raw, "suncrow-findings-" + stamp + ".zip", "application/zip", err
 	case "csv":
-		return []byte(report.FindingsCSV(fs)), "suncrow-findings-" + stamp + ".csv", "text/csv; charset=utf-8", nil
+		return []byte(report.FindingsCSVWithIssues(fs, issues)), "suncrow-findings-" + stamp + ".csv", "text/csv; charset=utf-8", nil
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))

@@ -2,12 +2,19 @@ import {
   createInitialFindingsPageState,
   EMPTY_ASSET_TREE,
   EMPTY_FLAT_STATE,
+  FINDING_VIEWS,
   findingsPageReducer,
 } from "./findings-page.reducer.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 const reduce = (actions, state = createInitialFindingsPageState()) => actions.reduce(findingsPageReducer, state);
+
+test("issues view is registered alongside the legacy views", () => {
+  assert.deepEqual(FINDING_VIEWS, ["issues", "flat", "grouped", "asset"]);
+  const s = reduce([{ type: "viewChanged", view: "issues" }]);
+  assert.equal(s.view, "issues");
+});
 
 test("preferences restore filters and view and mark hydration", () => {
   const s = reduce([{ type: "preferencesRestored", view: "grouped", filters: { severity: "high", sort: "time" } }]);

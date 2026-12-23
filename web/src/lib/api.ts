@@ -124,7 +124,11 @@ import type {
   FindingAssetTree,
   FindingCase,
   FindingCaseDecision,
+  FindingCaseGlobalList,
+  FindingCaseGlobalStats,
+  FindingCaseReportVersion,
   FindingCaseReview,
+  FindingCaseSuggestion,
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
@@ -2194,6 +2198,93 @@ export const api = {
       report?: string;
     },
   ) => patch<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report`, input),
+  listGlobalFindingCases: (params: { state?: string; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.state) qs.set("state", params.state);
+    qs.set("limit", String(params.limit ?? 20));
+    qs.set("offset", String(params.offset ?? 0));
+    return get<FindingCaseGlobalList>(`/exploration/finding-cases?${qs.toString()}`);
+  },
+  findingCaseGlobalStats: () => get<FindingCaseGlobalStats>("/exploration/finding-cases/stats"),
+  createGlobalFindingCase: (input: {
+    title?: string;
+    summary?: string;
+    finding_ids: number[];
+    relations: Array<{
+      finding_a: number;
+      finding_b: number;
+      relation_kind: string;
+      direction?: string;
+      rationale?: string;
+      confidence?: number;
+    }>;
+  }) => post<FindingCase>("/exploration/finding-cases", input),
+  mergeIntoFindingCase: (
+    caseId: string,
+    input: {
+      finding_ids: number[];
+      relations: Array<{
+        finding_a: number;
+        finding_b: number;
+        relation_kind: string;
+        direction?: string;
+        rationale?: string;
+        confidence?: number;
+      }>;
+    },
+  ) => post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/merge`, input),
+  dissolveFindingCase: (caseId: string, reason: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/dissolve`, { reason }),
+  patchFindingCaseMeta: (
+    caseId: string,
+    input: { expected_version: number; title?: string; summary?: string; root_cause?: string },
+  ) => patch<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}`, input),
+  confirmFindingCaseSeverity: (caseId: string, input: { severity: Severity; rationale: string }) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/severity/confirm`, input),
+  resetFindingCaseSeverity: (caseId: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/severity/reset`, {}),
+  addFindingCaseRelation: (
+    caseId: string,
+    input: {
+      finding_a: number;
+      finding_b: number;
+      relation_kind: string;
+      direction?: string;
+      rationale?: string;
+      confidence?: number;
+    },
+  ) => post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/relations`, input),
+  removeFindingCaseRelation: (caseId: string, relationId: number) =>
+    del<FindingCase>(
+      `/exploration/finding-cases/${encodeURIComponent(caseId)}/relations/${relationId}`,
+    ),
+  generateFindingCaseReport: (caseId: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report/generate`, {}),
+  restoreAutoFindingCaseReport: (caseId: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report/restore-auto`, {}),
+  listFindingCaseReportVersions: (caseId: string) =>
+    get<{ items?: FindingCaseReportVersion[] } | FindingCaseReportVersion[]>(
+      `/exploration/finding-cases/${encodeURIComponent(caseId)}/report/versions`,
+    ),
+  getFindingCaseReportVersion: (caseId: string, version: number, lang?: string) =>
+    get<FindingCaseReportVersion>(
+      `/exploration/finding-cases/${encodeURIComponent(caseId)}/report/versions/${version}${lang ? `?lang=${encodeURIComponent(lang)}` : ""}`,
+    ),
+  recomputeFindingCase: (caseId: string) =>
+    post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/recompute`, {}),
+  restoreFindingCaseReportVersion: (caseId: string, version: number) =>
+    post<FindingCase>(
+      `/exploration/finding-cases/${encodeURIComponent(caseId)}/report/versions/${version}/restore`,
+      {},
+    ),
+  listFindingCaseSuggestions: (state = "pending") =>
+    get<{ items?: FindingCaseSuggestion[] } | FindingCaseSuggestion[]>(
+      `/exploration/finding-cases/suggestions?state=${encodeURIComponent(state)}`,
+    ),
+  acceptFindingCaseSuggestion: (id: number, reason = "") =>
+    post<FindingCaseSuggestion>(`/exploration/finding-cases/suggestions/${id}/accept`, { reason }),
+  rejectFindingCaseSuggestion: (id: number, reason = "") =>
+    post<FindingCaseSuggestion>(`/exploration/finding-cases/suggestions/${id}/reject`, { reason }),
   ensureFindingReportZH: (id: string) => post<{ report_zh: string }>(`/exploration/findings/${id}/report/zh`, {}),
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(

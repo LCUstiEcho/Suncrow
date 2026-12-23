@@ -289,6 +289,10 @@ func openWithMigrations(dsn string, migrations fs.FS) (*DB, error) {
 			return nil, fmt.Errorf("repair finding dedup identities: %w", err)
 		}
 	}
+	if err := d.repairFindingCaseGlobal(context.Background()); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("repair finding cases: %w", err)
+	}
 	return d, nil
 }
 

@@ -1,6 +1,6 @@
 # Finding 父子归并（问题聚合）设计
 
-状态：草案 v0.8（设计评审中，尚未实施）
+状态：v0.8 已实施（Phase 1 + Phase 2；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n）
 日期：2026-12-23
 范围：全局发现页 `/function/findings`、finding 详情页、finding case 能力，以及与任务 / 资产 / 风险 / 报告 / 导出的计数口径
 关联：[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-verification-workflow.zh-CN.md`](risk-verification-workflow.zh-CN.md)

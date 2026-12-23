@@ -39,6 +39,12 @@ func findingTitle(f *db.DBFinding) string {
 // FindingsMarkdown combines a batch of findings into a summary report (summary + grouped by severity,
 // each entry with class/status/owning task/evidence/detailed report).
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
+	return FindingsMarkdownWithIssues(fs, generatedAt, nil)
+}
+
+// FindingsMarkdownWithIssues renders the summary report and annotates every
+// finding with its current issue (parent case) id when it belongs to one.
+func FindingsMarkdownWithIssues(fs []*db.DBFinding, generatedAt time.Time, issues map[int64]int64) string {
 	items := append([]*db.DBFinding(nil), fs...)
 	sortFindingsForExport(items)
 
@@ -46,6 +52,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	b.WriteString("# Vulnerability Findings Summary Report\n\n")
 	fmt.Fprintf(&b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- **Total findings**: %d\n\n", len(items))
+	if n := countIssueIDs(items, issues); n > 0 {
+		fmt.Fprintf(&b, "- **Findings grouped into issues**: %d\n\n", n)
+	}
 
 	// Summary: counts per severity.
 	counts := map[string]int{}
@@ -69,6 +78,9 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	b.WriteString("## Vulnerability Details\n\n")
 	for i, f := range items {
 		fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+		if issueID := issues[f.ID]; issueID > 0 {
+			fmt.Fprintf(&b, "- **Issue**: #%d\n", issueID)
+		}
 		if f.VulnClass != "" {
 			fmt.Fprintf(&b, "- **Class**: %s\n", f.VulnClass)
 		}
@@ -96,8 +108,17 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 
 // SingleFindingMarkdown renders a single vulnerability as a standalone Markdown (used for "one file per vulnerability" packaging).
 func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
+	return SingleFindingMarkdownWithIssue(f, generatedAt, 0)
+}
+
+// SingleFindingMarkdownWithIssue renders one finding and, when part of an
+// issue, records the parent issue id so ZIP/markdown exports keep attribution.
+func SingleFindingMarkdownWithIssue(f *db.DBFinding, generatedAt time.Time, issueID int64) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+	if issueID > 0 {
+		fmt.Fprintf(&b, "- **Issue**: #%d\n", issueID)
+	}
 	if f.VulnClass != "" {
 		fmt.Fprintf(&b, "- **Class**: %s\n", f.VulnClass)
 	}
@@ -201,16 +222,27 @@ func FindingFilename(f *db.DBFinding) string {
 // FindingsCSV renders a batch of findings as CSV (with a UTF-8 BOM so Excel detects the encoding correctly).
 // It omits the long report/evidence full text and keeps only summary-level fields; use Markdown/JSON export for full text.
 func FindingsCSV(fs []*db.DBFinding) []byte {
+	return FindingsCSVWithIssues(fs, nil)
+}
+
+// FindingsCSVWithIssues renders CSV with an Issue ID column so non-DTO
+// exports keep the same issue attribution as JSON exports.
+func FindingsCSVWithIssues(fs []*db.DBFinding, issues map[int64]int64) []byte {
 	items := append([]*db.DBFinding(nil), fs...)
 	sortFindingsForExport(items)
 
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Name", "Class", "Severity", "Status", "Report Stage", "Task", "Found At", "Summary", "Traffic Evidence Count", "Traffic Evidence IDs", "Asset Refs", "Duplicate Of"})
+	_ = w.Write([]string{"ID", "Issue ID", "Name", "Class", "Severity", "Status", "Report Stage", "Task", "Found At", "Summary", "Traffic Evidence Count", "Traffic Evidence IDs", "Asset Refs", "Duplicate Of"})
 	for _, f := range items {
+		issueCell := ""
+		if issueID := issues[f.ID]; issueID > 0 {
+			issueCell = fmt.Sprintf("%d", issueID)
+		}
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
+			issueCell,
 			csvCell(findingTitle(f)),
 			csvCell(f.VulnClass),
 			csvCell(nz(f.Severity, "info")),
@@ -227,6 +259,19 @@ func FindingsCSV(fs []*db.DBFinding) []byte {
 	}
 	w.Flush()
 	return buf.Bytes()
+}
+
+func countIssueIDs(fs []*db.DBFinding, issues map[int64]int64) int {
+	if len(issues) == 0 {
+		return 0
+	}
+	n := 0
+	for _, f := range fs {
+		if issues[f.ID] > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func findingDuplicateOf(f *db.DBFinding) string {

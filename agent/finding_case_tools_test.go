@@ -13,10 +13,9 @@ import (
 var findingCaseToolNames = []string{
 	"list_finding_cases",
 	"get_finding_case",
-	"merge_findings_into_case",
-	"update_finding_case_report",
 	"review_finding_case",
-	"detach_finding_case_member",
+	"suggest_finding_case_merge",
+	"suggest_finding_case_detach",
 }
 
 func toolMapByName(tools []actool.CoreTool) map[string]actool.CoreTool {
@@ -46,12 +45,17 @@ func TestFindingCaseToolsRoleScopes(t *testing.T) {
 			t.Errorf("read tool %s must be visible to worker, planner, mainagent and triage", name)
 		}
 	}
-	for _, name := range []string{"merge_findings_into_case", "update_finding_case_report", "review_finding_case", "detach_finding_case_member"} {
+	for _, name := range []string{"review_finding_case", "suggest_finding_case_merge", "suggest_finding_case_detach"} {
 		if worker[name] {
 			t.Errorf("worker must not receive case-mutating tool %s", name)
 		}
 		if !planner[name] || !main[name] || !triage[name] {
 			t.Errorf("case tool %s must be visible to planner, mainagent and triage", name)
+		}
+	}
+	for _, legacy := range []string{"merge_findings_into_case", "update_finding_case_report", "detach_finding_case_member"} {
+		if all[legacy] || worker[legacy] || planner[legacy] || main[legacy] || triage[legacy] {
+			t.Errorf("direct-write legacy tool %s must no longer be registered", legacy)
 		}
 	}
 }
@@ -191,9 +195,9 @@ func TestTriagePromptStaysWithinScope(t *testing.T) {
 	for _, want := range []string{
 		"never modify original findings",
 		"directly related source tasks",
-		"merge_findings_into_case",
+		"suggest_finding_case_merge",
 		"root_cause_evidence",
-		"detach_finding_case_member",
+		"suggest_finding_case_detach",
 	} {
 		if !strings.Contains(sys, strings.ToLower(want)) {
 			t.Errorf("triage system prompt missing %q", want)

@@ -488,6 +488,9 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 		return nil, err
 	}
 	out.DuplicateOf = duplicateOf
+	if err := projectFindingDuplicateCaseTx(tx, out.FindingID); err != nil {
+		return nil, err
+	}
 	if duplicateOf > 0 {
 		var canonicalNodeID sql.NullInt64
 		if err := tx.QueryRow(`SELECT node_id FROM findings WHERE id=$1`, duplicateOf).Scan(&canonicalNodeID); err != nil {

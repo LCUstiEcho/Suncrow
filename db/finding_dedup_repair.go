@@ -209,6 +209,9 @@ ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, findingD
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit finding dedup repair: %w", err)
 	}
+	if _, err := d.ReconcileAllFindingCases(); err != nil {
+		return fmt.Errorf("reconcile finding cases after dedup repair: %w", err)
+	}
 	return nil
 }
 

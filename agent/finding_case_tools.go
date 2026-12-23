@@ -10,6 +10,8 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
+const findingCaseAgentSuggestionPromptVersion = "agent-finding-case-suggestion-v1"
+
 func (t *ToolSet) findingCaseDB() *db.DB {
 	if t == nil || t.as == nil {
 		return nil
@@ -28,13 +30,10 @@ func (t *ToolSet) findingCaseReady() (*db.DB, error) {
 	return d, nil
 }
 
-// FindingCaseTools exposes semantic finding-case management. Case tools only
-// create opaque grouping records and unified reports; they never mutate the
-// original findings, severity, status or evidence.
-func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
-	list := t.readExpTool("list_finding_cases",
-		"List semantic finding cases of this task (groups of findings a human or agent judged to share a root cause). Case tools never modify original findings.",
-		obj(map[string]any{"limit": intp("maximum cases to return (default 50, max 200)")}),
+func (t *ToolSet) findingCaseListTool() actool.CoreTool {
+	return t.readExpTool("list_finding_cases",
+		"List finding issues visible to this task (groups of findings related by a recorded relation: fingerprint duplicate, same root cause, composite escalation or manual relation). Read-only.",
+		obj(map[string]any{"limit": intp("maximum issues to return (default 50, max 200)")}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			d, err := t.findingCaseReady()
 			if err != nil {
@@ -50,10 +49,12 @@ func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
 			}
 			return jsonResult(map[string]any{"cases": cases})
 		})
+}
 
-	get := t.readExpTool("get_finding_case",
-		"Read one semantic finding case with its member findings, unified report and report_version, recent audit events and per-finding reviews.",
-		obj(map[string]any{"case_id": idp("finding case id")}, "case_id"),
+func (t *ToolSet) findingCaseGetTool() actool.CoreTool {
+	return t.readExpTool("get_finding_case",
+		"Read one finding issue with its members, relation edges, consolidated report and report_version, status fields, recent audit events and per-finding reviews. Read-only.",
+		obj(map[string]any{"case_id": idp("finding issue id")}, "case_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			d, err := t.findingCaseReady()
 			if err != nil {
@@ -71,95 +72,18 @@ func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
 			}
 			return jsonResult(c)
 		})
+}
 
-	merge := t.writeExpTool("merge_findings_into_case",
-		"Create a semantic finding case (omit case_id, at least two finding_ids) or add findings to an active case (pass case_id). Findings must belong to this task or a directly related source task, and must share a verified root cause; similarity alone is not enough. A pair manually detached earlier is permanently blocked. Original findings are never modified.",
+// findingCaseReviewTool records a per-finding review verdict as evidence. It
+// never changes membership, relations, severity or the consolidated report.
+func (t *ToolSet) findingCaseReviewTool() actool.CoreTool {
+	return t.writeExpTool("review_finding_case",
+		"Record a per-finding semantic review for an issue member: decision merged or independent, with reason and the observed root_cause_evidence. Reviews are evidence only and never change membership. A merged decision without both reason and root-cause evidence is downgraded to independent.",
 		obj(map[string]any{
-			"case_id":     idp("optional: existing active case id to extend; omit to create a new case"),
-			"finding_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "same-task finding ids to group (at least two when creating)"},
-			"title":       str("optional unified case title (creating a case; defaults from the first finding)"),
-			"summary":     str("optional unified case summary"),
-			"severity":    str("optional unified severity: critical | high | medium | low (defaults to the highest member severity)"),
-		}, "finding_ids"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			d, err := t.findingCaseReady()
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			var a struct {
-				CaseID     int64   `json:"case_id"`
-				FindingIDs []int64 `json:"finding_ids"`
-				Title      string  `json:"title"`
-				Summary    string  `json:"summary"`
-				Severity   string  `json:"severity"`
-			}
-			if err := json.Unmarshal(in, &a); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if a.CaseID < 0 {
-				return actool.Errorf("case_id must be positive when provided"), nil
-			}
-			var c *db.FindingCase
-			if a.CaseID > 0 {
-				c, err = d.MergeIntoFindingCase(t.taskID, a.CaseID, a.FindingIDs, t.worker)
-			} else {
-				c, err = d.CreateFindingCase(t.taskID, a.Title, a.Summary, a.Severity, t.worker, a.FindingIDs)
-			}
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if t.notify != nil {
-				t.notify()
-			}
-			return jsonResult(c)
-		})
-
-	updateReport := t.writeExpTool("update_finding_case_report",
-		"Write the unified report fields of a finding case with optimistic version locking (pass the report_version you read as expected_version). A concurrent update is refused with a version conflict; re-read the case and retry. Original findings are never modified.",
-		obj(map[string]any{
-			"case_id":          idp("finding case id"),
-			"expected_version": map[string]any{"type": "integer", "minimum": 1, "description": "report_version you read"},
-			"title":            str("unified case title"),
-			"summary":          str("unified case summary"),
-			"severity":         str("unified severity: critical | high | medium | low"),
-			"report":           str("unified Markdown report"),
-		}, "case_id", "expected_version"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			d, err := t.findingCaseReady()
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			var a struct {
-				CaseID          int64  `json:"case_id"`
-				ExpectedVersion int64  `json:"expected_version"`
-				Title           string `json:"title"`
-				Summary         string `json:"summary"`
-				Severity        string `json:"severity"`
-				Report          string `json:"report"`
-			}
-			if err := json.Unmarshal(in, &a); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if a.CaseID <= 0 || a.ExpectedVersion <= 0 {
-				return actool.Errorf("case_id and expected_version are required"), nil
-			}
-			c, err := d.UpdateFindingCaseReport(t.taskID, a.CaseID, a.ExpectedVersion, a.Title, a.Summary, a.Severity, a.Report, t.worker)
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if t.notify != nil {
-				t.notify()
-			}
-			return jsonResult(c)
-		})
-
-	review := t.writeExpTool("review_finding_case",
-		"Record a per-finding semantic review for a case member: decision merged or independent, with reason and the observed root_cause_evidence. The server validates each record; a merged decision without both reason and root-cause evidence is downgraded to independent.",
-		obj(map[string]any{
-			"case_id":             idp("finding case id"),
+			"case_id":             idp("finding issue id"),
 			"finding_id":          idp("member finding id"),
 			"decision":            map[string]any{"type": "string", "enum": []string{"merged", "independent"}, "description": "semantic verdict for this finding"},
-			"reason":              str("why this finding belongs to / is independent of the case"),
+			"reason":              str("why this finding belongs to / is independent of the issue"),
 			"root_cause_evidence": str("observed evidence that the findings share (or differ in) root cause; required for decision=merged"),
 		}, "case_id", "finding_id", "decision"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -189,14 +113,70 @@ func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
 			}
 			return jsonResult(r)
 		})
+}
 
-	detach := t.writeExpTool("detach_finding_case_member",
-		"Remove one finding from a case with a required reason. The detached finding is permanently blocked from being merged with every remaining member in this task, and a case left with fewer than two members is dissolved (history retained). Original findings are never modified.",
+// findingCaseSuggestMergeTool records a pending merge suggestion. Agent output
+// is never applied automatically: a human must accept it and the server
+// re-validates blocks, company scope and connectivity at accept time.
+func (t *ToolSet) findingCaseSuggestMergeTool() actool.CoreTool {
+	return t.writeExpTool("suggest_finding_case_merge",
+		"Submit a pending suggestion that two or more related findings should become one issue (or join an existing issue via target_case_id). This only records a suggestion; it does NOT change membership, relation edges, severity or reports. A human must confirm it. Provide the primary finding first in finding_ids, a relation_kind and a rationale grounded in observed evidence.",
 		obj(map[string]any{
-			"case_id":    idp("finding case id"),
-			"finding_id": idp("member finding id to detach"),
-			"reason":     str("required: why this finding is independent of the remaining members"),
-		}, "case_id", "finding_id", "reason"),
+			"finding_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "at least two finding ids; the first is the primary finding"},
+			"target_case_id":  idp("optional: existing active issue id to extend; omit to suggest a new issue"),
+			"relation_kind":   map[string]any{"type": "string", "enum": []string{"same_root_cause", "composite_escalation", "related_manual"}, "description": "kind of relation that justifies grouping (default same_root_cause)"},
+			"rationale":       str("required: evidence-grounded reason these findings belong together"),
+			"confidence":      map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "optional confidence 0..1"},
+			"chain":           map[string]any{"type": "array", "description": "optional composite chain JSON array of steps"},
+		}, "finding_ids", "rationale"),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			d, err := t.findingCaseReady()
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			var a struct {
+				FindingIDs   []int64         `json:"finding_ids"`
+				TargetCaseID int64           `json:"target_case_id"`
+				RelationKind string          `json:"relation_kind"`
+				Rationale    string          `json:"rationale"`
+				Confidence   float64         `json:"confidence"`
+				Chain        json.RawMessage `json:"chain"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if len(a.FindingIDs) < 2 {
+				return actool.Errorf("finding_ids needs at least two findings"), nil
+			}
+			if strings.TrimSpace(a.Rationale) == "" {
+				return actool.Errorf("rationale is required"), nil
+			}
+			var chain []byte
+			if len(a.Chain) > 0 {
+				chain = []byte(a.Chain)
+			}
+			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionMerge, a.FindingIDs[0], a.FindingIDs[1:],
+				a.TargetCaseID, a.RelationKind, a.Rationale, a.Confidence, chain, "", findingCaseAgentSuggestionPromptVersion)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if t.notify != nil {
+				t.notify()
+			}
+			return jsonResult(sg)
+		})
+}
+
+// findingCaseSuggestDetachTool records a pending detach suggestion. Permanent
+// blockers are only written when a human accepts the suggestion.
+func (t *ToolSet) findingCaseSuggestDetachTool() actool.CoreTool {
+	return t.writeExpTool("suggest_finding_case_detach",
+		"Submit a pending suggestion that a finding should be detached from an issue. This only records a suggestion; it does NOT remove the member and does NOT create a permanent blocker. A human must confirm it.",
+		obj(map[string]any{
+			"case_id":    idp("issue id the finding currently belongs to"),
+			"finding_id": idp("member finding id proposed for removal"),
+			"rationale":  str("required: why this finding is independent of the remaining members"),
+		}, "case_id", "finding_id", "rationale"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			d, err := t.findingCaseReady()
 			if err != nil {
@@ -205,38 +185,50 @@ func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
 			var a struct {
 				CaseID    int64  `json:"case_id"`
 				FindingID int64  `json:"finding_id"`
-				Reason    string `json:"reason"`
+				Rationale string `json:"rationale"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			if strings.TrimSpace(a.Reason) == "" {
-				return actool.Errorf("reason is required to detach a finding"), nil
+			if a.CaseID <= 0 || a.FindingID <= 0 || strings.TrimSpace(a.Rationale) == "" {
+				return actool.Errorf("case_id, finding_id and rationale are required"), nil
 			}
-			c, err := d.DetachFindingFromCase(t.taskID, a.CaseID, a.FindingID, a.Reason, t.worker)
+			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionDetach, a.FindingID, nil, a.CaseID,
+				"", a.Rationale, 0, nil, "", findingCaseAgentSuggestionPromptVersion)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if t.notify != nil {
 				t.notify()
 			}
-			return jsonResult(c)
+			return jsonResult(sg)
 		})
-
-	return []actool.CoreTool{list, get, merge, updateReport, review, detach}
 }
 
-// findingCaseReadTools returns only the read-only finding-case tools
-// (list_finding_cases, get_finding_case) for worker runs.
+// FindingCaseTools returns the agent-facing finding-issue tools: read-only
+// inspection, evidence reviews and suggestion-only write paths. There is no
+// tool that directly changes membership, relation edges, severity, reports or
+// permanent blockers.
+func (t *ToolSet) FindingCaseTools() []actool.CoreTool {
+	return []actool.CoreTool{
+		t.findingCaseListTool(),
+		t.findingCaseGetTool(),
+		t.findingCaseReviewTool(),
+		t.findingCaseSuggestMergeTool(),
+		t.findingCaseSuggestDetachTool(),
+	}
+}
+
+// findingCaseReadTools returns only the read-only finding-case tools for worker
+// runs.
 func (t *ToolSet) findingCaseReadTools() []actool.CoreTool {
-	all := t.FindingCaseTools()
-	return []actool.CoreTool{all[0], all[1]}
+	return []actool.CoreTool{t.findingCaseListTool(), t.findingCaseGetTool()}
 }
 
 // TriageTools is the complete tool set of a finding-triage task: read-only
-// inspection of the existing task graph/findings plus finding-case maintenance.
-// It contains no shell, file, network, scan, intent, fact or finding-mutation
-// tools.
+// inspection of the existing task graph/findings plus finding-case review and
+// suggestions. It contains no shell, file, network, scan, intent, fact or
+// finding-mutation tools.
 func (t *ToolSet) TriageTools() []actool.CoreTool {
 	tools := []actool.CoreTool{
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),

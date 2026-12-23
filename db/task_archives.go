@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	TaskArchiveFormatVersion       = 3
+	TaskArchiveFormatVersion       = 4
 	TaskArchiveLegacyFormatVersion = 1
 	TaskArchiveLLMRecordsPath      = "database/llm_records.ndjson"
 )
@@ -143,6 +143,9 @@ type TaskArchiveSnapshot struct {
 	ExclusiveAssetIDs []int64                    `json:"exclusive_asset_ids"`
 	Tables            map[string]json.RawMessage `json:"tables"`
 	StreamedTables    map[string]string          `json:"streamed_tables,omitempty"`
+	// IssueSidecar (format 4+) records the finding-case membership/relations
+	// of the archived findings as of the same snapshot transaction.
+	IssueSidecar   json.RawMessage `json:"issue_sidecar,omitempty"`
 	DataCounts        map[string]int64           `json:"data_counts"`
 	AggregateStats    map[string]any             `json:"aggregate_stats"`
 }
@@ -680,11 +683,15 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 	if err != nil {
 		return nil, err
 	}
+	issueSidecar, err := d.snapshotFindingCaseSidecarTx(tx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot finding case sidecar: %w", err)
+	}
 	snapshot := &TaskArchiveSnapshot{
 		FormatVersion: TaskArchiveFormatVersion, CreatedAt: time.Now().UTC(), TaskID: taskID,
 		ExplorationID: expID, SourceTaskIDs: sources, Hosts: hosts, ExclusiveHosts: exclusiveHosts,
 		ExclusiveAssetIDs: exclusiveAssetIDs, Tables: tables, StreamedTables: streamedTables,
-		DataCounts: counts, AggregateStats: stats,
+		IssueSidecar: issueSidecar, DataCounts: counts, AggregateStats: stats,
 	}
 	return snapshot, tx.Commit()
 }

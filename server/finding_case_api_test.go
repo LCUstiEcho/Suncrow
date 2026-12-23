@@ -156,7 +156,7 @@ func TestFindingCaseAPICrudDecisionsAndDTOAttachment(t *testing.T) {
 		t.Fatalf("create finding case: %d %s", rec.Code, rec.Body.String())
 	}
 	c := decodeFindingCase(t, rec)
-	if c.ID <= 0 || c.State != db.FindingCaseActive || c.ReportVersion != 1 || len(c.Members) != 2 {
+	if c.ID <= 0 || c.State != db.FindingCaseActive || c.ReportVersion != 0 || len(c.Members) != 2 {
 		t.Fatalf("unexpected created case: %+v", c)
 	}
 	if c.CreatedBy == "" {
@@ -208,11 +208,11 @@ func TestFindingCaseAPICrudDecisionsAndDTOAttachment(t *testing.T) {
 		t.Fatalf("update report: %d %s", rec.Code, rec.Body.String())
 	}
 	updated := decodeFindingCase(t, rec)
-	if updated.ReportVersion != 2 || updated.Report != "# Unified report" || updated.Severity != db.SeverityCritical {
+	if updated.ReportVersion != 1 || updated.Report != "# Unified report" || updated.Severity != db.SeverityCritical {
 		t.Fatalf("unexpected report update: %+v", updated)
 	}
 	rec = h.do(h.token, http.MethodPatch, fmt.Sprintf("/api/exploration/finding-cases/%d/report", c.ID),
-		`{"expected_version":1,"report":"stale"}`)
+		`{"expected_version":0,"report":"stale"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("stale report version status=%d, want 409; body=%s", rec.Code, rec.Body.String())
 	}

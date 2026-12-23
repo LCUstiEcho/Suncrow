@@ -127,6 +127,10 @@ type RiskReviewFindingFact struct {
 	ID       int64
 	Status   string
 	Severity string
+	// IssueKey is the typed issue key (case:<id> or finding:<id>); FindingIDs
+	// lists every linked observation folded into this fact.
+	IssueKey   string
+	FindingIDs []int64
 }
 
 type RiskReviewEvidenceFact struct {
@@ -203,9 +207,11 @@ func riskTruncateRunes(s string, n int) string {
 // excludes rule/prompt/model versions and match.revision.
 func (f RiskReviewFacts) Digest() string {
 	type finding struct {
-		ID       int64  `json:"id"`
-		Status   string `json:"status"`
-		Severity string `json:"severity"`
+		ID         int64   `json:"id"`
+		Status     string  `json:"status"`
+		Severity   string  `json:"severity"`
+		IssueKey   string  `json:"issue_key,omitempty"`
+		FindingIDs []int64 `json:"finding_ids,omitempty"`
 	}
 	type evidence struct {
 		Kind       string `json:"kind"`
@@ -214,7 +220,8 @@ func (f RiskReviewFacts) Digest() string {
 	}
 	findings := make([]finding, 0, len(f.LinkedFindings))
 	for _, item := range f.LinkedFindings {
-		findings = append(findings, finding{ID: item.ID, Status: item.Status, Severity: item.Severity})
+		findings = append(findings, finding{ID: item.ID, Status: item.Status, Severity: item.Severity,
+			IssueKey: item.IssueKey, FindingIDs: item.FindingIDs})
 	}
 	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
 	evidenceItems := make([]evidence, 0, len(f.RecentEvidence))
@@ -357,7 +364,9 @@ ORDER BY m.id`, int64Array(matchIDs))
 	}
 
 	findingRows, err := q.QueryContext(ctx, `
-SELECT l.match_id, f.id, COALESCE(f.status, ''), COALESCE(f.severity, '')
+SELECT l.match_id, f.id, COALESCE(f.status, ''), COALESCE(f.severity, ''),
+       COALESCE((SELECT m.case_id FROM finding_case_members m JOIN finding_cases c ON c.id = m.case_id
+                  WHERE m.finding_id = f.id AND c.state = 'active' LIMIT 1), 0)
 FROM risk_intel_finding_links l
 JOIN findings f ON f.id = l.finding_id
 WHERE l.match_id = ANY($1::bigint[])
@@ -365,20 +374,60 @@ ORDER BY l.match_id, f.id`, int64Array(matchIDs))
 	if err != nil {
 		return nil, err
 	}
+	type linkedFindingRow struct {
+		matchID, findingID, caseID int64
+		status, severity           string
+	}
+	linkedByMatch := map[int64][]linkedFindingRow{}
 	for findingRows.Next() {
-		var matchID int64
-		var item RiskReviewFindingFact
-		if err := findingRows.Scan(&matchID, &item.ID, &item.Status, &item.Severity); err != nil {
+		var row linkedFindingRow
+		if err := findingRows.Scan(&row.matchID, &row.findingID, &row.status, &row.severity, &row.caseID); err != nil {
 			findingRows.Close()
 			return nil, err
 		}
-		if idx, ok := byID[matchID]; ok {
-			facts[idx].LinkedFindings = append(facts[idx].LinkedFindings, item)
-		}
+		linkedByMatch[row.matchID] = append(linkedByMatch[row.matchID], row)
 	}
 	findingRows.Close()
 	if err := findingRows.Err(); err != nil {
 		return nil, err
+	}
+	// Fold linked observations into one fact per current issue (case:<id>) or
+	// standalone finding (finding:<id>): two findings of the same active case
+	// are one problem, not two.
+	for matchID, items := range linkedByMatch {
+		idx, ok := byID[matchID]
+		if !ok {
+			continue
+		}
+		groups := map[string][]linkedFindingRow{}
+		var keys []string
+		for _, it := range items {
+			key := fmt.Sprintf("finding:%d", it.findingID)
+			if it.caseID > 0 {
+				key = fmt.Sprintf("case:%d", it.caseID)
+			}
+			if _, exists := groups[key]; !exists {
+				keys = append(keys, key)
+			}
+			groups[key] = append(groups[key], it)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			group := groups[key]
+			rep := group[0]
+			ids := make([]int64, 0, len(group))
+			for _, g := range group {
+				ids = append(ids, g.findingID)
+				if severityRank(g.severity) > severityRank(rep.severity) ||
+					(severityRank(g.severity) == severityRank(rep.severity) && g.findingID < rep.findingID) {
+					rep = g
+				}
+			}
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+			facts[idx].LinkedFindings = append(facts[idx].LinkedFindings, RiskReviewFindingFact{
+				ID: rep.findingID, Status: rep.status, Severity: rep.severity, IssueKey: key, FindingIDs: ids,
+			})
+		}
 	}
 
 	evidenceByRef := map[int64][]RiskReviewEvidenceFact{}

@@ -2,7 +2,6 @@ package db
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -48,6 +47,37 @@ type FindingCase struct {
 	Members       []FindingCaseMember `json:"members"`
 	Events        []FindingCaseEvent  `json:"events,omitempty"`
 	Reviews       []FindingCaseReview `json:"reviews,omitempty"`
+
+	RootCause              string                `json:"root_cause,omitempty"`
+	PrimaryFindingID       *int64                `json:"primary_finding_id,omitempty"`
+	GroupKind              string                `json:"group_kind,omitempty"`
+	RelationSummary        string                `json:"relation_summary,omitempty"`
+	SeverityMode           string                `json:"severity_mode,omitempty"`
+	SeverityConfirmedValue string                `json:"severity_confirmed_value,omitempty"`
+	SeverityConfirmedStale bool                  `json:"severity_confirmed_stale"`
+	SeverityRationale      string                `json:"severity_rationale,omitempty"`
+	SeverityConfirmedBy    string                `json:"severity_confirmed_by,omitempty"`
+	SeverityConfirmedAt    *time.Time            `json:"severity_confirmed_at,omitempty"`
+	ReportMode             string                `json:"report_mode,omitempty"`
+	ReportDirty            bool                  `json:"report_dirty"`
+	ReportStatus           string                `json:"report_status,omitempty"`
+	ReportSourceDigest     string                `json:"report_source_digest,omitempty"`
+	ReportGeneratedAt      *time.Time            `json:"report_generated_at,omitempty"`
+	ReportGeneratedBy      string                `json:"report_generated_by,omitempty"`
+	ReportLastError        string                `json:"report_last_error,omitempty"`
+	Version                int64                 `json:"version,omitempty"`
+	MemberCount            int                   `json:"member_count,omitempty"`
+	EffectiveMemberCount   int                   `json:"effective_member_count,omitempty"`
+	AssetCount             int                   `json:"asset_count,omitempty"`
+	TaskCount              int                   `json:"task_count,omitempty"`
+	SourceCount            int                   `json:"source_count,omitempty"`
+	CompanyID              *int64                `json:"company_id,omitempty"`
+	FirstSeenAt            *time.Time            `json:"first_seen_at,omitempty"`
+	LastSeenAt             *time.Time            `json:"last_seen_at,omitempty"`
+	SplitFromCaseID        *int64                `json:"split_from_case_id,omitempty"`
+	RestoredFromCaseID     *int64                `json:"restored_from_case_id,omitempty"`
+	Relations              []FindingCaseRelation `json:"relations,omitempty"`
+	Closure                *FindingCaseClosure   `json:"closure,omitempty"`
 }
 
 type FindingCaseMember struct {
@@ -90,11 +120,6 @@ func normalizeCaseText(s string, max int) string {
 	return s
 }
 
-func findingCaseLockTx(tx *sql.Tx, taskID int64) error {
-	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('suncrow_finding_case:' || ($1::bigint)::text, 0))`, taskID)
-	return err
-}
-
 func severityRank(s string) int {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case SeverityCritical:
@@ -130,6 +155,9 @@ type caseFindingRow struct {
 	VerificationStatus string
 }
 
+// loadCaseFindingRowsTx validates that every id belongs to the task (or, for a
+// triage task, to one of its directly related source tasks). It is used by the
+// legacy task-scoped compatibility entry points.
 func loadCaseFindingRowsTx(tx *sql.Tx, taskID int64, ids []int64) ([]caseFindingRow, error) {
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("%w: at least one finding id is required", ErrFindingCaseInvalid)
@@ -146,9 +174,6 @@ SELECT id, COALESCE(vulnclass,''), COALESCE(name,''), COALESCE(severity,''), COA
        COALESCE(status,''), COALESCE(verification_status,'')
 FROM findings WHERE id = ANY($1::bigint[]) AND task_id = $2`
 	if mode == TaskModeTriage {
-		// A triage task created from historical tasks reviews their findings
-		// through direct source relations. Cases still belong to the triage
-		// task, and original findings are never modified.
 		query = `
 SELECT id, COALESCE(vulnclass,''), COALESCE(name,''), COALESCE(severity,''), COALESCE(summary,''),
        COALESCE(status,''), COALESCE(verification_status,'')
@@ -205,32 +230,6 @@ func distinctPositiveIDs(ids []int64) ([]int64, error) {
 	return out, nil
 }
 
-func checkCaseBlocksTx(tx *sql.Tx, taskID int64, ids []int64) error {
-	if len(ids) < 2 {
-		return nil
-	}
-	rows, err := tx.Query(`
-SELECT finding_a, finding_b, COALESCE(reason,'')
-FROM finding_case_blocks
-WHERE task_id=$1 AND finding_a = ANY($2::bigint[]) AND finding_b = ANY($2::bigint[])`, taskID, ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var a, b int64
-		var reason string
-		if err := rows.Scan(&a, &b, &reason); err != nil {
-			return err
-		}
-		if reason == "" {
-			return fmt.Errorf("%w: findings %d and %d were manually separated; a permanent pair blocker prevents merging them again", ErrFindingCaseConflict, a, b)
-		}
-		return fmt.Errorf("%w: findings %d and %d were manually separated (%s); a permanent pair blocker prevents merging them again", ErrFindingCaseConflict, a, b, reason)
-	}
-	return rows.Err()
-}
-
 func memberCaseIDsTx(tx *sql.Tx, findingIDs []int64) (map[int64]int64, error) {
 	out := map[int64]int64{}
 	if len(findingIDs) == 0 {
@@ -251,16 +250,6 @@ func memberCaseIDsTx(tx *sql.Tx, findingIDs []int64) (map[int64]int64, error) {
 	return out, rows.Err()
 }
 
-func insertFindingCaseEventTx(tx *sql.Tx, caseID, taskID int64, eventType, actor string, detail map[string]any) error {
-	raw := []byte("{}")
-	if detail != nil {
-		raw, _ = json.Marshal(detail)
-	}
-	_, err := tx.Exec(`INSERT INTO finding_case_events(case_id, task_id, event_type, actor, detail) VALUES ($1,$2,$3,$4,$5)`,
-		caseID, taskID, eventType, actor, string(raw))
-	return err
-}
-
 func caseMembersTx(tx *sql.Tx, caseID int64) ([]int64, error) {
 	rows, err := tx.Query(`SELECT finding_id FROM finding_case_members WHERE case_id=$1 ORDER BY finding_id`, caseID)
 	if err != nil {
@@ -278,506 +267,207 @@ func caseMembersTx(tx *sql.Tx, caseID int64) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-// insertFindingCaseMemberTx links one finding to a case. A finding belongs to at
-// most one case globally, so a conflict caused by another task keeping the same
-// finding is surfaced as a domain conflict instead of a raw unique violation.
-func insertFindingCaseMemberTx(tx *sql.Tx, caseID, findingID int64, actor string) (bool, error) {
-	res, err := tx.Exec(`INSERT INTO finding_case_members(case_id, finding_id, added_by)
-VALUES ($1,$2,$3)
-ON CONFLICT (finding_id) DO NOTHING`, caseID, findingID, actor)
-	if err != nil {
-		return false, err
+// ---------------------------------------------------------------------------
+// Legacy task-scoped entry points (rolled out for the old task panel and
+// agent/tests that still call them). They delegate to the global issue model.
+// ---------------------------------------------------------------------------
+
+func (d *DB) findingCaseVisibleToTask(caseID, taskID int64) (bool, error) {
+	if caseID <= 0 || taskID <= 0 {
+		return false, nil
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
+	var visible bool
+	err := d.QueryRow(`SELECT EXISTS (
+  SELECT 1 FROM finding_cases c WHERE c.id=$1 AND c.task_id=$2
+) OR EXISTS (
+  SELECT 1 FROM finding_case_members m JOIN findings f ON f.id = m.finding_id
+  WHERE m.case_id=$1 AND (
+    f.task_id=$2
+    OR (f.task_id IN (SELECT source_task_id FROM task_relations WHERE task_id=$2)
+        AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=$2 AND t.task_mode='triage'))
+  )
+)`, caseID, taskID).Scan(&visible)
+	return visible, err
 }
 
-// CreateFindingCase groups a set of same-task findings into one semantic case.
-// Original findings are untouched; the case records an audit event.
+func (d *DB) requireFindingCaseForTask(taskID, caseID int64) (*FindingCase, error) {
+	visible, err := d.findingCaseVisibleToTask(caseID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return nil, ErrFindingCaseNotFound
+	}
+	return d.GetFindingCaseByID(caseID)
+}
+
+// CreateFindingCase keeps the legacy task-panel entry point: findings must be
+// in the task scope, missing relation metadata is recorded as legacy_manual
+// star edges and an explicit legacy severity above the derived maximum is
+// stored as a confirmed severity.
 func (d *DB) CreateFindingCase(taskID int64, title, summary, severity, actor string, findingIDs []int64) (*FindingCase, error) {
 	if taskID <= 0 {
 		return nil, fmt.Errorf("%w: task id is required", ErrFindingCaseInvalid)
+	}
+	c, err := d.CreateLegacyFindingCase(taskID, title, summary, actor, findingIDs)
+	if err != nil {
+		return nil, err
+	}
+	severity = strings.ToLower(strings.TrimSpace(severity))
+	if severity != "" {
+		if !ValidSeverity(severity) {
+			return nil, fmt.Errorf("%w: severity must be critical, high, medium or low", ErrFindingCaseInvalid)
+		}
+		if severityRank(severity) > severityRank(c.Severity) {
+			confirmed, err := d.ConfirmFindingCaseSeverity(c.ID, severity, "legacy task panel setting", actor)
+			if err != nil {
+				return nil, err
+			}
+			c = confirmed
+		}
+	}
+	c.TaskID = taskID
+	return c, nil
+}
+
+// MergeIntoFindingCase keeps the legacy task-scoped merge signature.
+func (d *DB) MergeIntoFindingCase(taskID, caseID int64, findingIDs []int64, actor string) (*FindingCase, error) {
+	if taskID <= 0 || caseID <= 0 {
+		return nil, fmt.Errorf("%w: task and case ids are required", ErrFindingCaseInvalid)
+	}
+	if _, err := d.requireFindingCaseForTask(taskID, caseID); err != nil {
+		return nil, err
 	}
 	ids, err := distinctPositiveIDs(findingIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) < 2 {
-		return nil, fmt.Errorf("%w: a finding case needs at least two distinct findings", ErrFindingCaseInvalid)
+	var inScope int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM findings WHERE id = ANY($1::bigint[]) AND (
+  task_id = $2
+  OR (task_id IN (SELECT source_task_id FROM task_relations WHERE task_id=$2)
+      AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=$2 AND t.task_mode='triage'))
+)`, ids, taskID).Scan(&inScope); err != nil {
+		return nil, err
 	}
-	if len(ids) > FindingCaseMaxMemberBatch {
-		return nil, fmt.Errorf("%w: at most %d findings may be handled in one request", ErrFindingCaseInvalid, FindingCaseMaxMemberBatch)
+	var total int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM findings WHERE id = ANY($1::bigint[])`, ids).Scan(&total); err != nil {
+		return nil, err
 	}
-	actor = strings.TrimSpace(actor)
-	tx, err := d.Begin()
+	if inScope != total {
+		return nil, fmt.Errorf("%w: findings must belong to task %d", ErrFindingNotFound, taskID)
+	}
+	c, err := d.MergeIntoGlobalFindingCaseLegacy(caseID, ids, actor)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := findingCaseLockTx(tx, taskID); err != nil {
-		return nil, err
-	}
-	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM tasks WHERE id=$1)`, taskID).Scan(&exists); err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, fmt.Errorf("%w: task %d not found", ErrFindingCaseNotFound, taskID)
-	}
-	rows, err := loadCaseFindingRowsTx(tx, taskID, ids)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkCaseBlocksTx(tx, taskID, ids); err != nil {
-		return nil, err
-	}
-	memberCases, err := memberCaseIDsTx(tx, ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if cid, exists := memberCases[id]; exists {
-			return nil, fmt.Errorf("%w: finding %d is already a member of case %d; merge into that case instead", ErrFindingCaseConflict, id, cid)
-		}
-	}
-	title = normalizeCaseText(title, findingCaseMaxTitle)
-	summary = normalizeCaseText(summary, findingCaseMaxText)
-	if title == "" {
-		first := rows[0]
-		title = normalizeCaseText(strings.TrimSpace(first.Name+" "+first.VulnClass), findingCaseMaxTitle)
-		if title == "" {
-			title = "Finding case"
-		}
-	}
-	if summary == "" {
-		summary = normalizeCaseText(rows[0].Summary, findingCaseMaxText)
-	}
-	severity = strings.ToLower(strings.TrimSpace(severity))
-	if severity != "" && !ValidSeverity(severity) {
-		return nil, fmt.Errorf("%w: severity must be critical, high, medium or low", ErrFindingCaseInvalid)
-	}
-	if severity == "" {
-		var sevs []string
-		for _, r := range rows {
-			sevs = append(sevs, r.Severity)
-		}
-		severity = maxFindingSeverity(sevs)
-	}
-	var caseID int64
-	if err := tx.QueryRow(`INSERT INTO finding_cases(task_id, title, summary, severity, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-		taskID, title, summary, severity, actor).Scan(&caseID); err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		inserted, err := insertFindingCaseMemberTx(tx, caseID, id, actor)
-		if err != nil {
-			return nil, err
-		}
-		if !inserted {
-			return nil, fmt.Errorf("%w: finding %d already belongs to another case", ErrFindingCaseConflict, id)
-		}
-	}
-	if err := insertFindingCaseEventTx(tx, caseID, taskID, "created", actor, map[string]any{"finding_ids": ids, "title": title}); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return d.GetFindingCase(taskID, caseID)
+	c.TaskID = taskID
+	return c, nil
 }
 
-// MergeIntoFindingCase adds same-task findings to an active case. Confidential
-// original findings are never modified; a blocked pair is refused permanently.
-func (d *DB) MergeIntoFindingCase(taskID, caseID int64, findingIDs []int64, actor string) (*FindingCase, error) {
-	if taskID <= 0 || caseID <= 0 {
-		return nil, fmt.Errorf("%w: task and case ids are required", ErrFindingCaseInvalid)
-	}
-	candidates, err := distinctPositiveIDs(findingIDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("%w: at least one finding id is required", ErrFindingCaseInvalid)
-	}
-	if len(candidates) > FindingCaseMaxMemberBatch {
-		return nil, fmt.Errorf("%w: at most %d findings may be handled in one request", ErrFindingCaseInvalid, FindingCaseMaxMemberBatch)
-	}
-	actor = strings.TrimSpace(actor)
-	tx, err := d.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := findingCaseLockTx(tx, taskID); err != nil {
-		return nil, err
-	}
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM finding_cases WHERE id=$1 AND task_id=$2`, caseID, taskID).Scan(&state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrFindingCaseNotFound
-		}
-		return nil, err
-	}
-	if state != FindingCaseActive {
-		return nil, fmt.Errorf("%w: case %d is %s; create a new case instead of merging into a dissolved case", ErrFindingCaseConflict, caseID, state)
-	}
-	existing, err := caseMembersTx(tx, caseID)
-	if err != nil {
-		return nil, err
-	}
-	all := append(append([]int64{}, existing...), candidates...)
-	all, _ = distinctPositiveIDs(all)
-	if _, err := loadCaseFindingRowsTx(tx, taskID, all); err != nil {
-		return nil, err
-	}
-	if err := checkCaseBlocksTx(tx, taskID, all); err != nil {
-		return nil, err
-	}
-	memberCases, err := memberCaseIDsTx(tx, candidates)
-	if err != nil {
-		return nil, err
-	}
-	var added []int64
-	for _, id := range candidates {
-		if cid, exists := memberCases[id]; exists {
-			if cid == caseID {
-				continue
-			}
-			return nil, fmt.Errorf("%w: finding %d already belongs to case %d; one finding can belong to only one case", ErrFindingCaseConflict, id, cid)
-		}
-		inserted, err := insertFindingCaseMemberTx(tx, caseID, id, actor)
-		if err != nil {
-			return nil, err
-		}
-		if !inserted {
-			return nil, fmt.Errorf("%w: finding %d already belongs to another case", ErrFindingCaseConflict, id)
-		}
-		added = append(added, id)
-	}
-	if len(added) > 0 {
-		if _, err := tx.Exec(`UPDATE finding_cases SET updated_at=now() WHERE id=$1`, caseID); err != nil {
-			return nil, err
-		}
-		if err := insertFindingCaseEventTx(tx, caseID, taskID, "merged", actor, map[string]any{"added_finding_ids": added}); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return d.GetFindingCase(taskID, caseID)
-}
-
-// DetachFindingFromCase removes one member, writes a permanent pair blocker
-// against every remaining member, and dissolves the case when fewer than two
-// members remain. Dissolving releases every current membership so the remaining
-// finding can join a different case; events and reviews retain the history.
+// DetachFindingFromCase keeps the legacy task-scoped detach signature.
 func (d *DB) DetachFindingFromCase(taskID, caseID, findingID int64, reason, actor string) (*FindingCase, error) {
 	if taskID <= 0 || caseID <= 0 || findingID <= 0 {
 		return nil, fmt.Errorf("%w: task, case and finding ids are required", ErrFindingCaseInvalid)
 	}
-	reason = normalizeCaseText(reason, findingCaseMaxNote)
-	if reason == "" {
-		return nil, fmt.Errorf("%w: reason is required to detach a finding from a case", ErrFindingCaseInvalid)
+	if _, err := d.requireFindingCaseForTask(taskID, caseID); err != nil {
+		return nil, err
 	}
-	actor = strings.TrimSpace(actor)
-	tx, err := d.Begin()
+	c, err := d.DetachFindingFromCaseGlobal(caseID, findingID, reason, actor)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := findingCaseLockTx(tx, taskID); err != nil {
-		return nil, err
-	}
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM finding_cases WHERE id=$1 AND task_id=$2`, caseID, taskID).Scan(&state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrFindingCaseNotFound
-		}
-		return nil, err
-	}
-	members, err := caseMembersTx(tx, caseID)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(members, findingID) {
-		return nil, fmt.Errorf("%w: finding %d is not a member of case %d", ErrFindingCaseConflict, findingID, caseID)
-	}
-	var remaining []int64
-	for _, id := range members {
-		if id != findingID {
-			remaining = append(remaining, id)
-		}
-	}
-	for _, other := range remaining {
-		a, b := findingID, other
-		if a > b {
-			a, b = b, a
-		}
-		if _, err := tx.Exec(`INSERT INTO finding_case_blocks(task_id, finding_a, finding_b, reason, created_by)
-VALUES ($1,$2,$3,$4,$5) ON CONFLICT (task_id, finding_a, finding_b) DO NOTHING`, taskID, a, b, reason, actor); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := tx.Exec(`DELETE FROM finding_case_members WHERE case_id=$1 AND finding_id=$2`, caseID, findingID); err != nil {
-		return nil, err
-	}
-	if err := insertFindingCaseEventTx(tx, caseID, taskID, "detached", actor, map[string]any{
-		"finding_id": findingID, "reason": reason, "blocked_with": remaining,
-	}); err != nil {
-		return nil, err
-	}
-	newState := state
-	if len(remaining) < 2 && state != FindingCaseDissolved {
-		newState = FindingCaseDissolved
-		if _, err := tx.Exec(`UPDATE finding_cases SET state=$2, updated_at=now() WHERE id=$1`, caseID, newState); err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(`DELETE FROM finding_case_members WHERE case_id=$1`, caseID); err != nil {
-			return nil, err
-		}
-		if err := insertFindingCaseEventTx(tx, caseID, taskID, "dissolved", actor, map[string]any{
-			"reason": "fewer than two members remain", "released_finding_ids": remaining,
-		}); err != nil {
-			return nil, err
-		}
-	} else if _, err := tx.Exec(`UPDATE finding_cases SET updated_at=now() WHERE id=$1`, caseID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return d.GetFindingCase(taskID, caseID)
+	c.TaskID = taskID
+	return c, nil
 }
 
-// UpdateFindingCaseReport writes the unified case report with optimistic
-// version locking. The caller must pass the version it read.
+// UpdateFindingCaseReport keeps the legacy combined report/meta patch: title
+// and summary update metadata, report creates a new immutable report version
+// and an explicit severity above the derived maximum is confirmed.
 func (d *DB) UpdateFindingCaseReport(taskID, caseID, expectedVersion int64, title, summary, severity, report, actor string) (*FindingCase, error) {
 	if taskID <= 0 || caseID <= 0 {
 		return nil, fmt.Errorf("%w: task and case ids are required", ErrFindingCaseInvalid)
 	}
-	if expectedVersion <= 0 {
-		return nil, fmt.Errorf("%w: expected_version must be positive", ErrFindingCaseInvalid)
+	if expectedVersion < 0 {
+		return nil, fmt.Errorf("%w: expected_version must not be negative", ErrFindingCaseInvalid)
 	}
-	title = normalizeCaseText(title, findingCaseMaxTitle)
-	summary = normalizeCaseText(summary, findingCaseMaxText)
-	severity = strings.ToLower(strings.TrimSpace(severity))
-	if severity != "" && !ValidSeverity(severity) {
-		return nil, fmt.Errorf("%w: severity must be critical, high, medium or low", ErrFindingCaseInvalid)
+	current, err := d.requireFindingCaseForTask(taskID, caseID)
+	if err != nil {
+		return nil, err
 	}
 	if len([]rune(report)) > findingCaseMaxBody {
 		return nil, fmt.Errorf("%w: report too long (max %d)", ErrFindingCaseInvalid, findingCaseMaxBody)
 	}
-	report = strings.TrimSpace(report)
-	actor = strings.TrimSpace(actor)
-	tx, err := d.Begin()
-	if err != nil {
-		return nil, err
+	severity = strings.ToLower(strings.TrimSpace(severity))
+	if severity != "" && !ValidSeverity(severity) {
+		return nil, fmt.Errorf("%w: severity must be critical, high, medium or low", ErrFindingCaseInvalid)
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := findingCaseLockTx(tx, taskID); err != nil {
-		return nil, err
+	// Report version check first so a stale caller cannot partially update meta.
+	if current.ReportVersion != expectedVersion {
+		return nil, fmt.Errorf("%w: expected report version %d, current version is %d", ErrFindingCaseVersionConflict, expectedVersion, current.ReportVersion)
 	}
-	var newVersion int64
-	err = tx.QueryRow(`UPDATE finding_cases
-SET title=$3, summary=$4, severity=$5, report=$6, report_version=report_version+1, updated_at=now()
-WHERE id=$1 AND task_id=$2 AND report_version=$7
-RETURNING report_version`, caseID, taskID, title, summary, severity, report, expectedVersion).Scan(&newVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		var cur int64
-		if qerr := tx.QueryRow(`SELECT report_version FROM finding_cases WHERE id=$1 AND task_id=$2`, caseID, taskID).Scan(&cur); qerr != nil {
-			if errors.Is(qerr, sql.ErrNoRows) {
-				return nil, ErrFindingCaseNotFound
-			}
-			return nil, qerr
+	titleNorm := normalizeCaseText(title, findingCaseMaxTitle)
+	summaryNorm := normalizeCaseText(summary, findingCaseMaxText)
+	if titleNorm != current.Title || summaryNorm != current.Summary {
+		updated, err := d.UpdateFindingCaseMeta(caseID, current.Version, FindingCaseMetaPatch{Title: &titleNorm, Summary: &summaryNorm}, actor)
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("%w: expected version %d, current version is %d", ErrFindingCaseVersionConflict, expectedVersion, cur)
+		current = updated
 	}
-	if err != nil {
-		return nil, err
+	if severity != "" && severity != strings.ToLower(strings.TrimSpace(current.Severity)) {
+		confirmed, err := d.ConfirmFindingCaseSeverity(caseID, severity, "legacy report panel setting", actor)
+		if err != nil {
+			return nil, err
+		}
+		current = confirmed
 	}
-	if err := insertFindingCaseEventTx(tx, caseID, taskID, "report_updated", actor, map[string]any{
-		"expected_version": expectedVersion, "new_version": newVersion,
-	}); err != nil {
-		return nil, err
+	if strings.TrimSpace(report) != strings.TrimSpace(current.Report) {
+		updated, err := d.UpdateFindingCaseReportManual(caseID, expectedVersion, report, actor, "legacy report panel update")
+		if err != nil {
+			return nil, err
+		}
+		current = updated
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return d.GetFindingCase(taskID, caseID)
+	current.TaskID = taskID
+	return current, nil
 }
 
-// RecordFindingCaseReview stores a per-finding semantic review. A "merged"
-// verdict without a reason and root-cause evidence is downgraded to
-// "independent": similarity alone can never merge findings.
+// RecordFindingCaseReview keeps the legacy task-scoped review signature.
 func (d *DB) RecordFindingCaseReview(taskID, caseID, findingID int64, decision, reason, rootCauseEvidence, reviewer string) (*FindingCaseReview, error) {
 	if taskID <= 0 || caseID <= 0 || findingID <= 0 {
 		return nil, fmt.Errorf("%w: task, case and finding ids are required", ErrFindingCaseInvalid)
 	}
-	decision = strings.ToLower(strings.TrimSpace(decision))
-	if decision == "" {
-		decision = FindingCaseDecisionIndependent
-	}
-	if decision != FindingCaseDecisionMerged && decision != FindingCaseDecisionIndependent {
-		return nil, fmt.Errorf("%w: decision must be merged or independent", ErrFindingCaseInvalid)
-	}
-	reason = normalizeCaseText(reason, findingCaseMaxNote)
-	rootCauseEvidence = normalizeCaseText(rootCauseEvidence, findingCaseMaxText)
-	reviewer = strings.TrimSpace(reviewer)
-	downgraded := false
-	if decision == FindingCaseDecisionMerged && (reason == "" || rootCauseEvidence == "") {
-		decision = FindingCaseDecisionIndependent
-		downgraded = true
-		if reason == "" {
-			reason = "insufficient evidence: reason and root_cause_evidence are required to merge"
-		}
-	}
-	tx, err := d.Begin()
-	if err != nil {
+	if _, err := d.requireFindingCaseForTask(taskID, caseID); err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := findingCaseLockTx(tx, taskID); err != nil {
-		return nil, err
-	}
-	var member bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM finding_case_members WHERE case_id=$1 AND finding_id=$2)`, caseID, findingID).Scan(&member); err != nil {
-		return nil, err
-	}
-	if !member {
-		// Distinguish a missing case from a non-member finding.
-		var exists bool
-		_ = tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM finding_cases WHERE id=$1 AND task_id=$2)`, caseID, taskID).Scan(&exists)
-		if !exists {
-			return nil, ErrFindingCaseNotFound
-		}
-		return nil, fmt.Errorf("%w: finding %d is not a member of case %d", ErrFindingCaseConflict, findingID, caseID)
-	}
-	var review FindingCaseReview
-	err = tx.QueryRow(`INSERT INTO finding_case_reviews(case_id, task_id, finding_id, decision, reason, root_cause_evidence, reviewer)
-VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
-		caseID, taskID, findingID, decision, reason, rootCauseEvidence, reviewer).Scan(&review.ID, &review.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	review.CaseID, review.FindingID = caseID, findingID
-	review.Decision, review.Reason, review.RootCauseEvidence, review.Reviewer = decision, reason, rootCauseEvidence, reviewer
-	if err := insertFindingCaseEventTx(tx, caseID, taskID, "review_recorded", reviewer, map[string]any{
-		"finding_id": findingID, "decision": decision, "downgraded_from_merged": downgraded,
-	}); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &review, nil
+	return d.RecordFindingCaseReviewGlobal(caseID, findingID, decision, reason, rootCauseEvidence, reviewer)
 }
 
-// GetFindingCase loads one case with members, recent events and reviews.
+// GetFindingCase keeps the legacy task-scoped detail signature. The returned
+// TaskID echoes the route task for the old panel contract.
 func (d *DB) GetFindingCase(taskID, caseID int64) (*FindingCase, error) {
-	c := &FindingCase{}
-	err := d.QueryRow(`SELECT id, task_id, title, summary, severity, report, report_version, state, created_by, created_at, updated_at
-FROM finding_cases WHERE id=$1 AND task_id=$2`, caseID, taskID).
-		Scan(&c.ID, &c.TaskID, &c.Title, &c.Summary, &c.Severity, &c.Report, &c.ReportVersion, &c.State, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	if taskID <= 0 {
 		return nil, ErrFindingCaseNotFound
 	}
+	c, err := d.requireFindingCaseForTask(taskID, caseID)
 	if err != nil {
 		return nil, err
 	}
-	members, err := d.Query(`SELECT m.finding_id, COALESCE(f.vulnclass,''), COALESCE(f.name,''), COALESCE(f.severity,''),
-       COALESCE(f.summary,''), COALESCE(f.status,''), COALESCE(f.verification_status,''), m.added_by, m.added_at
-FROM finding_case_members m JOIN findings f ON f.id = m.finding_id
-WHERE m.case_id=$1 ORDER BY m.finding_id`, caseID)
-	if err != nil {
-		return nil, err
-	}
-	defer members.Close()
-	for members.Next() {
-		var m FindingCaseMember
-		if err := members.Scan(&m.FindingID, &m.VulnClass, &m.Name, &m.Severity, &m.Summary, &m.Status, &m.VerificationStatus, &m.AddedBy, &m.AddedAt); err != nil {
-			return nil, err
-		}
-		c.Members = append(c.Members, m)
-	}
-	if err := members.Err(); err != nil {
-		return nil, err
-	}
-	events, err := d.Query(`SELECT id, case_id, event_type, actor, detail, created_at
-FROM finding_case_events WHERE case_id=$1 ORDER BY id DESC LIMIT 50`, caseID)
-	if err != nil {
-		return nil, err
-	}
-	defer events.Close()
-	for events.Next() {
-		var ev FindingCaseEvent
-		var raw []byte
-		if err := events.Scan(&ev.ID, &ev.CaseID, &ev.EventType, &ev.Actor, &raw, &ev.CreatedAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(raw, &ev.Detail)
-		c.Events = append(c.Events, ev)
-	}
-	if err := events.Err(); err != nil {
-		return nil, err
-	}
-	reviews, err := d.Query(`SELECT id, case_id, finding_id, decision, reason, root_cause_evidence, reviewer, created_at
-FROM finding_case_reviews WHERE case_id=$1 ORDER BY id DESC LIMIT 50`, caseID)
-	if err != nil {
-		return nil, err
-	}
-	defer reviews.Close()
-	for reviews.Next() {
-		var r FindingCaseReview
-		if err := reviews.Scan(&r.ID, &r.CaseID, &r.FindingID, &r.Decision, &r.Reason, &r.RootCauseEvidence, &r.Reviewer, &r.CreatedAt); err != nil {
-			return nil, err
-		}
-		c.Reviews = append(c.Reviews, r)
-	}
-	return c, reviews.Err()
+	c.TaskID = taskID
+	return c, nil
 }
 
-// ListFindingCases lists a task's cases newest first, bounded to limit.
+// ListFindingCases keeps the legacy task-scoped list signature.
 func (d *DB) ListFindingCases(taskID int64, limit int) ([]*FindingCase, error) {
-	if taskID <= 0 {
-		return nil, fmt.Errorf("%w: task id is required", ErrFindingCaseInvalid)
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	rows, err := d.Query(`SELECT id FROM finding_cases WHERE task_id=$1 ORDER BY id DESC LIMIT $2`, taskID, limit)
+	cases, err := d.ListGlobalFindingCasesForTask(taskID, limit)
 	if err != nil {
 		return nil, err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
+	for _, c := range cases {
+		c.TaskID = taskID
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	out := make([]*FindingCase, 0, len(ids))
-	for _, id := range ids {
-		c, err := d.GetFindingCase(taskID, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, nil
+	return cases, nil
 }
 
 // FindingCaseIDForFinding returns the case a finding currently belongs to (0 if none).
@@ -794,8 +484,7 @@ func (d *DB) FindingCaseIDForFinding(findingID int64) (int64, error) {
 }
 
 // FindingCaseIDsByFindingIDs returns a map of standalone finding id → case id
-// for every finding currently attached to a case. Missing findings are simply
-// absent from the map; invalid ids are ignored so callers can pass DTO batches.
+// for every finding currently attached to a case.
 func (d *DB) FindingCaseIDsByFindingIDs(findingIDs []int64) (map[int64]int64, error) {
 	out := make(map[int64]int64)
 	seen := make(map[int64]bool, len(findingIDs))
@@ -825,16 +514,21 @@ func (d *DB) FindingCaseIDsByFindingIDs(findingIDs []int64) (map[int64]int64, er
 	return out, rows.Err()
 }
 
-// FindingCaseTaskID resolves the owning task of a case id. It returns
-// ErrFindingCaseNotFound when the case does not exist.
+// FindingCaseTaskID resolves the origin task of a case id (0 when the case is
+// global and has no origin task). It returns ErrFindingCaseNotFound when the
+// case does not exist.
 func (d *DB) FindingCaseTaskID(caseID int64) (int64, error) {
 	if caseID <= 0 {
 		return 0, ErrFindingCaseNotFound
 	}
-	var taskID int64
+	var taskID sql.NullInt64
 	err := d.QueryRow(`SELECT task_id FROM finding_cases WHERE id=$1`, caseID).Scan(&taskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrFindingCaseNotFound
 	}
-	return taskID, err
+	if err != nil {
+		return 0, err
+	}
+	return taskID.Int64, nil
 }
+

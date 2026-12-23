@@ -77,9 +77,11 @@ type riskReviewPackAsset struct {
 }
 
 type riskReviewPackFinding struct {
-	ID       int64  `json:"id"`
-	Severity string `json:"severity"`
-	Status   string `json:"status"`
+	ID         int64   `json:"id"`
+	Severity   string  `json:"severity"`
+	Status     string  `json:"status"`
+	IssueKey   string  `json:"issue_key,omitempty"`
+	FindingIDs []int64 `json:"finding_ids,omitempty"`
 }
 
 type riskReviewPackEvidence struct {
@@ -161,7 +163,8 @@ func buildRiskReviewEvidencePack(cfg riskReviewConfig, language string, batch []
 		}
 		findings := make([]riskReviewPackFinding, 0, len(facts.LinkedFindings))
 		for _, f := range facts.LinkedFindings {
-			findings = append(findings, riskReviewPackFinding{ID: f.ID, Severity: f.Severity, Status: f.Status})
+			findings = append(findings, riskReviewPackFinding{ID: f.ID, Severity: f.Severity, Status: f.Status,
+				IssueKey: f.IssueKey, FindingIDs: f.FindingIDs})
 		}
 		evidence := make([]riskReviewPackEvidence, 0, len(facts.RecentEvidence))
 		for _, ev := range facts.RecentEvidence {

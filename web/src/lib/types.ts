@@ -2136,6 +2136,124 @@ export interface FindingCase {
   members?: FindingCaseMember[];
   events?: FindingCaseEvent[];
   reviews?: FindingCaseReview[];
+  root_cause?: string;
+  primary_finding_id?: number;
+  group_kind?: string;
+  relation_summary?: string;
+  severity_mode?: string;
+  severity_confirmed_value?: Severity | "";
+  severity_confirmed_stale?: boolean;
+  severity_rationale?: string;
+  severity_confirmed_by?: string;
+  severity_confirmed_at?: string;
+  report_mode?: "auto" | "manual" | "";
+  report_dirty?: boolean;
+  report_status?: "none" | "queued" | "generating" | "ready" | "failed" | "";
+  report_source_digest?: string;
+  report_generated_at?: string;
+  report_generated_by?: string;
+  report_last_error?: string;
+  version?: number;
+  member_count?: number;
+  effective_member_count?: number;
+  asset_count?: number;
+  task_count?: number;
+  source_count?: number;
+  company_id?: number;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  split_from_case_id?: number;
+  restored_from_case_id?: number;
+  relations?: FindingCaseRelation[];
+  closure?: FindingCaseClosure;
+}
+
+export type FindingCaseRelationKind =
+  | "fingerprint_duplicate"
+  | "same_root_cause"
+  | "composite_escalation"
+  | "related_manual"
+  | "legacy_manual";
+
+export interface FindingCaseRelation {
+  id: number;
+  case_id: number;
+  finding_a: number;
+  finding_b: number;
+  relation_kind: FindingCaseRelationKind | string;
+  direction: "none" | "a_to_b" | "b_to_a" | string;
+  confidence?: number;
+  rationale: string;
+  source: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface FindingCaseClosure {
+  case_id: number;
+  reason: string;
+  actor: string;
+  closed_at: string;
+  removed_finding_id?: number;
+  merged_into_case_id?: number;
+  split_from_case_id?: number;
+  group_kind: string;
+  severity_mode: string;
+  severity: string;
+  report_version: number;
+}
+
+export interface FindingCaseSuggestion {
+  id: number;
+  action: "merge" | "detach";
+  finding_id: number;
+  other_finding_ids: number[];
+  target_case_id?: number;
+  proposed_group_kind?: string;
+  relation_kind: string;
+  confidence: number;
+  rationale: string;
+  source: "rule" | "ai";
+  model?: string;
+  prompt_version?: string;
+  input_digest?: string;
+  state: "pending" | "accepted" | "rejected" | "expired";
+  decided_by?: string;
+  decided_at?: string;
+  decision_reason?: string;
+  result_case_id?: number;
+  created_at: string;
+}
+
+export interface FindingCaseReportVersion {
+  id: number;
+  case_id: number;
+  version: number;
+  report?: string;
+  source_digest?: string;
+  generator?: string;
+  model?: string;
+  prompt_version?: string;
+  created_by?: string;
+  note?: string;
+  created_at: string;
+  report_zh?: string;
+}
+
+export interface FindingCaseGlobalStats {
+  issue_count: number;
+  grouped_issue_count: number;
+  standalone_issue_count: number;
+  observation_count: number;
+  unique_observation_count: number;
+  by_severity?: Record<string, number>;
+}
+
+export interface FindingCaseGlobalList {
+  items: FindingCase[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 // FindingsPage is the server-side paginated response of the findings list.

@@ -59,7 +59,7 @@ func TestFindingCaseCreateMergeBlocksAndOriginalFindingsUntouched(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create case: %v", err)
 	}
-	if c.State != FindingCaseActive || c.ReportVersion != 1 || len(c.Members) != 2 {
+	if c.State != FindingCaseActive || c.ReportVersion != 0 || len(c.Members) != 2 {
 		t.Fatalf("unexpected new case: %+v", c)
 	}
 	if c.Severity != SeverityCritical {
@@ -82,17 +82,20 @@ func TestFindingCaseCreateMergeBlocksAndOriginalFindingsUntouched(t *testing.T) 
 		t.Fatalf("a finding must belong to at most one case: err=%v", err)
 	}
 
-	detached, err := d.DetachFindingFromCase(task.ID, c.ID, f1, "different sink, not the same root cause", "bob")
+	// The legacy compatibility path records legacy_manual star edges anchored
+	// at the first member (f1). Detaching a leaf keeps the remaining f1+f3
+	// connected through that star; detaching the anchor would auto-dissolve it.
+	detached, err := d.DetachFindingFromCase(task.ID, c.ID, f2, "different sink, not the same root cause", "bob")
 	if err != nil {
 		t.Fatalf("detach: %v", err)
 	}
 	if detached.State != FindingCaseActive || len(detached.Members) != 2 {
 		t.Fatalf("case after detach: %+v", detached)
 	}
-	if _, err := d.MergeIntoFindingCase(task.ID, c.ID, []int64{f1}, "bob"); !errors.Is(err, ErrFindingCaseConflict) {
+	if _, err := d.MergeIntoFindingCase(task.ID, c.ID, []int64{f2}, "bob"); !errors.Is(err, ErrFindingCaseConflict) {
 		t.Fatalf("detached pair merge err=%v, want permanent block conflict", err)
 	}
-	if _, err := d.CreateFindingCase(task.ID, "blocked pair", "", "", "bob", []int64{f1, f3}); !errors.Is(err, ErrFindingCaseConflict) {
+	if _, err := d.CreateFindingCase(task.ID, "blocked pair", "", "", "bob", []int64{f2, f1}); !errors.Is(err, ErrFindingCaseConflict) {
 		t.Fatalf("detached pair create err=%v, want permanent block conflict", err)
 	}
 
@@ -100,8 +103,8 @@ func TestFindingCaseCreateMergeBlocksAndOriginalFindingsUntouched(t *testing.T) 
 	if err != nil {
 		t.Fatalf("batch lookup: %v", err)
 	}
-	if mapping[f1] != 0 || mapping[f2] != c.ID || mapping[f3] != c.ID || mapping[f4] != 0 {
-		t.Fatalf("case id mapping = %+v, want f2/f3 -> %d and f1/f4 absent", mapping, c.ID)
+	if mapping[f1] != c.ID || mapping[f2] != 0 || mapping[f3] != c.ID || mapping[f4] != 0 {
+		t.Fatalf("case id mapping = %+v, want f1/f3 -> %d and f2/f4 absent", mapping, c.ID)
 	}
 
 	after, err := d.GetFinding(f1)
@@ -175,14 +178,14 @@ func TestFindingCaseReportVersionAndReviewDowngrade(t *testing.T) {
 		t.Fatalf("create case: %v", err)
 	}
 
-	updated, err := d.UpdateFindingCaseReport(task.ID, c.ID, 1, "unified title", "unified summary", SeverityCritical, "# unified report", "alice")
+	updated, err := d.UpdateFindingCaseReport(task.ID, c.ID, 0, "unified title", "unified summary", SeverityCritical, "# unified report", "alice")
 	if err != nil {
 		t.Fatalf("update report: %v", err)
 	}
-	if updated.ReportVersion != 2 || updated.Report != "# unified report" || updated.Severity != SeverityCritical {
+	if updated.ReportVersion != 1 || updated.Report != "# unified report" || updated.Severity != SeverityCritical {
 		t.Fatalf("unexpected updated case: %+v", updated)
 	}
-	if _, err := d.UpdateFindingCaseReport(task.ID, c.ID, 1, "stale", "", "", "", "bob"); !errors.Is(err, ErrFindingCaseVersionConflict) {
+	if _, err := d.UpdateFindingCaseReport(task.ID, c.ID, 0, "stale", "", "", "", "bob"); !errors.Is(err, ErrFindingCaseVersionConflict) {
 		t.Fatalf("stale version err=%v, want ErrFindingCaseVersionConflict", err)
 	}
 	if _, err := d.UpdateFindingCaseReport(task.ID, 999999999, 1, "missing", "", "", "", "bob"); !errors.Is(err, ErrFindingCaseNotFound) {

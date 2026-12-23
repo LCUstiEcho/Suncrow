@@ -429,6 +429,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[retester] seed: %v", err)
 		}
 		s.addSingletonRole("evidence-gc", func(ctx context.Context) { s.evidenceStore().RunGC(ctx) })
+		s.addSingletonRole("finding-case-recompute", s.runFindingCaseRecomputeLoop)
+		s.addSingletonRole("finding-case-report", s.runFindingCaseReportLoop)
 		s.addSingletonRole("access-approval-reconciler", s.runAccessApprovalReconciler)
 		s.addSingletonRole("access-artifact-gc", s.runAccessArtifactGC)
 		s.addSingletonRole("auth-session-gc", s.runSessionGC)
@@ -1413,10 +1415,29 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/export-jobs/{id}/retry", perm.View, s.retryExportJob)
 	s.registerFindingTraffic(mux)
 	s.handle(mux, "GET /api/exploration/finding-cases/{case_id}", perm.View, s.getFindingCase)
+	s.handle(mux, "GET /api/exploration/finding-cases", perm.View, s.listGlobalFindingCases)
+	s.handle(mux, "POST /api/exploration/finding-cases", perm.Operate, s.createGlobalFindingCase)
+	s.handle(mux, "GET /api/exploration/finding-cases/stats", perm.View, s.globalFindingCaseStats)
+	s.handle(mux, "GET /api/exploration/finding-cases/suggestions", perm.View, s.listFindingCaseSuggestions)
+	s.handle(mux, "POST /api/exploration/finding-cases/suggestions/{id}/accept", perm.Operate, s.acceptFindingCaseSuggestion)
+	s.handle(mux, "POST /api/exploration/finding-cases/suggestions/{id}/reject", perm.Operate, s.rejectFindingCaseSuggestion)
 	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/merge", perm.Operate, s.mergeIntoFindingCase)
 	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/detach", perm.Operate, s.detachFindingCaseMember)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/dissolve", perm.Operate, s.dissolveFindingCase)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/split", perm.Operate, s.splitFindingCase)
+	s.handle(mux, "PATCH /api/exploration/finding-cases/{case_id}", perm.Operate, s.patchFindingCaseMeta)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/severity/confirm", perm.Operate, s.confirmFindingCaseSeverity)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/severity/reset", perm.Operate, s.resetFindingCaseSeverity)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/relations", perm.Operate, s.addFindingCaseRelation)
+	s.handle(mux, "DELETE /api/exploration/finding-cases/{case_id}/relations/{relation_id}", perm.Operate, s.removeFindingCaseRelation)
 	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/review", perm.Operate, s.reviewFindingCase)
 	s.handle(mux, "PATCH /api/exploration/finding-cases/{case_id}/report", perm.Operate, s.updateFindingCaseReport)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/report/generate", perm.Operate, s.generateFindingCaseReport)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/report/restore-auto", perm.Operate, s.restoreAutoFindingCaseReport)
+	s.handle(mux, "GET /api/exploration/finding-cases/{case_id}/report/versions", perm.View, s.listFindingCaseReportVersions)
+	s.handle(mux, "GET /api/exploration/finding-cases/{case_id}/report/versions/{version}", perm.View, s.getFindingCaseReportVersion)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/report/versions/{version}/restore", perm.Operate, s.restoreFindingCaseReportVersion)
+	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/recompute", perm.Operate, s.recomputeFindingCase)
 	s.handle(mux, "GET /api/exploration/findings/{id}", perm.View, s.getFinding)
 	s.handle(mux, "POST /api/exploration/findings/{id}/report/zh", perm.View, s.ensureFindingReportZH)
 	s.handle(mux, "GET /api/exploration/findings/{id}/lineage", perm.View, s.findingLineage)
@@ -3478,6 +3499,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		evidenceError(w, err)
 		return
 	}
+	issueMap := s.findingIssueMap(fs)
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	setDownload := func(contentType, filename string) {
@@ -3488,10 +3510,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	switch format {
 	case "md-single":
 		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
-		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+		_, _ = w.Write([]byte(report.FindingsMarkdownWithIssues(fs, now, issueMap)))
 	case "md-zip":
 		path := filepath.Join(stage, "findings.zip")
-		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
+		if err := buildFindingsEvidenceZip(path, fs, stage, now, issueMap); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -3505,7 +3527,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "findings.zip", now, file)
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
-		_, _ = w.Write(report.FindingsCSV(fs))
+		_, _ = w.Write(report.FindingsCSVWithIssues(fs, issueMap))
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))

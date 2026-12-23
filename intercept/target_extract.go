@@ -45,8 +45,8 @@ var noTargetTools = toolSet(
 	"get_finding_retest_context", "record_finding_retest_result",
 	// finding-case grouping reads/writes the platform's own case records and
 	// never contacts a target.
-	"list_finding_cases", "get_finding_case", "merge_findings_into_case",
-	"update_finding_case_report", "review_finding_case", "detach_finding_case_member",
+	"list_finding_cases", "get_finding_case", "review_finding_case",
+	"suggest_finding_case_merge", "suggest_finding_case_detach",
 	"delete_assets_by_host", "create_skill", "update_skill_file",
 	// task-scoped asset priority records: inputs are scores, filters and
 	// justifications, not network targets.

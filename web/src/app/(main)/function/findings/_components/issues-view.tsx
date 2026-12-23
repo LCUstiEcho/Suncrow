@@ -1,0 +1,404 @@
+"use client";
+
+import * as React from "react";
+
+import Link from "next/link";
+
+import { ChevronRightIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import { toast } from "sonner";
+
+import { StatCard } from "@/components/stat-card";
+import { StatusBadge } from "@/components/status-badge";
+import { TablePagination } from "@/components/table-pagination";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import { formatShortDateTime } from "@/lib/format";
+import type {
+  FindingCase,
+  FindingCaseGlobalStats,
+  FindingCaseRelationKind,
+  FindingCaseSuggestion,
+  Severity,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+import { IssueMergeDialog } from "./issue-merge-dialog";
+
+export function relationKindLabel(kind: FindingCaseRelationKind | string): string {
+  switch (kind) {
+    case "fingerprint_duplicate":
+      return t("Fingerprint duplicate");
+    case "same_root_cause":
+      return t("Same root cause");
+    case "composite_escalation":
+      return t("Composite escalation");
+    case "related_manual":
+      return t("Manual relation");
+    case "legacy_manual":
+      return t("Legacy relation");
+    default:
+      return kind;
+  }
+}
+
+export function groupKindLabel(kind: string | undefined): string {
+  switch (kind) {
+    case "dedup":
+      return t("Fingerprint duplicate");
+    case "same_root_cause":
+      return t("Same root cause");
+    case "composite":
+      return t("Composite escalation");
+    case "mixed":
+      return t("Mixed relations");
+    case "legacy":
+      return t("Legacy merge");
+    default:
+      return kind || t("Unclassified");
+  }
+}
+
+export function reportStatusLabel(status: string | undefined): string {
+  switch (status) {
+    case "queued":
+      return t("Queued");
+    case "generating":
+      return t("Generating");
+    case "ready":
+      return t("Ready");
+    case "failed":
+      return t("Failed");
+    default:
+      return t("Not generated");
+  }
+}
+
+function severityBadge(severity: Severity | "" | undefined) {
+  if (!severity) return <Badge variant="outline">{t("Unrated")}</Badge>;
+  return <StatusBadge domain="severity" value={severity} dot />;
+}
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50];
+
+export function IssuesView({ company }: { company?: string }) {
+  const [state, setState] = React.useState<"active" | "dissolved" | "all">("active");
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(20);
+  const [items, setItems] = React.useState<FindingCase[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [stats, setStats] = React.useState<FindingCaseGlobalStats | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [loaded, setLoaded] = React.useState(false);
+  const [reloadKey, setReloadKey] = React.useState(0);
+  const [expanded, setExpanded] = React.useState<number | null>(null);
+  const [details, setDetails] = React.useState<Record<number, FindingCase>>({});
+  const [detailLoading, setDetailLoading] = React.useState<number | null>(null);
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
+  const [decidingId, setDecidingId] = React.useState<number | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const params: { state?: string; limit: number; offset: number } = {
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    };
+    if (state !== "all") params.state = state;
+    Promise.all([
+      api.listGlobalFindingCases(params),
+      api.findingCaseGlobalStats(),
+      api.listFindingCaseSuggestions("pending").catch(() => []),
+    ])
+      .then(([list, st, suggestionRes]) => {
+        if (cancelled) return;
+        setItems(list.items ?? []);
+        setTotal(list.total ?? 0);
+        setStats(st);
+        const suggestionList = Array.isArray(suggestionRes)
+          ? suggestionRes
+          : ((suggestionRes as { items?: FindingCaseSuggestion[] })?.items ?? []);
+        setSuggestions(suggestionList);
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+        setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [state, page, pageSize, reloadKey]);
+
+  const toggleExpand = (id: number) => {
+    if (expanded === id) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(id);
+    if (details[id]) return;
+    setDetailLoading(id);
+    api
+      .getFindingCase(String(id))
+      .then((c) => setDetails((prev) => ({ ...prev, [id]: c })))
+      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)))
+      .finally(() => setDetailLoading((cur) => (cur === id ? null : cur)));
+  };
+
+  const refresh = () => setReloadKey((k) => k + 1);
+
+  const decideSuggestion = async (id: number, accept: boolean) => {
+    setDecidingId(id);
+    try {
+      if (accept) await api.acceptFindingCaseSuggestion(id);
+      else await api.rejectFindingCaseSuggestion(id);
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
+      {stats && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatCard label={t("Issues")} value={stats.issue_count} compact />
+          <StatCard label={t("Grouped issues")} value={stats.grouped_issue_count} compact />
+          <StatCard label={t("Standalone findings")} value={stats.standalone_issue_count} compact />
+          <StatCard label={t("Observations")} value={stats.observation_count} compact />
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={state}
+          onValueChange={(v) => {
+            setState(v as "active" | "dissolved" | "all");
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-40" aria-label={t("Issue state")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="active">{t("Active")}</SelectItem>
+            <SelectItem value="dissolved">{t("Dissolved")}</SelectItem>
+            <SelectItem value="all">{t("All states")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <span className="text-sm text-muted-foreground">
+          {stats
+            ? t("{issues} issues / {observations} observations", {
+                issues: stats.issue_count,
+                observations: stats.observation_count,
+              })
+            : null}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={refresh} disabled={loading}>
+            <RefreshCwIcon className={cn(loading && "animate-spin")} /> {t("Refresh")}
+          </Button>
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <PlusIcon /> {t("New issue")}
+          </Button>
+        </div>
+      </div>
+
+      {suggestions.length > 0 && (
+        <Card className="gap-0 border-dashed">
+          <CardContent className="flex flex-col gap-2 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-sm">{t("Pending suggestions")}</span>
+              <Badge variant="secondary">{suggestions.length}</Badge>
+              <span className="text-muted-foreground text-xs">
+                {t("Suggestions are proposals from rules or AI and never change issues automatically.")}
+              </span>
+            </div>
+            {suggestions.map((s) => (
+              <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs">
+                <Badge variant="outline">{s.action}</Badge>
+                <Badge variant="outline">{relationKindLabel(s.relation_kind)}</Badge>
+                <span className="min-w-0 flex-1 truncate">
+                  #{s.finding_id}
+                  {s.other_finding_ids && s.other_finding_ids.length > 0
+                    ? ` + ${s.other_finding_ids.map((id) => `#${id}`).join(", ")}`
+                    : ""}
+                  {s.rationale ? ` · ${s.rationale}` : ""}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={decidingId === s.id}
+                  onClick={() => void decideSuggestion(s.id, true)}
+                >
+                  {t("Accept suggestion")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={decidingId === s.id}
+                  onClick={() => void decideSuggestion(s.id, false)}
+                >
+                  {t("Reject suggestion")}
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {loading && !loaded ? (
+        <div className="flex min-h-36 flex-1 items-center justify-center">
+          <Spinner />
+        </div>
+      ) : items.length === 0 ? (
+        <Card className="gap-0">
+          <CardContent className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+            <p className="font-medium text-sm">{t("No issues yet")}</p>
+            <p className="text-muted-foreground text-sm">
+              {t("Issues appear here once related findings are grouped.")}
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+          <CardContent className="flex min-h-0 flex-1 flex-col px-0">
+            <div className="scrollbar-soft min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain">
+              {items.map((c) => {
+                const open = expanded === c.id;
+                const detail = details[c.id];
+                return (
+                  <div key={c.id}>
+                    <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        aria-expanded={open}
+                        aria-label={t("Toggle issue members")}
+                        onClick={() => toggleExpand(c.id)}
+                      >
+                        <ChevronRightIcon
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform",
+                            open && "rotate-90",
+                          )}
+                        />
+                        {severityBadge(c.severity)}
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <Link
+                            href={`/function/findings/issue?id=${c.id}`}
+                            className="truncate font-medium text-sm hover:underline"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {c.title || t("Issue #{id}", { id: c.id })}
+                          </Link>
+                          <span className="truncate text-muted-foreground text-xs">
+                            {c.relation_summary || c.root_cause || c.summary || t("Issue #{id}", { id: c.id })}
+                          </span>
+                        </div>
+                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="secondary">{groupKindLabel(c.group_kind)}</Badge>
+                        <Badge variant="outline">
+                          {t("{count} members", { count: c.member_count ?? c.members?.length ?? 0 })}
+                        </Badge>
+                        <Badge
+                          variant={c.report_dirty ? "destructive" : c.report_status === "ready" ? "secondary" : "outline"}
+                        >
+                          {c.report_dirty ? t("Outdated") : reportStatusLabel(c.report_status)}
+                        </Badge>
+                        {c.state === "dissolved" && <Badge variant="outline">{t("Dissolved")}</Badge>}
+                        {c.last_seen_at && (
+                          <span className="text-muted-foreground text-xs tabular-nums">
+                            {formatShortDateTime(c.last_seen_at)}
+                          </span>
+                        )}
+                        <Button asChild size="sm" variant="ghost">
+                          <Link href={`/function/findings/issue?id=${c.id}`}>{t("Open issue")}</Link>
+                        </Button>
+                      </div>
+                    </div>
+                    {open && (
+                      <div className="border-t bg-muted/20 px-4 py-2.5 pl-10">
+                        {detailLoading === c.id || !detail ? (
+                          <div className="flex min-h-12 items-center justify-center">
+                            <Spinner />
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {(detail.members ?? []).map((m) => (
+                              <div key={m.finding_id} className="flex flex-wrap items-center gap-2 text-xs">
+                                {severityBadge(m.severity)}
+                                <Link
+                                  href={`/function/findings/detail?id=${m.finding_id}`}
+                                  className="min-w-0 max-w-[28rem] truncate font-medium hover:underline"
+                                >
+                                  {m.name || m.vulnclass || `#${m.finding_id}`}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                  #{m.finding_id} · {m.status}
+                                </span>
+                              </div>
+                            ))}
+                            {detail.relations && detail.relations.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1.5">
+                                {detail.relations.map((rel) => (
+                                  <Badge key={rel.id} variant="outline">
+                                    {relationKindLabel(rel.relation_kind)}
+                                    {rel.direction && rel.direction !== "none" ? ` · ${rel.direction}` : ""}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                            <div className="pt-1">
+                              <Button asChild size="sm" variant="link" className="h-auto px-0">
+                                <Link href={`/function/findings/issue?id=${c.id}`}>
+                                  {t("View report and all members")}
+                                </Link>
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <TablePagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+              pageSizeOptions={PAGE_SIZE_OPTIONS}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      <IssueMergeDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        company={company}
+        onDone={(c) => {
+          toast.success(t("Issue #{id} created", { id: c.id }));
+          refresh();
+        }}
+      />
+    </div>
+  );
+}

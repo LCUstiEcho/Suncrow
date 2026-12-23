@@ -32,9 +32,9 @@ import type { FindingEdit, FindingReport } from "../_components/findings-table";
 
 // List views: flat = one big cross-task table (default); grouped = collapsible groups by task;
 // asset = left asset tree + the findings under that subtree on the right.
-export type FindingView = "flat" | "grouped" | "asset";
+export type FindingView = "issues" | "flat" | "grouped" | "asset";
 
-export const FINDING_VIEWS: FindingView[] = ["flat", "grouped", "asset"];
+export const FINDING_VIEWS: FindingView[] = ["issues", "flat", "grouped", "asset"];
 
 // One-shot snapshot of the asset tree. Unlike the other two views, the asset view doesn't poll:
 // it re-queries on view entry, filter changes, or finding mutations made on this page.

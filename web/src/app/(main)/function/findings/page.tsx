@@ -82,6 +82,7 @@ import {
   VERIFICATION_META,
   VERIFICATION_STATUSES,
 } from "./_components/findings-table";
+import { IssuesView } from "./_components/issues-view";
 import {
   createInitialFindingsPageState,
   type ExportFormat,
@@ -104,7 +105,7 @@ export default function FindingsPage() {
   // flat and grouped lists, the asset tree and the stat cards all send `company`.
   // Undefined means all companies.
   const company = useActiveCompany();
-  const [urlView, setUrlView] = useQueryState("view", "flat", FINDING_VIEWS);
+  const [urlView, setUrlView] = useQueryState("view", "issues", FINDING_VIEWS);
   const [activeRetestOnly, setActiveRetestOnly] = useQueryState("retest", "", ["", "active"]);
   const activeRetest: "" | "active" = activeRetestOnly === "active" ? "active" : "";
   const [state, dispatch] = React.useReducer(findingsPageReducer, urlView as FindingView, (initialView) => ({
@@ -1209,6 +1210,7 @@ export default function FindingsPage() {
             }}
           >
             <TabsList>
+              <TabsTrigger value="issues">{t("By issue")}</TabsTrigger>
               <TabsTrigger value="flat">{t("All findings")}</TabsTrigger>
               <TabsTrigger value="grouped">{t("By task")}</TabsTrigger>
               <TabsTrigger value="asset">{t("By asset")}</TabsTrigger>
@@ -1216,6 +1218,9 @@ export default function FindingsPage() {
           </Tabs>
         }
       />
+      {view === "issues" ? (
+        <IssuesView company={company} />
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
           {statCards.map((stat) => {
@@ -1648,6 +1653,7 @@ export default function FindingsPage() {
           </div>
         )}
       </div>
+      )}
 
       {retestFinding?.finding_id ? (
         <FindingRetestDialog
