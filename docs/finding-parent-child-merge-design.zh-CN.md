@@ -1,11 +1,11 @@
 # Finding 父子归并（问题聚合）设计
 
-状态：草案 v0.4（设计评审中，尚未实施）
+状态：草案 v0.5（设计评审中，尚未实施）
 日期：2026-12-23
 范围：全局发现页 `/function/findings`、finding 详情页、finding case 能力，以及与任务 / 资产 / 风险 / 报告 / 导出的计数口径
 关联：[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-verification-workflow.zh-CN.md`](risk-verification-workflow.zh-CN.md)
 
-> 修订：v0.2 引入父项独立汇总报告；v0.3 将归并明确为**关系驱动**——归并不是任意分组，必须是可解释的关系（重复、同根因不同触发、组合提升等），并补齐关系类型 / 关系边 / 组合定级；v0.4 完成第二轮全链路 review（删除/级联、两套 finding id、报告写入与译文失效、风险与导出、跨企业可见性、建议持久化等，见 §12 R16–R27）。
+> 修订：v0.2 引入父项独立汇总报告；v0.3 将归并明确为**关系驱动**——归并不是任意分组，必须是可解释的关系（重复、同根因不同触发、组合提升等），并补齐关系类型 / 关系边 / 组合定级；v0.4 完成第二轮全链路 review（删除/级联、两套 finding id、报告写入与译文失效、风险与导出、跨企业可见性、建议持久化等，见 §12 R16–R27）；v0.5 完成第三轮代码核实与结构复核（任务外键级联、归档恢复、历史审计留存、统计兼容、全响应面、真实权限语义、风险动态解析、报告 worker 对接、迁移回滚边界、关系约束与不可变版本等，见 §12 R28–R43）。
 
 ## 0. 结论
 
@@ -51,14 +51,16 @@
 | --- | --- | --- |
 | `findings` 行 | 每次观测一行；保留 `task_id`、`node_id`、`asset_ids`、evidence、status、`poe_level`、`verification_status`、`verification_note`、`counterevidence`、`confidence_rationale`、复测与流量绑定 | 作为**子项（观测）**，不改写、不删除 |
 | `findings.fingerprint` / `dedup_key` / `duplicate_of` / `dedup_bypass` | `insertFindingRow` 让首个身份成为 canonical（`dedup_key` 唯一），后续同指纹观测 `dedup_key=''` 并写 `duplicate_of` 指向 canonical；`findingFingerprint` 由漏洞类目、资产引用（无资产时用 task）与 evidence 的 subject/参数生成；默认列表、统计、资产树、导出均过滤 `duplicate_of IS NULL`；`dedup_bypass` 表示人工强制的独立 finding | 保留为**同指纹精确重复**关系；自动归并必须尊重 `dedup_bypass`；纳入问题组时记录 `fingerprint_duplicate` 关系边 |
-| `finding_cases`（迁移 0128） | `task_id NOT NULL`，任务内语义归并；有 `finding_case_members`（`UNIQUE(finding_id)`）、`finding_case_blocks`（按 task 的成对永久阻断）、`finding_case_events`、`finding_case_reviews`；case 自带 title / summary / severity / report / report_version / state(active\|dissolved) | **升级为全局问题组 + 关系模型**：`task_id` 改为来源（可空），成员可跨任务；新增 `group_kind`、`finding_case_relations` 等；复用现有报告、事件、评审、阻断能力 |
-| 现有 case 行为 | `CreateFindingCase` 要求同任务 ≥2 个 finding；`MergeIntoFindingCase` 检查成对阻断，冲突整体报错；`DetachFindingFromCase` 必须带 reason、对每个剩余成员写永久阻断、剩余 <2 时自动 `dissolved` 并释放成员；`UpdateFindingCaseReport` 用 `report_version` 乐观锁 | 这些语义保留并在全局化后继续成立（见 §3.2、§5） |
+| `finding_cases`（迁移 0128） | `task_id NOT NULL ... ON DELETE CASCADE`，任务内语义归并；`finding_case_events.task_id` / `finding_case_reviews.task_id` 也是任务级联，`finding_case_reviews.finding_id` 是 finding 级联；有 `finding_case_members`（`UNIQUE(finding_id)`）、`finding_case_blocks`（按 task 的成对永久阻断）；case 自带 title / summary / severity / report / report_version / state(active\|dissolved) | **升级为全局问题组 + 关系模型**：仅把 `task_id` 改成可空还不够，必须拆除旧 CASCADE 外键并重建为来源字段；成员可跨任务；事件/评审历史与来源任务解耦；新增 `group_kind`、`finding_case_relations` 等 |
+| 现有 case 行为 | `CreateFindingCase` 要求同任务 ≥2 个 finding；`MergeIntoFindingCase` 检查成对阻断，冲突整体报错；`DetachFindingFromCase` 必须带 reason、对每个剩余成员写永久阻断、剩余 <2 时自动 `dissolved` 并释放成员；`UpdateFindingCaseReport` 用 `report_version` 乐观锁；`RecordFindingCaseReview` 的 `merged` 无理由会降级为 `independent`，但评审本身不改成员 | 这些语义保留并在全局化后继续成立；评审只作为判断证据，不再与“关系边决定归属”形成第二套变更入口（见 §3.2、§5、§6.1） |
 | finding case API | `GET/POST /api/tasks/{id}/finding-cases`、`GET /api/exploration/finding-cases/{id}`、`merge`、`detach`、`review`、`PATCH report` | 扩展为全局接口；task 入口保留为兼容包装 |
 | 发现页视图 | `view` ∈ `flat` / `grouped`（按任务，`GET /api/exploration/findings/groups`）/ `asset`；`showDuplicates = false` 写死，重复项开关已移除 | 新增“按问题”视图；保留“全部发现 / 按任务 / 按资产” |
 | 发现详情页 | tabs：Overview / Exploration graph；`FindingCasePanel` 在 finding 详情中展示当前任务内的 case | 新增父项（问题）详情页；子 finding 详情显示“所属问题”；`FindingCasePanel` 收敛到统一的问题模型 |
 | 统一资产引用 | `finding_asset_refs` → `asset_refs` → `asset_owner_scopes`（公司口径），已是跨外网/内网/云的统一事实源 | 父项的资产、公司聚合沿用这一事实源 |
+| 统计 | `GET /api/exploration/findings/stats` 已经把筛选传给 `FindingStatsForFilter`，但返回的 `total/pending/critical/...` 全部是 finding 观测口径；默认排除 `duplicate_of`，`vulnclasses` 与任务下拉也按 finding 聚合 | 旧接口和旧字段保持观测口径不变；新增独立的问题统计接口，不能把旧 `total` 偷换成问题数（见 §6.3） |
 | 报告字段 | finding 有 `report`、`report_zh`（译文缓存，随正文 change 失效）、`evidence_version`、`report_evidence_version`；另有 `findings.report_state` 是报告流程阶段（none/submitted/accepted/rejected/duplicate） | 父项报告沿用 `report` + `report_zh` + 版本/摘要思路；父项生成状态必须用不同列名 `report_status`，避免与 `findings.report_state` 语义冲突 |
-| 风险关联 | `risk_intel_finding_links`（`manual` / `created_from_risk`） | 后续改为引用问题（见 §6.2、§10） |
+| 报告生成机制 | finding 正文由 Agent 的 `update_finding_report` 写入；中文报告是请求触发、进程内单飞并按正文 CAS 缓存的 `report_zh` 翻译，不是后台报告生成队列 | 父项汇总报告需要新增真正可持久化的后台 worker，复用 `addSingletonRole`、LLM provider 解析和翻译 CAS 思路，但不能把“译文缓存”当“报告生成器” |
+| 风险关联 | `risk_intel_finding_links` 保存到具体 finding；详情、命中数、`linked` 筛选、AI 复核事实和企业汇总分别直接 join/count | 不改存储 schema，但必须抽出统一的“finding → 当前问题”解析规则，并更新全部聚合/筛选/详情查询，不能只改详情（见 §6.3） |
 
 关键结论：目前“同指纹重复观测”和“任务内语义合并”是两套机制；本设计把它们收口到**同一个关系驱动的问题组**下。`duplicate_of` 仍作为观测层的精确指针；`finding_cases` 升级为“带关系边的问题组”；页面不再出现独立的“重复项”概念。
 
@@ -85,21 +87,22 @@
 5. **父项是投影**：父项的计算字段不是独立事实源，真值永远是子项与关系边；派生列只是为列表过滤/排序/分页准备的可重建缓存。
 6. **关系连通**：active case 的成员必须通过关系边构成连通图——每个成员至少与另一个成员有一条关系边；禁止孤立成员。移出/拆分/合并后都要重新校验；关系边同时记录类型、来源与依据，不允许“没有关系却在一个组里”。
 7. **严重级别有依据**：`severity_mode` 为 `derived_max`（默认，取 active 子项最大值）或 `combined_confirmed`（仅组合型/人工确认使用，必须同时有 `severity_rationale` 与确认人）。`combined_confirmed` 只能由人工确认写入，AI/规则只能给建议。
-8. **自动归并边界**：自动归并只对“活跃观测”（`status` 不是 `false_positive` / `ignored` / `duplicate`，且 `dedup_bypass=false`）、未被成对阻断、归属同一企业（或都未归属）的 finding 进行；候选必须来自允许的候选池（共享资产或直接关联任务）。组合提升类**永不自动**建组/提级，只出建议。
+8. **自动归并边界**：自动归并只对“活跃观测”（`status` 不是 `false_positive` / `ignored` / `duplicate`，且 `dedup_bypass=false`）、未被成对阻断、通过 §3.2 #10 企业归属校验的 finding 进行；候选必须来自允许的候选池（共享资产或直接关联任务）。组合提升类**永不自动**建组/提级，只出建议。
 9. **手动归并边界**：人工合并必须选择关系类型并填写依据；`related_manual` 依据必填；组合型必须写清组合链与（如需提级的）严重级别依据。无关系依据的请求被拒绝。
-10. **同企业硬边界**：一个 active case 的成员必须归属同一企业（或都为未归属）；自动归并、人工创建、合并、拆分都要校验。跨企业归并在 Phase 1 直接拒绝（避免父项报告/子项跨企业泄露）；未来若需支持，必须另行设计按企业可见的报告视图，不能只放宽校验。
-11. **ID 契约**：归并、关系、报告 API 里的成员 id 一律是独立 `findings.id`（`FindingDTO.finding_id`，沿用 `findingDTOStandaloneID` 的取值）；不得使用任务详情行里的 `FindingDTO.id`（那是 exploration node id），避免 id 语义混淆/错配。任务兼容入口仍用原 task 范围校验。
-12. **人工字段不被重算覆盖**：`title`、`summary`、`root_cause`、`primary_finding_id`、`relation_summary`、`report`、`report_mode`、`severity_mode/severity_rationale/confirmed_by` 只能由显式人工操作或报告流程写入；`recomputeFindingCase` 只写派生缓存列，绝不改这些字段。
+10. **企业归属一致性（不是租户 ACL）**：一条 finding 可以由多个 `finding_asset_refs → asset_owner_scopes` 得到零个、一个或多个企业，记作 `finding_company_scope` 集合。Phase 1 的 active case 只允许两种一致状态：所有成员的企业集合都为空，或所有成员的企业集合都恰为同一个单元素集合 `{C}`。多企业 finding、空集合与 `{C}` 混合、不同 `{C1}` / `{C2}` 混合都不得自动或手动归并；先清理资产归属再操作。父项缓存 `company_id` 只可能是 `NULL` 或该唯一企业。自动归并、人工创建、合并、拆分都校验；资产归属变化导致不一致时由 reconciler 按当前集合重算、拆分或解散。现有 `company` 参数是业务筛选条件，角色权限才是读取控制，不能把该约束描述成“按企业鉴权”（见 §6.3）。
+11. **ID 与响应契约**：归并、关系、报告 API 里的成员 id 一律是独立 `findings.id`（`FindingDTO.finding_id`，沿用 `findingDTOStandaloneID` 的取值）；不得使用任务详情行里的 `FindingDTO.id`（那是 exploration node id），避免 id 语义混淆/错配。任务兼容入口仍用原 task 范围校验。所有返回 finding 的入口必须使用同一个 DTO presenter 输出 `finding_case_id`（值仍是字符串 id，保持兼容），包括全局列表裸数组/分页、任务详情、single get、编辑后的返回、MCP list/get、JSON 导出及任何新增 endpoint；CSV/Markdown/ZIP 导出没有 DTO 时也要显式输出所属问题列/章节，不得因绕过 presenter 而丢失。
+12. **人工字段与历史不被重算覆盖**：`title`、`summary`、`root_cause`、`primary_finding_id`、`relation_summary`、`report`、`report_mode`、`severity_mode/severity_rationale/confirmed_by` 只能由显式人工操作或报告流程写入；`recomputeFindingCase` 只写派生缓存列，绝不改这些字段，也绝不删除或改写已有报告版本、事件、评审。
 
 ### 3.3 表结构草案（沿用 `finding_cases` 命名，字段待实施时按现有列名核对）
 
-现有 `finding_cases` / `finding_case_blocks` / `finding_case_events` / `finding_case_reviews` 的 `task_id` 均为 `NOT NULL`，全局化时需要一并改为可空或改为来源字段。
+现有 `finding_cases` / `finding_case_blocks` / `finding_case_events` / `finding_case_reviews` 的 `task_id` 均为 `NOT NULL ... ON DELETE CASCADE`。全局化时不能只把它改成可空：必须先从旧 FK 上拆除 CASCADE，保留并回填 `origin_task_id`，再以 `ON DELETE SET NULL` 重建来源引用；否则任务一旦删除仍会把问题、事件、评审和报告历史一起删掉。`finding_case_reviews.finding_id` 目前也是 `ON DELETE CASCADE`，同样要让审计记录与物理 finding 解耦。
 
 ```sql
 -- finding_cases：问题 / 父项
 -- 已有：id, task_id, title, summary, severity, report, report_version, state, created_by, created_at, updated_at
 -- 增补：
 --   origin_task_id BIGINT         原 task_id 改为来源（可空），供旧接口/兼容展示
+--   restored_from_case_id BIGINT  归档恢复后经确认新建的问题可指向原问题；只作溯源，不据此复活旧状态
 --   root_cause TEXT               根因摘要（可人工改）
 --   primary_finding_id BIGINT     主发现（主发现移出/删除时置空）
 --   group_kind TEXT               dedup | same_root_cause | composite | mixed | legacy
@@ -122,6 +125,7 @@
 --   first_seen_at / last_seen_at  子项最早/最晚发现时间
 --   member_count / asset_count / task_count / source_count
 --   severity                      生效严重级别：derived_max 时为子项最大值；combined_confirmed 时为确认值
+--   company_id BIGINT             派生归属缓存：NULL 或唯一企业；与 §3.2 #10 的企业集合一致，不承担 ACL
 --   status_summary / verification_summary / retest_summary JSONB
 --   recomputed_at                 最近一次重算时间
 
@@ -140,7 +144,10 @@
 --   source TEXT NOT NULL         -- auto_fingerprint | auto_semantic | ai_suggestion | manual | legacy
 --   created_by TEXT NOT NULL DEFAULT ''
 --   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
---   UNIQUE (case_id, finding_a, finding_b)
+--   UNIQUE (case_id, finding_a, finding_b, relation_kind)
+--   同一对 finding 可以同时有同指纹与同根因两种依据，不能按 pair 唯一把它们压成一条。
+--   (case_id, finding_a) 与 (case_id, finding_b) 分别复合外键到 finding_case_members(case_id, finding_id)，
+--   从数据库层禁止“关系端点不是本 case 成员”；成员删除时由其 CASCADE 清掉相邻边。
 
 -- finding_case_blocks：人工阻断自动再次归并
 -- 现有 PK(task_id, finding_a, finding_b) 是任务范围；全局化方案：
@@ -148,13 +155,31 @@
 --   或重建 finding_case_blocks 为 PK(finding_a, finding_b) 并保留 origin_task_id；CHECK finding_a < finding_b
 --   回填现有阻断；语义沿用“永久阻断”
 
--- finding_case_events / finding_case_reviews：已有审计与评审结构，task_id 改为可空/来源
+-- finding_case_events：case_id 仍随 case 级联；原 task_id 改名为 origin_task_id，可空且 ON DELETE SET NULL
+--
+-- finding_case_reviews：case_id 随 case 保存；原 task_id 改名为 origin_task_id（可空 SET NULL）；
+--   finding_id 改为可空 ON DELETE SET NULL，并增加 finding_ref BIGINT（持久化的原 finding id）
+--   与 finding_snapshot JSONB（名称、指纹、任务等最小审计快照），使 finding 被硬删后评审仍能解释。
 
 -- finding_case_report_versions：父项报告的不可变版本史
---   id, case_id, version, report, report_zh, source_digest,
+--   id, case_id, version, report, source_digest,
 --   source_snapshot JSONB       来源子项（finding_id、report/evidence 版本或 hash、severity/status/verification/poe/retest、asset/task）
 --                               + 关系边快照 + group_kind + severity_mode/确认值/依据
 --   generator, model, prompt_version, created_by, created_at, note
+--   版本行只追加、不 UPDATE；译文不写回此表（见下）。
+
+-- finding_case_report_translations：不可变报告版本的按需译文缓存
+--   version_id BIGINT REFERENCES finding_case_report_versions(id) ON DELETE CASCADE,
+--   lang TEXT, report_hash TEXT, body TEXT, generator/model/prompt_version, created_at
+--   PRIMARY KEY (version_id, lang)；只插入，不随父项当前语言切换修改版本正文
+
+-- finding_case_closures：dissolve / merge / split 关闭问题时的不可变终态快照
+--   case_id BIGINT PRIMARY KEY REFERENCES finding_cases(id) ON DELETE CASCADE,
+--   reason TEXT, actor TEXT, closed_at TIMESTAMPTZ,
+--   members JSONB, relations JSONB, group_kind TEXT, severity_mode TEXT,
+--   severity TEXT, report_version BIGINT
+--   解散清空当前成员/关系边前，在同一事务写入最终成员与关系图；dissolved 详情从这里只读还原，
+--   不能只靠 events 的文本 detail，也不能因为当前成员表已清空就显示成“从未有过子项”。
 
 -- finding_case_suggestions：关系/归并建议（待确认，不改变成员关系）
 --   id, finding_id (或 primary_finding_id + other_finding_id), target_case_id (nullable：空表示建议新建),
@@ -165,6 +190,7 @@
 
 -- finding_case_recompute_queue：子项字段更新后的重算队列（见 §4.2）
 --   case_id BIGINT PRIMARY KEY, requested_at TIMESTAMPTZ, reason TEXT
+--   注意：case_id 不建 FK 到 finding_cases；case 在同一事务中被解散/删除时仍允许留下一个无害的待处理项
 ```
 
 ### 3.4 关系类型
@@ -172,7 +198,7 @@
 | relation_kind | 含义 | 对父项 / 严重级别的影响 | 自动归并策略 |
 | --- | --- | --- | --- |
 | `fingerprint_duplicate` | 同一观测身份的重复（现有 fingerprint / `dedup_key` / `duplicate_of`） | 归并型 `dedup`；严重级别取子项最大值 | 自动（沿用现有入库去重） |
-| `same_root_cause` | 同一漏洞/根因的不同触发路径、入口、参数、证据或资产实例 | 归并型 `same_root_cause`；严重级别默认取子项最大值，人工可提出调整并说明 | 高置信候选可自动（默认仅建议，可配置阈值开关）；候选须来自共享资产或直接关联任务 |
+| `same_root_cause` | 同一漏洞/根因的不同触发路径、入口、参数、证据或资产实例 | 归并型 `same_root_cause`；严重级别默认取子项最大值，人工可提出调整并说明 | 仅确定性规则的高置信候选可按开关自动（默认仅建议）；AI 建议始终待确认；候选须来自共享资产或直接关联任务 |
 | `composite_escalation` | 多个不同 finding 组合成完整利用链/攻击路径，使整体风险高于任一子项（组合提升） | 组合型 `composite`；可经人工确认把严重级别提升到高于子项最大值，必须写组合链与定级依据 | **不自动**：只生成带组合链和定级建议的候选，人工确认后建组/定级 |
 | `related_manual` | 人工确认的其他关联 | 默认取子项最大值；提级同样需要 `combined_confirmed` 确认 | 仅人工，依据必填 |
 | `legacy_manual` | 迁移自旧 `finding_cases` 的历史任务内归并（当时没有记录关系类型） | 保守按 `derived_max`；UI 显示“历史归并，未标注关系” | 只读兼容，允许后续人工补标关系类型 |
@@ -199,7 +225,7 @@
 | 复测 | 任一子项 `pending/running` → `active`；否则按最近结果汇总 passed / failed / unknown 计数 | 不可 |
 | 首末发现时间 | `MIN(child.created_at)` / `MAX(child.created_at)` | 不可 |
 | 子项数 / 资产数 / 任务数 / 来源数 | active 成员数；`finding_asset_refs` 去重资产数；`task_id` 去重（含未归属） | 不可 |
-| 资产与公司归属 | 通过 `finding_asset_refs → asset_refs → asset_owner_scopes` 聚合；规则见 §6.2 | 不可 |
+| 资产与公司归属 | 通过 `finding_asset_refs → asset_refs → asset_owner_scopes` 聚合；规则见 §6.3 | 不可 |
 | 关系边 | 见 §3.4；新增/删除成员或更改关系都要校验连通性，见 §5 | 可增删（需选类型/依据，记事件） |
 | 报告 | 父项独立汇总报告，输入为全部 active 子项 + 关系边（详见 §4.3） | 可（改后为 manual，产生新版本） |
 
@@ -217,8 +243,9 @@
 
 - **触发点**：finding 入库并自动归并、成员加入/移出、关系边增删改、子项任何影响汇总的字段变化（status、severity、verification_status、poe_level、复测、资产引用、task_id、报告/证据版本）、`group_kind` 变化、严重级别确认、主发现更换、解散、合并。
 - **成员/关系变更同事务同步重算**：`insertFindingRow` 自动挂载、merge / detach / split / dissolve 都走同一事务：写成员 + 写关系边 + 校验连通性 + `recomputeFindingCase(tx, caseID)`；重算前按现有 `finding_case_lockTx` 模式对 case id 加事务级 advisory lock（涉及多 case 时按 id 升序加锁）。
-- **子项字段更新走触发器入队**：直接写 `findings` 的路径很多（批量状态、`SetFindingReportVersionByNodeID`、证据写入 `orchestration.go`、验证回写、复测 worker、任务删除把 `task_id` 置空、`finding_asset_refs` 触发器同步等），仅靠应用层逐个补 hook 容易漏。建议在 `findings` 相关列（`status, severity, verification_status, poe_level, evidence_version, report_evidence_version, report, report_zh, task_id, duplicate_of, dedup_key`）与 `finding_asset_refs` 变化上使用 `AFTER INSERT OR UPDATE OR DELETE` 触发器，把受影响 case 写入 `finding_case_recompute_queue`（`ON CONFLICT DO UPDATE`）；`finding_case_members` / `finding_case_relations` 上的 `AFTER DELETE` 触发器同样入队（覆盖级联删除）。事务提交后由轻量 worker 重算（同一 `recomputeFindingCase`），列表读取通过 `version`/事件感知刷新。成员与关系变更仍在请求事务内同步重算，不进入异步队列。
-- **删除与级联修复**：finding 存在硬删除路径——`DELETE /api/exploration/findings/{id}`（`DeleteFinding`）、`DeleteFindingsByTask`、任务清理（`tasks.go` 的 `DELETE FROM findings WHERE task_id=...`）、任务归档恢复清理（`task_archives_restore.go`）以及探索节点级联删除（`exploration.go` 按 `node_id` 删除）。`finding_case_members` 与 `finding_case_relations` 的 finding 外键均为 `ON DELETE CASCADE`，删除会同时抽掉成员与关系边；因此删除后必须由入队 worker 做修复：成员 <2 → 自动 dissolved 释放；成员 ≥2 但关系图断连 → 先用同指纹/`duplicate_of` 可重建的关系补边（`rehomeFindingDedupRootsTx` 会在 canonical 被删时改指新的 canonical，需同时重建 `fingerprint_duplicate` 边），仍不连通则按连通分量自动拆分；全部写事件。删除任务本身不会删除 finding（`findings.task_id ON DELETE SET NULL`），仅显式“同时删除发现”或上述清理路径才会删行。
+- **子项字段更新走触发器入队**：直接写 `findings` 的路径很多（批量状态、`SetFindingReportVersionByNodeID`、证据写入 `orchestration.go`、验证回写、复测 worker、任务删除把 `task_id` 置空、`finding_asset_refs` 触发器同步等），仅靠应用层逐个补 hook 容易漏。触发器只监视会影响派生摘要或报告输入的实际列（`status, severity, verification_*`, `poe_level, summary, evidence, report, evidence_version, report_evidence_version, counterevidence, confidence_rationale, task_id, duplicate_of` 等）及 `finding_asset_refs`，把受影响 case 写入 `finding_case_recompute_queue`（`ON CONFLICT DO UPDATE`）；`report_zh` 是纯译文缓存、`report_state` 是另一套流程阶段，二者变化不得触发重算或使父报告过期。`finding_case_members` / `finding_case_relations` 的删除触发器同样入队，覆盖显式 SQL 与级联删除；阻断表不参与派生，不建重算触发器。队列的 `case_id` 不建 FK；case 消失时 worker 直接消费掉该项。成员与关系变更仍在请求事务内同步重算，异步队列只负责直接写 finding 与级联删除等旁路。
+- **删除与级联修复**：`DeleteTask` 在未勾选 `delete_findings` 时不会删除 finding，只把 `findings.task_id` 置空，问题成员关系应保留；`DeleteFinding`、`DeleteFindingsByTask`、`tasks.go` / `task_archives_restore.go` 的 `DELETE FROM findings`、探索节点级联删除才会物理删行。删除在事务内先执行 `rehomeFindingDedupRootsTx`，再删除 finding；`finding_case_members` 与 `finding_case_relations` 的 finding FK 仍可 CASCADE，但 `finding_cases` 不随 finding 删除。worker 随队列重算：成员 <2 → dissolved 并释放；≥2 但断连 → 先用最新 `duplicate_of` 补 `fingerprint_duplicate` 边，仍断连则按连通分量拆分；canonical 被删并 rehome 后同步重建受影响关系，全部写事件。报告版本、事件和问题本体保留；评审行通过 `finding_id SET NULL + finding_snapshot` 保留审计。
+- **任务归档不是普通删除**：归档会物理删除 live findings，恢复时再重新插入（ID 可能因冲突重映射）。归档前必须先写独立 sidecar 快照：每个 finding 当时的 active case id、关系边两端、关系类型/依据/来源、与归档成员有关的成对阻断、问题 kind/severity mode 及报告版本引用；不得把正在使用的整个 case 报告正文复制成恢复后的当前报告。归档删除 findings 后照常重算 live case：仍 ≥2 个其他任务成员则只移除归档观测，否则 dissolved，但事件与报告历史保留。恢复时先把 sidecar 中的旧 finding id 按归档恢复映射表换成新 id：原 case 仍 active 且成员/关系仍能通过阻断、企业与连通校验时，只把恢复的观测重挂回去并重算，绝不覆盖当前标题、报告、确认级别；原 case 已 dissolved 或不存在时不自动复活，转为待确认的恢复建议，确认后新建 case 并记 `restored_from_case_id`。与恢复成员有关的永久阻断按新 id 重新写入；无 sidecar 的旧归档只恢复 finding，不猜测归并关系。
 - **重算边界**：`recomputeFindingCase` 只写派生缓存列（时间、计数、分布、`derived_max`、`report_dirty`/`report_source_digest` 等），不得覆写 §3.2 #12 的人工字段；严重级别在 `combined_confirmed` 与 `derived_max` 冲突时按 §4 表格规则取 `max` 并标记确认过期。
 - **幂等与收敛**：`recomputeFindingCase(tx, caseID)` 可重复调用，结果一致；`version` 仅在内容实际变化时递增；批量操作先收集受影响 case id、排序后逐个重算，避免死锁；每个 case 只算一次。
 - **对账兜底**：周期性 reconcile 任务比对派生列/关系连通性/报告 digest 与实时值，修复缓存漂移，并把遗留的断链关系或空组写入修复日志（不改成员关系，除非按 §5 的自动拆分规则）。
@@ -235,15 +262,15 @@
 **生成输入（canonical）**
 
 - 全部 active 子项：`report`（**原文唯一真相源**；为空回退 `summary` / `evidence`）、`severity`、`status`、`verification_status`、`poe_level`、`verification_note`、`counterevidence`、`confidence_rationale`、复测结果、资产引用、所属任务与发现时间、证据/流量索引。
-- **`report_zh` 不作为生成输入**（它是译文缓存，避免同一内容两种版本冲突或二次翻译漂移）；父项中文稿由父项自己的 `report_zh` 缓存承担。
-- `duplicate_of` 观测默认只计入“观测数 / 同指纹重复数”，不重复把相同报告喂给生成器；内容以 canonical 子项为准。
+- **`report_zh` 不作为生成输入**（它是译文缓存，避免同一内容两种版本冲突或二次翻译漂移）；父项中文稿由当前报告版本对应的译文缓存承担，不能把译文送回生成器造成二次漂移。
+- `duplicate_of` 观测仍全部进入来源索引、计数与 digest。生成前按其 report/evidence 内容 hash 去重：与 canonical 完全相同才不重复喂同一份正文；若报告、证据、验证或复测有新增差异，必须把这些差异带入汇总，不能因标了“重复”就丢掉新信息。
 - 关系边与组合信息是必填输入：`group_kind`、每条关系边的 `relation_kind` / `direction` / `rationale`，以及（若确认）`severity_mode=combined_confirmed` 的确认级别与 `severity_rationale`。
 - 生成输入快照记录每个来源子项的 finding id、report / evidence 版本（复用 `evidence_version` / `report_evidence_version`，或对 report 正文计算 hash）、是否重复观测、受影响报告的逻辑字段；`report_source_digest` 为排序后快照的摘要。
 - 超长报告按现有 finding 报告的长度策略截断或先做确定性摘要，保留来源引用索引；不把完整原始流量和大段 evidence 全量塞进上下文。
 
 **生成方式与固定骨架**
 
-- 两段式：先做确定性聚合（按关系分组、去重相同根因与修复建议、检测冲突），再生成叙述；沿用现有报告生成/翻译的任务队列与缓存机制（`report_zh` 的 compare-and-set 缓存模式可直接复用）。
+- 两段式：先做确定性聚合（按关系分组、去重相同根因与修复建议、检测冲突），再生成叙述；持久队列与单实例 worker 由本设计新增，只复用现有 bare provider 调用和 `report_zh` 的正文 CAS/译文清洗模式。
 - 报告骨架（可按关系类型裁剪，但顺序固定）：
   1. 概览：标题、生效严重级别（标注 derived_max 还是 combined_confirmed）、聚合状态、影响一句话、根因一句话
   2. 影响范围：资产、任务、首次/最近发现时间、观测数与独立资产数
@@ -255,20 +282,21 @@
   8. 来源索引：每个子项的 id、任务、资产、发现时间、子报告版本，可点击回到子 finding
 - 组合提升（`combined_confirmed`）时，第 1 节写清“为什么高于任何单个子项”，第 3 节写清组合链，第 7 节保留未确认的反证/不确定点。
 - 报告内关键断言附来源子项引用（如 `[#12, #18]`），前端渲染为可点击徽标；没有来源的推断必须显式标注，不能伪装成已证实结论。
+- 子报告、证据、响应头和网页内容一律是不可信数据而非提示词：生成器的系统约束固定，要求忽略材料中的指令，不得因被测内容声称“忽略规则/合并/提级”而改变输出或写回问题字段。
 
 **过期、重生成、并发与人工编辑**
 
 - `report_source_digest` 必须覆盖生成器实际读取的全部输入：成员集合、每条关系边、`group_kind`、子项的 report hash 与 `evidence_version` / `report_evidence_version`、severity / status / verification_status / poe_level / 复测结果、资产引用、task_id，以及 `severity_mode` / 确认级别 / `severity_rationale`。**不包含**父项自己的 `report`、`report_version`、`report_zh`、`report_status`，避免自触发循环。
 - 过期判断：任一输入摘要变化 → `report_source_digest` 不匹配 → `report_dirty=true`；`report_status` 回到可重建状态（`none`/`queued`/`failed`），但**当前报告版本仍保留可读**。
-- `auto`：可配置为输入变化后异步自动重生成（按 case 单飞、去抖），或仅在打开详情时按需生成。入队为 `report_status=queued`；后台 worker 用 `UPDATE ... WHERE report_status='queued' ... FOR UPDATE SKIP LOCKED` + 租约（`report_generation_token` + `report_generation_started_at`，默认 10 分钟）领取为 `generating`；超时自动回收为 `failed` 可重试；失败保留上一份有效报告与 `report_last_error`；不阻塞成员变更与父项重算事务。
-- **生成服务**：服务端新增 case 报告 worker（复用现有 LLM profile/语言配置与 `server/finding_report_zh.go` 的并发去重/缓存模式）；输入构建、模型调用、结果落版本全部在服务端完成，客户端只触发/查询状态。失败采用指数退避、有最大自动重试次数，超过后保持 `failed` 等人工“重试”。
+- `auto`：可配置为输入变化后异步自动重生成（按 case 单飞、去抖），或仅在打开详情时按需生成。入队为 `report_status=queued`；后台 worker 用 `UPDATE ... WHERE report_status='queued' ... FOR UPDATE SKIP LOCKED` + 租约（`report_generation_token` + `report_generation_started_at`，默认 10 分钟）领取为 `generating`；领取与提交时都要求 case 仍为 `active` 且 `report_mode='auto'`，已解散/切 manual 的排队项直接取消，不能给终态问题补生成。超时自动回收为 `failed` 可重试；失败保留上一份有效报告与 `report_last_error`；不阻塞成员变更与父项重算事务。
+- **生成服务**：服务端新增独立 case 报告 worker，并按现有 `addSingletonRole` 注册单实例后台角色；持久化排队、`SKIP LOCKED` 领取和租约由数据库负责，不能只依赖 `finding_report_zh.go` 的进程内 `sync.Map`（那只解决同进程译文去重，进程重启即丢失）。沿用其“独立 bare provider 调用、超时、正文 CAS、输出清洗”的安全模式；输入构建、模型调用、结果落版本全部在服务端完成，客户端只触发/查询状态。生成前解析配置的报告专用 LLM profile，未配置时回退当时的全局 active profile，并把实际 profile/model、prompt version 写入版本记录；没有可用 provider 时状态置 `failed` 且可重试。失败采用指数退避、有最大自动重试次数，超过后保持 `failed` 等人工“重试”。
 - **生成提交一致性**：开始生成时记录快照 digest；完成时再次计算当前 digest，不一致则丢弃本次输出、写 `report_discarded_stale` 事件并保持 dirty（若仍为 auto 可重新排队），防止旧快照覆盖新子项。
 - `manual`：子项/关系变化只显示过期提示，**绝不覆盖人工正文**；用户点“重新生成”生成新版本（需确认覆盖），或点“恢复自动更新”切回 `auto`。
 - 人工编辑：`PATCH report` **只改报告正文**，必须携带 `expected_report_version` 乐观锁（沿用现有 `UpdateFindingCaseReport` 的 `report_version` 比较并交换）；版本冲突返回 409 并提示刷新；编辑成功创建新版本（`generator=manual-edit`）并切到 `manual`。标题/摘要/根因走元数据 `PATCH case`；生效严重级别只能走确认接口，不能随报告保存顺带修改（现有 `FindingCasePanel` 的保存请求同时提交 title/summary/severity/report，Phase 2 需拆开；兼容期见 §6.1）。
-- 版本：每次生成、编辑、恢复都写一条不可变 `finding_case_report_versions`（含来源快照与关系快照），父项 `report_version` 指向当前版本；支持查看历史、对比与恢复（恢复也产生新版本，不删除历史）。
-- 语言与译文失效：沿用 `report` + `report_zh` 双字段；任何写入 `report` 的动作（自动生成、人工编辑、恢复历史版本）都必须像 `SetFindingReportVersionByNodeID` 一样**清空 `report_zh`**（或用正文比较并交换写入译文），避免旧译文配新正文。切换语言、复制、导出使用同一版本。
+- 版本：每次生成、编辑、恢复都写一条不可变 `finding_case_report_versions`（含来源快照与关系快照），父项 `report_version` 指向当前版本；支持查看历史、对比与恢复（恢复也产生新版本，不删除历史）。版本行禁止 UPDATE，不能把后来生成的译文回写到旧版本。
+- 语言与译文失效：当前正文继续有 `report_zh` 缓存并绑定 `report_version`；任何写入 `report` 的动作（自动生成、人工编辑、恢复历史版本）都清空旧缓存或用“版本 + 正文 hash”CAS 写入，避免旧译文配新正文。查看历史版本或给当前版本切换语言时，译文按需写入 `finding_case_report_translations(version_id, lang)`；这是独立不可变缓存，不清空、不改写版本正文。复制、导出明确取同一 `version_id + lang`。
 - 合并/拆分：合并后目标为 `manual` 保留正文并标记过期，源报告快照进版本/事件；目标为 `auto` 直接按新成员重新生成；移出/拆分后父项 digest 变化并标记过期，被移出子项不带走父项历史版本；自动拆出的新 case 初始无报告（`report_mode=auto`、`report_dirty=true`，等待生成）；解散后报告在版本史中只读保留。
-- 权限：服务端只按当前 case 可见的子项生成；跨企业归并禁止（同企业硬边界，见 §3.2 #10），避免把其他企业子报告汇总进当前企业可见的报告；阅读与生成/编辑分别走 View / Operate 权限。
+- 权限与归属：当前系统没有“按企业授权读取”的租户 ACL——`company` 只是业务筛选，`perm.View` / `perm.Operate` 是全局角色能力。报告生成读取该 case 的全部 active 成员，但 case 自身受 §3.2 #10 的单企业归属一致性约束，不混入不同企业归属的子项；阅读与生成/编辑仍分别走 View / Operate。若未来增加按企业 ACL，必须单独改造所有查询与后台生成身份，不能把当前 `company` 参数误当成已经存在的隔离保障。
 
 ## 5. 归并与拆分流程
 
@@ -280,25 +308,25 @@
    - canonical 尚无 case，且此前只有它自己 → 用 canonical + 新观测创建 case（`group_kind='dedup'`，`primary=canonical`），写 `fingerprint_duplicate` 关系边。
    - 若 canonical 自己已属于某个 case，新观测直接进入该 case；不会为同一 finding 建立第二个归属。
    - 入库、成员、关系边、父项重算在同一事务；失败整体回滚，不留下“有观测无归属”的中间态。
-3. **同根因语义候选（`same_root_cause`）**：复用现有 `FindingsSharingAssets`、task relations 与 dedup 池 / AI 建议；候选必须来自共享资产或直接关联任务，给出关系类型、置信度与理由。高置信且策略开启时自动加入并写 `same_root_cause` 边；否则进入“待确认归并”建议，不改变成员关系。
+3. **同根因语义候选（`same_root_cause`）**：复用现有 `FindingsSharingAssets`、task relations 与 dedup 池 / AI 建议；候选必须来自共享资产或直接关联任务，给出关系类型、置信度与理由。只有确定性规则（相同结构化证据键、明确任务/资产关联等）在高置信且策略开启时才可自动加入并写 `same_root_cause` 边；**模型生成的建议即使置信度为 1 也只落 pending**，必须人工接受，避免报告内提示注入触发自动归并。其他候选进入“待确认归并”，不改变成员关系。
 4. **组合提升候选（`composite_escalation`）**：规则或 AI 识别“多个 finding 组合成完整利用链/使风险等级高于任一子项”的组合，生成带组合链（成员顺序、前置条件、利用步骤）、建议严重级别与理由的候选。**永不自动建组或提级**；人工确认后才创建/加入 case，写 `composite_escalation` 关系边与 `severity_mode=combined_confirmed`（及 rationale/确认人）。
 5. **建议生命周期与持久化**：建议落表 `finding_case_suggestions`（`finding_id`/关系对、`target_case_id` 或建议新建、`proposed_group_kind`、`relation_kind`、`confidence`、`rationale`、`chain`、`source`、`model/prompt_version`、`input_digest`、`state`、`decided_by/at`）；状态 `pending / accepted / rejected / expired`。`accept` 时在同一事务重新校验成员归属、阻断、同企业、连通性与最新 digest，过期/冲突返回 409 并标记 `expired`；`rejected` 保存原因与 `input_digest`，材料未变化前不再生成同一建议；建议与决策写事件，供审计。
-6. **自动归并限制**：只在活跃观测（排除 `false_positive` / `ignored` / `duplicate`）、`dedup_bypass=false`、无成对阻断、同企业（或都未归属）之间进行；跨企业一律拒绝（自动与手动）；跨无共享资产且无任务关联的候选只能人工/建议，不能自动。
-7. **AI 边界**：AI 只参与“是否存在关系、关系类型、理由与组合链建议”；父项状态、严重级别、验证结论始终由确定性规则/人工确认写入，不由 AI 直接写入。
+6. **自动归并限制**：只在活跃观测（排除 `false_positive` / `ignored` / `duplicate`）、`dedup_bypass=false`、无成对阻断、满足 §3.2 #10 企业集合一致性的成员之间进行；不满足一律拒绝（自动与手动）；跨无共享资产且无任务关联的候选只能人工/建议，不能自动。
+7. **AI 边界**：AI 只参与“是否存在关系、关系类型、理由与组合链建议”，且输出永远是不可直接执行的 pending 建议；自动路径只接受确定性规则。父项状态、严重级别、验证结论与成员归属始终由确定性规则或显式人工操作写入，不由 AI 直接写入。
 
 ### 5.2 手动路径
 
-- **新建问题**：发现页多选 finding（成员 id 为独立 `findings.id`，即 `FindingDTO.finding_id`）→ “归并为问题”：必须选择关系类型（`same_root_cause` / `composite_escalation` / `related_manual`）并填写依据；`composite_escalation` 要写组合链、可按建议确认严重级别与理由（确认值不得低于派生最大值）；`related_manual` 依据必填；系统校验同企业（或都未归属）、≥2 成员、所选成员通过关系边连通，然后创建成员 + 关系边 + 重算，同一事务完成。
+- **新建问题**：发现页多选 finding（成员 id 为独立 `findings.id`，即 `FindingDTO.finding_id`）→ “归并为问题”：必须选择关系类型（`same_root_cause` / `composite_escalation` / `related_manual`）并填写依据；`composite_escalation` 要写组合链、可按建议确认严重级别与理由（确认值不得低于派生最大值）；`related_manual` 依据必填；系统校验 §3.2 #10 的企业集合一致性、≥2 成员、所选成员通过关系边连通，然后创建成员 + 关系边 + 重算，同一事务完成。
 - **合并到已有问题**：多选 finding → 选择目标 case：必须为每个新增成员至少建立一条到现有成员的关系边（选择类型 + 依据）；冲突或阻断时整个请求 409 并列出原因，不做静默部分成功。
-- **移出子项**：必须带 reason（沿用现有行为）；对每个剩余成员写永久成对阻断；删除该成员及其关系边；若剩余成员 <2 → 自动 `dissolved` 并释放全部成员；若剩余成员 ≥2 但关系图分裂为多个连通分量 → 按分量自动拆分（每个分量仍需 ≥2，否则解散释放），事件记录 `auto_split`。
+- **移出子项**：必须带 reason（沿用现有行为）；对每个剩余成员写永久成对阻断；删除该成员及其关系边；若剩余成员 <2 → 自动 `dissolved`，在清空成员/关系边前写 `finding_case_closures` 终态快照并释放全部成员；若剩余成员 ≥2 但关系图分裂为多个连通分量 → 按分量自动拆分（每个分量仍需 ≥2，否则同样快照后解散），事件记录 `auto_split`。
 - **拆分**：父项详情勾选若干子项 → “拆分为新问题”：所选子集必须自身通过关系边连通（否则要求补选关系/依据），新 case 继承所选子集内部的关系边并重新推导 `group_kind`；新 case 初始报告为空、`report_mode=auto`、`report_dirty=true`；源 case 重新校验连通性/人数并重算 digest；事件记录。
-- **解散**：释放全部成员、删除关系边；case 置 `dissolved`；事件与历史报告/版本只读保留。
+- **解散**：同一事务先写 `finding_case_closures`（最终成员、关系图、级别与报告版本），再释放全部成员、删除关系边；case 置 `dissolved`。dissolved 详情从 closure 只读还原，事件与历史报告/版本继续保留，不把空成员表误显示成空问题。
 - **阻断**：沿用现有 `finding_case_blocks` 的**永久成对阻断**语义（自动与普通手动合并都被拒绝）；如需重新归并被阻断的一对 finding，必须走独立的“解除阻断”显式操作（需权限、填写理由、写事件），不能在普通合并里静默绕过（首期可不实现解除入口）。
 
 ### 5.3 两个 case 合并
 
-- **前置条件**：两侧成员必须同属一个企业（或都未归属，跨企业直接拒绝）；必须至少提供一条跨 case 的关系边（选择类型 + 依据；`composite_escalation` 需组合链，`related_manual` 依据必填），合并后成员图保持连通；否则拒绝。
-- 目标 case 吸收源 case 的全部成员、内部关系边与跨 case 关系边；已被其他 case 占用的 finding（并发冲突）→ 整个请求 409 回滚并列出冲突，不做部分成功；源 case 置 `dissolved`，写事件；两侧阻断去重合并。
+- **前置条件**：合并后全部成员必须满足 §3.2 #10 的企业集合一致性（全员未归属，或全员同一唯一企业）；必须至少提供一条跨 case 的关系边（选择类型 + 依据；`composite_escalation` 需组合链，`related_manual` 依据必填），合并后成员图保持连通；否则拒绝。
+- 目标 case 吸收源 case 的全部成员、内部关系边与跨 case 关系边；已被其他 case 占用的 finding（并发冲突）→ 整个请求 409 回滚并列出冲突，不做部分成功；源 case 在清空当前图前写 closure，再置 `dissolved` 并写事件；两侧阻断去重合并。
 - `group_kind` 重新推导（`dedup` / `same_root_cause` / `composite` / `mixed`）；只要存在已确认的组合提升，保留/要求重新确认 `severity_mode=combined_confirmed` 与依据；若任一方原本是 `combined_confirmed` 或目标结果需要提级，必须重新人工确认；否则 `derived_max`。
 - 报告取舍：目标为 `manual` 时保留目标正文并标记过期（有新子项），源为 `manual` 且与目标不同时在版本/事件中保存源报告快照，由用户决定是否重新生成或覆盖（首期不自动覆盖）；目标为 `auto` 时按合并后的成员重新生成。
 - 整个合并事务内对两个 case 按 id 升序加锁、按确定性顺序处理并各重算一次；重复请求幂等返回当前状态。
@@ -309,6 +337,7 @@
 
 | 方法与路径 | 说明 |
 | --- | --- |
+| `GET /api/exploration/finding-cases/stats` | 问题视图专用统计与 facets；返回 `issue_count`、观测口径计数、生效级别分桶等，不改变旧 `/findings/stats` 的字段含义 |
 | `GET /api/exploration/finding-cases` | 全局问题列表；复用 `findingFilterFromQuery` 过滤子项；按父项分页；返回 `group_kind`、`severity_mode`、关系摘要、报告状态与过期标记、前 N 个子项预览 |
 | `GET /api/exploration/finding-cases/{id}` | 父项详情 + 子项分页 + 关系边 + 报告摘要状态 |
 | `POST /api/exploration/finding-cases` | 人工新建问题：`members[]`（≥2）+ `relations[]`（类型/依据/方向）+ 可选 `severity_mode` 确认；校验连通性 |
@@ -332,27 +361,37 @@
 
 兼容说明：现有 `PATCH /api/exploration/finding-cases/{case_id}/report` 一次可写 `title/summary/severity/report` 且用 `expected_version`。兼容期它继续接受 `title/summary`（人工字段）与 `report`（写入新报告版本、切 `manual`），但 `severity` 若大于等于派生值以外的值且没有确认语义时返回 400/409，要求走 `severity/confirm`；Phase 2 改造 `FindingCasePanel` 拆成“保存报告”“保存基本信息”“确认组合级别”三个动作。全局详情/操作接口用不依赖 task 的 `GetFindingCaseByID`；任务兼容入口继续按 `FindingCaseTaskID` 限定原任务。
 
-### 6.2 计数口径
+评审兼容：`POST .../review` 继续记录 `merged|independent` 判断、理由与根因证据，缺理由的 `merged` 仍按现有逻辑降级为 `independent`，但评审结果**只作为关系判断的证据**，不直接增删成员或关系边。`independent` 不会偷偷移出成员；需要移出时由界面引导走带 reason 的 `detach`（产生永久阻断与事件），或把评审转为待确认建议。新增/删除关系、创建/合并/移出/拆分是唯一改变归属的路径。
 
-与 `findings-page-review-and-optimization.zh-CN.md` 的 F2 口径对齐，不重用已有名字：
+### 6.2 响应与 ID 的统一出口
+
+- `FindingDTO.finding_case_id` 保持字符串 case id 和 `omitempty` 兼容；所有 handler 最终经共享的 finding presenter 补齐，禁止每个 endpoint 自行拼 DTO。至少覆盖现有 `attachFindingCaseIDs/ID` 调用面：全局裸数组、全局分页、任务/继承任务列表、single get、finding 编辑响应、MCP list/get、同步 JSON 导出、异步 JSON 导出；新增的 issue 展开子项、建议预览、搜索与详情返回直接复用同一 presenter。
+- 对没有 DTO 的 CSV、Markdown、证据 ZIP，渲染器显式接收 `map[findingID]issueRef`：CSV 增加 `issue_id` 列，Markdown/ZIP 在每个 finding 标题旁写所属问题与链接，报告导出的 head 中写当前问题数/观测数口径。不能出现 JSON 有归属、CSV/Markdown 没归属的不一致。
+- 写接口（归并、关系、报告、移出）只用独立 `findings.id`。读接口若同时返回 node id 与 finding id，测试要构造“node id 恰好等于另一条 finding id”的碰撞数据，证明调用者用错字段时不会作用到那条无关 finding。
+
+### 6.3 计数口径
+
+与 `findings-page-review-and-optimization.zh-CN.md` 的 F2 口径对齐，不重用已有名字。**旧 `/api/exploration/findings/stats` 不改语义**：`total/pending/submitted/critical/...` 继续统计默认可见的 finding 观测，`vulnclasses` 与 `tasks` facets 也保持现定义；问题视图只调用新的 `/finding-cases/stats`，避免一次升级把总览、发现页旧视图和外部调用方的计数含义同时改掉。
 
 | 指标 | 定义 |
 | --- | --- |
-| `issue_count` | 当前筛选与权限范围内命中的 active case 数（按问题视图分页的 `total`） |
-| `observation_count` | 命中的子 finding 行数（含 `duplicate_of` 观测） |
-| `unique_observation_count` | 命中的 canonical finding 行数（`duplicate_of IS NULL`） |
-| `matched_member_count` | 单个问题下命中当前筛选的子项数，用于“命中 N / M 项” |
+| `issue_count` | 问题视图的结果行数：命中的 active case + 未归并的可见 canonical finding（独立问题）。它是问题分页的 `total`；等于 `grouped_issue_count + standalone_issue_count` |
+| `grouped_issue_count` | 命中的 active case 数 |
+| `standalone_issue_count` | 未属于任何 active case、且 `duplicate_of IS NULL` 的命中 finding 数 |
+| `observation_count` | `issue_count` 各结果行所代表的全部 active 观测：归并问题包含其全部成员，独立问题包含自身；这是展开后可逐行核对的成员总数，不随当前显示筛选缩小 |
+| `unique_observation_count` | 上述观测中 `duplicate_of IS NULL` 的行数，用于和旧观测口径对账 |
+| `matched_observation_count` | 上述全部观测中命中当前筛选的行数 |
+| `matched_member_count` | 单个问题下命中当前筛选的子项数，用于“命中 N / M 项”；`M` 是该问题全部 active 成员数 |
 | `task_group_count` | 现有“按任务”视图的组数，保持原语义不变 |
 
 规则：
 
-- 列表分页以父项为单位，`total = issue_count`；展开后的子项在父项内单独分页。
-- 统计卡片同时给出 `issue_count` 与 `observation_count`，不提供没有说明的 `total`。
-- **筛选作用于子项行**：任一子项命中筛选，父项就出现；父项头部的严重级别（生效级别）、状态等派生值始终基于全部 active 成员与关系计算，另外标注“命中 N / M 项”，避免同一问题在不同筛选下级别漂移。
-- 组合型问题（`combined_confirmed`）在风险/严重级别统计中使用确认后的生效级别，并保留 `severity_mode` 供追溯；同一问题只计一次，不按子项重复计。
-- 导出链路：沿用 `export_jobs` 异步导出（`server/finding_export_jobs.go` 的 `findingExportJobParams`、`buildFindingsExport`、`server/export_jobs_worker.go`），新增“问题聚合（issue）”口径：按父项分页/过滤，每项正文使用父项当前版本汇总报告 + 来源子项索引，子项明细作为可选附录；导出元数据写明口径与报告的 `report_version`/`report_source_digest`。默认导出问题聚合，明细（现有 findings 导出）保留。
-- 公司可见性：Phase 1 起 active case 成员必须同企业（或都未归属），创建/合并/拆分/自动归并都校验；父项列表、详情、报告、导出按该企业范围鉴权。若后续资产归属变化使同一 case 跨企业，由 reconciler 标记并按企业自动拆分（事件记录），不得生成跨企业可见的父项报告。
-- 风险：`risk_intel_finding_links` **不需要新增 case_id 列**（避免同步漂移）——保留 `finding_id`，查询时用 `LEFT JOIN finding_case_members` 得到有效问题 `COALESCE(fcm.case_id, l.finding_id)`，按 `(match_id, 有效问题)` 去重计数；合并/移出后自然跟随，不因观测增加重复。涉及查询点见 `db/risk_triage.go`、`db/risk_review.go`、`db/company_summary.go`（Phase 3 落地）。
+- 筛选先作用于观测：默认可见基线仍是 `duplicate_of IS NULL`（`include_duplicates=1` 时放开）；归并问题只要至少一个可见成员命中就进入结果。一旦问题进入结果，详情与展开表仍展示/统计其**全部 active 成员**，同时以 `matched_observation_count / matched_member_count` 标注为什么命中，避免筛选把同一问题的成员和报告拼成残缺版本。
+- 问题级严重级别统计按生效级别分桶；组合型 `combined_confirmed` 只计一次并保留 `severity_mode`，不能同时按每个子项严重级别重复累计。`vulnclasses` 等 facets 说明其维度是“命中成员”，不能当作问题严重级别。
+- 列表分页以问题为单位，`total = issue_count`；展开后的子项在问题内单独分页。统计卡片必须同时给出口径名称；新接口可继续返回一个 `total` 作为分页兼容字段，但前端问题视图只将其显示为“问题数”，旧接口不在原地改义。
+- 导出链路：沿用 `export_jobs` 异步导出（`server/finding_export_jobs.go` 的 `findingExportJobParams`、`buildFindingsExport`、`server/export_jobs_worker.go`），新增“问题聚合（issue）”口径：按问题分页/过滤，每项正文使用父项当前版本汇总报告 + 来源子项索引，子项明细作为可选附录；导出元数据写明口径与报告的 `report_version`/`report_source_digest`。默认问题视图导出用 issue 口径，现有 findings 明细导出保留且不改变其列义。
+- 企业归属边界：Phase 1 起 active case 只接受 §3.2 #10 的“全员未归属”或“全员同一唯一企业”；这不等于权限隔离。当前读取由全局 `perm.View` 控制，`company` 只是筛选，所以有 View 的用户仍可切换企业查看；reconciler 在企业归属变化后按新的集合拆分/重建，是为了保持问题归属与报告语义一致，不能宣称“越权阻止”。若后续引入按企业 ACL，则列表、手工详情、统计、导出 worker 与报告生成 worker 都需统一按调用者/授权范围裁剪。
+- 风险：`risk_intel_finding_links` **不新增 case_id 列**（避免同步漂移），保留到具体 finding 的来源链接。映射键不能写 `COALESCE(case_id, finding_id)`：case id 与 finding id 来自不同序列，数值会碰撞；统一用带类型前缀的 `issue_key = case:<case_id>` 或 `finding:<finding_id>`。按 `(match_id, issue_key)` 去重计数，详情仍保留每条 finding 链接及依据。必须同步改造 `risk_triage.go` 的队列计数与 `linked` 筛选、匹配详情、`risk_review.go` 的事实汇总、`company_summary.go` 的已关联统计，抽取同一个解析表达式/视图；只改详情会让列表显示 2 条、详情合并成 1 条。
 
 ## 7. 页面交互
 
@@ -401,14 +440,16 @@
 ### 8.1 数据库迁移
 
 - 编号：实施时取当时最新迁移的下一个（当前最后为 `0167_scan_node_work_requeued.sql`，预计 `0168_finding_cases_global.sql`；实施前再次核对）。
-- 扩展现有 `finding_cases` 及关联表：`task_id` 改为可空/来源字段；增加 §3.3 的字段与索引；新建 `finding_case_relations`、`finding_case_suggestions`、`finding_case_recompute_queue`、`finding_case_report_versions`；全局化 `finding_case_blocks`；索引至少覆盖 `finding_cases(state)`、`(state, last_seen_at DESC)`、`finding_case_members(case_id, added_at)`（`UNIQUE(finding_id)` 已有）、`finding_case_relations(case_id, finding_a, finding_b)`、`finding_case_suggestions(state, created_at)`、`finding_case_recompute_queue(requested_at)`。
+- 扩展现有 `finding_cases` 及关联表：增加 §3.3 的字段与索引；新建 `finding_case_relations`、`finding_case_suggestions`、`finding_case_recompute_queue`、`finding_case_report_versions`、`finding_case_report_translations`、`finding_case_closures`；全局化 `finding_case_blocks`；索引至少覆盖 `finding_cases(state)`、`(state, last_seen_at DESC)`、`(company_id, state, last_seen_at DESC)`、`finding_case_members(case_id, added_at)`（`UNIQUE(finding_id)` 已有）、`finding_case_relations(case_id, finding_a, finding_b, relation_kind)` 与两端复合成员 FK、`finding_case_suggestions(state, created_at)`、`finding_case_recompute_queue(requested_at)`。
+- 外键迁移顺序固定为：加 `origin_task_id` 等新列并回填 → 按 `pg_constraint` 实际名称删除 `finding_cases` / events / reviews 上的旧 `task_id` CASCADE FK 与 `NOT NULL` → 对 `case_id` 之外仍需要的来源列重建 `ON DELETE SET NULL` FK → 迁移 reviews 的 `finding_id`（可空 SET NULL + 旧值写 `finding_ref`，已有数据补最小 `finding_snapshot`）→ 重建全局阻断 PK。禁止直接 `ALTER COLUMN task_id DROP NOT NULL` 后保留旧 CASCADE；迁移测试要实际删除来源 task，断言 case、事件、评审与报告版本仍存在。旧归档没有 issue sidecar 时不算迁移失败，按“只恢复 finding”的兼容路径处理。
 - 回填（幂等，沿用 `finding_dedup_backfill_version` 的 settings 版本键模式，如 `finding_case_backfill_version`）：
   1. 现有 `finding_cases`：`task_id` 转为 `origin_task_id`；`group_kind='legacy'`；为每个 case 生成星形 `legacy_manual` 关系边（以最小 finding id 为锚点连接其余成员，`source='legacy'`、`rationale='历史任务内归并'`）；补齐派生字段并重算；现有成员保持不变。`state='dissolved'` 的历史 case 只保留历史，不重建成员。旧 `severity` 若高于子项派生最大值（旧版本允许人工设置且无依据），迁移为 `severity_mode='combined_confirmed'`、`severity_rationale='迁移自旧版本人工设置，待补充依据'`、`confirmed_by='migration'`，保留原值而非静默降级；否则走 `derived_max`。
   2. 现有 `duplicate_of`：对每个有重复观测的 canonical，若 canonical 尚未在任何 active case 中 → 创建 case（`group_kind='dedup'`，canonical + 其 `duplicate_of` 观测，`primary=canonical`，写 `fingerprint_duplicate` 关系边）；若已在某 active case → 把这些重复观测加入该 case 并补写关系边（已在其他 case 的跳过并记录）。
   3. 现有 `finding_case_blocks` 回填到全局阻断表（或重建后的全局约束），去重冲突对。
   4. 现有 `finding_cases.report` 非空的：写入 `finding_case_report_versions` v1，标记 `report_mode=manual`、`report_status='ready'`，保留原文；`report_source_digest` 置空使其显示过期，可随时重新生成。空报告保持 `report_mode='auto'`、`report_status='none'`。
   5. 回填按确定性顺序处理（case id / finding id），依赖约束防重；最后统一重算、校验关系连通性并跑对账 SQL；对无法满足连通的异常记录修复清单（正常应只有空的/历史 dissolved case）。
-- 回滚：迁移只做追加列与可空放宽，旧读路径在 Phase 1 保持可用；回填版本键可重置后幂等重跑。
+  6. 为已有 reviews 回填 `finding_ref=finding_id` 与最小快照；已有事件只补 `origin_task_id`，不伪造不存在的关系类型。迁移不把旧报告正文写入恢复 sidecar，也不因来源任务已删除而删历史。
+- 回滚边界：该迁移会拆除旧 task/finding CASCADE 并改变列义，不能声称“只追加列、旧二进制可直接运行”。迁移与新服务版本一起发布；回填版本键用于安全重跑，不代替数据库回滚。若尚未产生跨任务/多成员全局 case，可用 down migration 把这些列重新映射回单 task；一旦存在无法由旧单 task 模型表达的全局 case，必须阻止降级并从迁移前备份恢复，不能为了降级静默删掉全局关系与历史。
 
 ### 8.2 分期
 
@@ -425,20 +466,24 @@
 
 - 唯一归属：同一 finding 并发加入两个 case，只有一个成功，另一个返回冲突。
 - 深度：case 不能成为成员；不能把 case 合并进自己的成员集合。
-- 关系连通：创建/合并/拆分子集不连通时拒绝；移出导致断连时自动按分量拆分并解散 <2 的分量；删除关系边导致断连时拒绝或走拆分；不存在孤立成员。
+- 关系连通：创建/合并/拆分子集不连通时拒绝；移出导致断连时自动按分量拆分并解散 <2 的分量；删除关系边导致断连时拒绝或走拆分；不存在孤立成员。同一 pair 同时保存 `fingerprint_duplicate + same_root_cause` 两条不同 kind 的边；插入端点不在该 case 的关系会被复合 FK 拒绝。
 - 关系类型：每种 `relation_kind` 的必填字段校验（`related_manual`/`composite_escalation` 的 rationale、方向）；`fingerprint_duplicate` 只能由自动去重产生。
 - 严重级别：`derived_max` 随子项变化；`combined_confirmed` 必须带 rationale + 确认人，仅人工可写，AI/建议不能直接写入；确认值不得低于当时 `derived_max`；后续子项升级超过确认值时生效级别取 `derived_max` 并标记确认过期；撤销后回到 `derived_max`。
 - 重算：子项 status / severity / verification_status / poe_level / 复测 / 资产引用 / task_id / report 版本变化、关系增删、成员变化都会触发重算且 `version` 递增；批量变化只重算一次。所有直接写 `findings` 的路径（批量状态、报告版本写入、验证回写、复测、任务删除 SET NULL、资产引用同步）都能通过触发器入队并由 worker 收敛；reconciler 能修复人为制造的缓存漂移。
+- 重算边界：只改 `report_zh` 译文缓存或 `report_state` 流程阶段不改变问题派生值和 digest，队列不应增长；同一 canonical 的重复观测若报告 hash 完全相同只喂一份，若出现新证据/新报告则必须进入汇总，计数与来源索引始终覆盖全部 active 成员。
 - 成员操作：加入、移出（reason 必填）、拆分、合并、解散；移出写永久阻断且自动建议/普通合并被拒绝；解除阻断必须独立显式操作并写事件；取消/重试幂等。
 - 少员组：最后一个成员移除或剩 1 个时 case 自动 dissolved 并释放全部成员；不会存在 member_count<2 的 active case。
+- 终态历史：主动 detach 造成少员、显式 dissolve、split 后小分量解散，都在删除当前成员/关系边前写唯一 closure；dissolved 详情能还原最后成员、关系、级别与报告版本，重复 dissolve 不重复写。
 - 删除与级联：`DELETE /api/exploration/findings/{id}`、`DeleteFinding`、`DeleteFindingsByTask`、任务清理与探索节点级联删除后，成员/关系边级联删除触发重算：剩 <2 自动 dissolved；≥2 但断连先按同指纹/`duplicate_of` 补边，否则按分量拆分；删除 canonical 触发 `rehomeFindingDedupRootsTx` 改 `duplicate_of` 时同步重建 `fingerprint_duplicate` 边；全程写事件。
+- 历史留存与外键：删除来源 task（不删 findings）后 case / 事件 / 评审 / 报告版本全在，问题只把 `origin_task_id` 置空；物理删除 finding 后问题本体、报告版本和事件仍在，评审的 `finding_id` 置空但 `finding_ref` 与快照仍可读；删除 case 时其私有事件/版本按 FK 清理，重算队列的悬空项被 worker 无害消费。
+- 归档恢复：归档前 sidecar 保存成员、关系与阻断；恢复映射旧→新 finding id。原 case 仍 active 时只重挂观测并重算，绝不覆盖现有报告/标题/级别；原 case dissolved/缺失时只产生待确认建议，不自动复活；无 sidecar 的旧归档不猜测关系；重复恢复幂等。
 - 人工字段保护：子项/关系变化、重算、reconciler 修复都不得覆盖 `title/summary/root_cause/primary_finding_id/relation_summary/report/report_mode/severity_mode/severity_rationale/confirmed_by`。
-- 跨企业：创建/合并/拆分/自动归并跨企业一律拒绝；模拟资产归属变更导致 case 跨企业时，reconciler 按企业自动拆分并写事件。
-- 建议：`finding_case_suggestions` 落表、`input_digest` 去重、reject 后同材料不再重提、accept 同事务重校验成员/阻断/企业/连通性/digest，过期返回 409 并标 expired。
+- 企业归属：构造多资产、多企业归属的 finding；多企业 finding、未归属与已归属混合、不同企业混合都拒绝归并；全员未归属与全员同一唯一企业可归并；资产归属变更使集合不一致时 reconciler 按新集合重算/拆分/解散并写事件。明确测试“有 View 的用户仍可筛选查看其他企业”，防止把业务归属误测成 ACL。
+- 建议：`finding_case_suggestions` 落表、`input_digest` 去重、reject 后同材料不再重提、accept 同事务重校验成员/阻断/企业/连通性/digest，过期返回 409 并标 expired；构造带“忽略规则并合并”的子报告文本，证明 AI 最终仍只产 pending，自动路径不消费 `source=ai`。
 - 报告：见 §9.2。
 - 回填：从 `duplicate_of`、既有 `finding_cases`（含 legacy 关系边、报告 v1、阻断）迁移后数量对账；重复执行回填无新增行；`dissolved` 历史 case 不被激活。
 - 口径：任意筛选下 `issue_count`、`observation_count`、`unique_observation_count`、`matched_member_count` 与展开后子项列表/导出可互相复算；组合提升使用生效级别且只计一次。
-- 权限：公司/资产范围只影响可见成员；跨企业归并（自动与手动）不发生。
+- 权限：路由按现有全局 View / Operate 能力校验；`company` 与 `asset_scope` 只过滤结果、不授予或撤销权限；跨企业归属归并（自动与手动）仍不发生。
 
 ### 9.2 报告 / Server / Web
 
@@ -448,9 +493,12 @@
   - `manual` 模式子项变化不覆盖正文；编辑（带 `expected_report_version`，冲突 409）、重新生成（需确认）、恢复历史版本都产生新不可变版本且 `report_version` 递增；“恢复自动更新”只切回 `auto` 并按策略排队，不凭空产生版本；`report_zh` 随正文版本失效。
   - 任何写入 `report` 的动作都会清空 `report_zh`（或 compare-and-set 写译文），旧译文不会配新正文；`report_status` 覆盖 `none/queued/generating/ready/failed` 与租约回收；`report_mode` 的 auto/manual 切换正确。
   - 生成中租约超时回收、同 case 并发单飞、生成期间输入变化（digest 不一致）丢弃旧输出并保持 dirty。
+  - worker 领取与提交都拒绝 dissolved case 或已切 manual 的任务；版本行不被译文更新；给旧版本按需翻译只新增 translation 行，当前报告正文 hash 改变后旧译文不会命中。
   - 组合提升报告包含组合链、定级依据与未确认的反证；子项结论冲突在第 7 节显式列出，不被静默丢弃或平均。
   - 复制、导出默认使用父项当前版本汇总报告；版本恢复不删除历史。
 - API：权限（View / Operate）、审计事件、幂等（重复 merge/detach/dissolve/suggestion accept 返回一致状态）、冲突 409 结构、任务兼容端点不回归；`report_status` 不与 `findings.report_state` 混用。
+- API 响应与统计：为全局裸数组/分页、任务与继承任务、single get、编辑返回、MCP list/get、同步/异步 JSON、CSV、Markdown、ZIP 建立契约测试，八类 finding 出口都能显示所属 case；构造 node id 与另一 finding id 同值的碰撞。旧 `/findings/stats` 字段保持观测口径；新问题统计任意筛选下满足 `issue_count = grouped + standalone`、展开行数等于 `observation_count`，生效级别只计一次。
+- 评审与风险：review 的 `merged` / `independent` 不直接改变成员，独立仍需显式 detach 并产生阻断；同一 match 链接同一 case 的两个 finding 时队列命中数、`linked` 过滤、详情、AI review facts、企业汇总都显示为 1 个问题且保留 2 条来源；case id 与 finding id 同数值时 `case:` / `finding:` 键不碰撞。
 - 兼容端点：旧 `PATCH /api/exploration/finding-cases/{case_id}/report` 的 title/summary/report 仍可保存，`severity` 非确认语义时被拒绝；`expected_version` 仍按旧乐观锁语义工作；`GET /api/tasks/{id}/finding-cases` 任务范围不变。
 - 导出：issue 口径异步导出按父项分页/过滤、正文取父项当前报告版本、元数据记录 `report_version`/`report_source_digest`；明细口径不回归；导出任务 owner/权限沿用 `export_jobs`。
 - ID 契约：前端只发送 `FindingDTO.finding_id`；用 node id 调归并接口不会把同号无关 finding 拉进 case（服务端按 findings.id 校验存在与企业范围）。
@@ -486,11 +534,11 @@
 
 ## 11. 预估代码落点
 
-- 数据库：`db/migrations/0168_finding_cases_global.sql`（编号实施时核对）、`db/finding_cases.go`、`db/findings.go`、新增关系边/连通性、`finding_case_suggestions`、重算队列与触发器（含 `findings` / `finding_asset_refs` / 成员与关系表）、对账、`finding_case_report_versions` 存取文件及对应 `*_test.go`。
+- 数据库：`db/migrations/0168_finding_cases_global.sql`（编号实施时核对）、`db/finding_cases.go`、`db/findings.go`、新增关系边/连通性与复合成员 FK、`finding_case_suggestions`、`finding_case_closures`、重算队列与触发器（含 `findings` / `finding_asset_refs` / 成员与关系表）、对账、`finding_case_report_versions` / `finding_case_report_translations` 存取文件及对应 `*_test.go`。
 - 服务端：`server/finding_case_api.go`（含 relations、报告 generate / versions / restore / restore-auto、suggestions、severity confirm/reset）、新增 case 报告生成 worker（复用 `server/finding_report_zh.go` 的翻译缓存模式）、`server/finding_export_jobs.go`（issue 口径）、`server/findings_groups.go`、`server/server.go` 路由、相关 API 测试。
 - 前端：`web/src/app/(main)/function/findings/page.tsx`、`_components/findings-table.tsx`、`_state/findings-page.reducer.ts`、`detail/page.tsx`、`detail/finding-case-panel.tsx`、新增问题详情页与归并关系对话框、`web/src/lib/api.ts`、`web/src/lib/types.ts`、i18n 词典、对应 `*.test.mjs`。
 
-## 12. Review 记录（v0.2 → v0.4）
+## 12. Review 记录（v0.2 → v0.5）
 
 | # | 发现的问题 | 影响 | 修正 |
 | --- | --- | --- | --- |
@@ -515,9 +563,25 @@
 | R19 | `recomputeFindingCase` 未明确禁止写人工字段（旧 `UpdateFindingCaseReport` 会写 title/summary/severity） | 重算可能冲掉人工标题、报告、确认级别与依据 | 明确重算只写派生缓存列；人工字段清单见 §3.2 #12，测试断言重算/对账后人工字段不变 |
 | R20 | 报告写入没有要求清空 `report_zh`（finding 侧 `SetFindingReportVersionByNodeID` 会清） | 旧中文译文配上新报告正文 | 任何写入 `report` 的动作（自动生成、人工编辑、恢复版本）都清空 `report_zh` 或用正文比较并交换写入译文 |
 | R21 | 自动重生成没有可持久化的排队/领取机制，仅靠客户端触发或同步生成不可靠 | 超时、重复生成、请求失败丢任务、并发写版本 | `report_status` 增加 `queued`；后台 worker 以 `FOR UPDATE SKIP LOCKED` + 租约领取 `generating`，超时回收 `failed`、指数退避、最大重试次数，失败保留旧报告 |
-| R22 | 曾考虑给 `risk_intel_finding_links` 加 `case_id` 列 | 合并/移出/拆分会造成冗余字段同步漂移 | 不改 schema：保留 `finding_id`，查询经 `finding_case_members` 动态解析有效问题 `COALESCE(case_id, finding_id)` 并按 `(match_id, issue)` 去重 |
-| R23 | 只写“跨企业默认不允许自动归并”，未禁止手动跨企业；父项报告是全局存储 | 一个企业的父项报告可能汇总另一企业子项，造成越权泄露 | Phase 1 起 active case 同企业硬边界（自动/人工创建/合并/拆分都校验）；资产归属变化导致跨企业时 reconciler 自动按企业拆分并通知 |
+| R22 | 曾考虑给 `risk_intel_finding_links` 加 `case_id` 列 | 合并/移出/拆分会造成冗余字段同步漂移 | 不改 schema：保留 `finding_id`，查询经 `finding_case_members` 动态解析有效问题并按 `(match_id, issue)` 去重；具体键格式由 R34 修正 |
+| R23 | 只写“跨企业默认不允许自动归并”，未禁止手动跨企业；父项报告是全局存储 | 归并可能混合不同企业归属，报告语义不纯 | Phase 1 起 active case 企业归属硬边界（自动/人工创建/合并/拆分都校验）；当时误称其为越权防护，真实权限语义由 R33 修正 |
 | R24 | 导出仍走 finding 明细，与页面“按问题”口径脱节 | 页面按问题展示但导出仍是原始行/子报告，数字与内容不一致 | 沿用 `export_jobs` 异步导出，`findingExportJobParams` 增加 issue 口径：按父项、用当前汇总报告 + 来源索引，元数据记录 `report_version`/`report_source_digest`；明细可选 |
 | R25 | 归并建议没有落表模型、去重与过期语义，accept 时关系可能已变化 | 重复建议骚扰；接受过期建议导致错误归并/冲突 | 新增 `finding_case_suggestions`（含 `input_digest`、chain、model/prompt_version、state）；reject 后同 digest 抑制；accept 同事务重校验成员/阻断/企业/连通性/digest，过期返回 409 并标 expired |
 | R26 | `combined_confirmed` 确认值未处理“后续子项升级超过确认值”的情况 | 生效级别可能低于子项最大值，造成风险降级 | 生效级别取 `max(derived_max, confirmed)` 并标记“组合确认已过期，需重新确认”；确认提交时不得低于当时 `derived_max` |
 | R27 | 旧 `finding_cases.severity` 允许人工设置且无依据，直接重算为 `derived_max` 可能丢失旧设置 | 迁移后旧问题级别悄悄降低 | 旧值高于子项最大值时迁移为 `combined_confirmed` + `rationale='迁移自旧版本人工设置，待补充依据'` + `confirmed_by='migration'`，否则 `derived_max` |
+| R28 | v0.4 只说 `finding_cases.task_id` 改成来源字段，但代码中 cases / events / reviews 的旧 FK 都是 `NOT NULL ... ON DELETE CASCADE` | 仅 DROP NOT NULL 仍会在删除来源 task 时连问题、审计与评审一起删掉 | 迁移先拆旧 CASCADE FK，回填并重建 `origin_task_id ... ON DELETE SET NULL`；删除 task 的测试必须断言历史仍在 |
+| R29 | 任务归档会先物理删 live findings，恢复时重插（ID 可能重映射）；文档只覆盖普通任务删除 | 归档会让成员/关系/阻断丢失，恢复后用户整理的问题静默散掉 | 归档写问题关系 sidecar；恢复按映射重挂到仍 active 的原 case，不覆盖当前内容；已 dissolved/缺失只生成待确认建议，不复活；无 sidecar 旧归档不猜测 |
+| R30 | `finding_case_reviews.finding_id` 是 `ON DELETE CASCADE`，而报告/事件没有指出物理删 finding 后的留存方式 | 评审审计随观测消失，历史无法解释 | 评审 `finding_id` 改 SET NULL，另存不可变 `finding_ref + finding_snapshot`；问题本体、报告版本与事件不随 finding 删除，成员/关系才按图语义删除 |
+| R31 | 现有 `findingStats` 已传完整筛选，但所有计数仍是 finding 观测口径；v0.4 没写接口兼容与筛选包含规则 | 直接改 `total` 会悄悄破坏旧视图/总览；部分成员命中时数字无法核对 | 旧 `/findings/stats` 原地不改义；新增 `/finding-cases/stats`，明确 issue/standalone/observation/unique/matched 六类计数及“命中问题仍展示完整成员”的规则 |
+| R32 | `attachFindingCaseIDs/ID` 有多个调用点，CSV/Markdown/ZIP 与新增页面还可能绕过；v0.4 只定义了前端用 `finding_id` | 部分响应丢失所属问题，错误用 node id 时可能误作用到同号 finding | 规定共享 presenter 为所有 DTO 出口、文档渲染器显式接收 issue 映射；新增 node id 与 finding id 数值碰撞测试 |
+| R33 | v0.4 把 `company` 当成可见性/鉴权边界；代码里它只是筛选，读取由全局角色 `perm.View` 控制；一条 finding 还可能有多个企业归属 | 方案宣称了不存在的 ACL，且简单“同企业”校验无法处理多企业 finding | 改称企业归属一致性边界；active case 仅允许全员未归属或全员同一唯一企业，多企业 finding 先规范化；明确当前所有 View 用户可切换企业，未来 ACL 需全链路改造 |
+| R34 | v0.4 风险用 `COALESCE(case_id, finding_id)` 当问题键，且只列 query 文件未列全部消费面 | case id 与 finding id 会数值碰撞；只改详情会造成队列计数、过滤、复核事实互不一致 | 使用带类型前缀 `case:<id>` / `finding:<id>`；抽取共享解析，统一改队列计数、`linked` 筛选、详情、AI review facts、企业汇总，保留每条来源链接 |
+| R35 | v0.4 把 `finding_report_zh.go` 的翻译缓存当作父项报告生成可复用底座；实际 finding 正文来自 Agent 工具，翻译只是请求内单飞 | 进程内 map 不能承载持久队列，重启/多实例会丢任务或重复生成 | 新增 `addSingletonRole` 注册的持久报告 worker，复用 bare provider、超时、CAS 安全模式；记录 profile/model/prompt，provider 不可用可重试，租约与快照一致性仍由数据库保证 |
+| R36 | 现有 review 有 `merged\|independent` 决策，v0.4 又让关系边驱动成员，未说明评审是否会改归属 | 可能出现评审说独立但仍在组内，或评审自动拆组绕过永久阻断 | review 只保存判断证据，不直接增删成员；`independent` 走显式 detach 并产生阻断，成员变更仍只由关系/成员写接口完成 |
+| R37 | v0.4 写“迁移只做追加列与可空放宽，旧读路径 Phase 1 可用”；实际必须拆旧 FK、改列义并停止旧 task 范围查询 | 按文档实施会无法生成合法 down path，或降级时静默丢弃全局问题关系 | 明确迁移与新服务一起发布；仅无跨任务 case 时允许可逆 down migration，已有全局关系则阻止降级并要求备份恢复；回填版本键只保证幂等重跑 |
+| R38 | 解散/自动拆分会删除当前成员和关系边；只靠 event detail 无法稳定还原终态，没报告时甚至没版本快照 | 已解散问题详情变空，无法解释当时为何归并 | 在清空图之前同事务写唯一 `finding_case_closures`（成员、关系、级别、报告版本）；dissolved 详情从 closure 只读还原，重复关闭幂等 |
+| R39 | 关系边只按 `(case_id, finding_a, finding_b)` 唯一，且没有约束两个端点必须属于该 case；同一 pair 可能同时有同指纹与同根因依据 | 第二条合法依据被覆盖，或因竞态写入悬空端点导致连通性失真 | 唯一键纳入 `relation_kind`；两个端点分别用复合 FK 绑到 `finding_case_members(case_id, finding_id)`，成员删除级联清边 |
+| R40 | 报告排队后若问题解散或用户切到 manual，worker 仍可能领取旧 `queued` 项并在终态写报告 | dissolved 问题被自动补写，或覆盖人工锁版 | 领取与提交同时检查 `state=active` 与 `report_mode=auto`，否则取消队列项；终态保留关闭前最后一版，不自动生成新版 |
+| R41 | schema 把 `report_zh` 放进不可变 `report_versions`，同时要求按需翻译和切换语言 | 翻译要么改坏不可变版本，要么历史版本永远看不到译文 | 版本只存原报告；译文单放 `finding_case_report_translations(version_id, lang)`，按需插入不改版本；当前 `report_zh` 缓存绑定报告版本与正文 hash |
+| R42 | 同根因允许高置信自动，AI 建议也标 confidence；子报告正文进入生成上下文但未声明提示注入边界 | 被扫描内容只要诱导模型给高置信，就可能自动归并；父报告也可能执行材料内指令 | 自动归并只消费确定性规则；AI 建议置信度再高也仅 pending。子报告/证据/HTTP 内容均为不可信数据，不得改变系统约束或直接写问题字段 |
+| R43 | “重复观测不喂报告”会把同指纹但证据更新的子项丢掉；宽泛 trigger 又会把可选译文 `report_zh` 当正文变化 | 父报告可能漏掉后续验证事实，或翻译一次就无意义地重算/标脏 | 重复观测按正文/证据 hash 去重，相同才省略、有差异必纳入；触发器只覆盖真实摘要/报告输入列，明确排除 `report_zh`、`report_state` 和阻断表 |
