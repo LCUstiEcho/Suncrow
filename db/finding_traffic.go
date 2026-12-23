@@ -428,7 +428,10 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 	// The severity comes from the model as free text. Store the canonical level
 	// ("High" -> "high"): the severity counters and the min_severity filter of
 	// the notification channels compare it exactly.
-	in.Severity = strings.ToLower(strings.TrimSpace(in.Severity))
+	in.Severity = NormalizeFindingSeverity(in.Severity)
+	if !ValidSeverity(in.Severity) {
+		return nil, fmt.Errorf("%w: %q", ErrFindingSeverityInvalid, in.Severity)
+	}
 	nodePayload := map[string]any{
 		"vulnclass": in.VulnClass,
 		"name":      in.Name,

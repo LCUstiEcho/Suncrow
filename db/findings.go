@@ -181,6 +181,10 @@ func FindingFingerprint(in RecordFindingInput) string {
 // The returned id is always the row just inserted; duplicateOf is the canonical
 // id when this was a duplicate.
 func insertFindingRow(q findingQuerier, in findingInsert) (id int64, duplicateOf int64, err error) {
+	in.severity = NormalizeFindingSeverity(in.severity)
+	if !ValidSeverity(in.severity) {
+		return 0, 0, fmt.Errorf("%w: %q", ErrFindingSeverityInvalid, in.severity)
+	}
 	var taskID, nodeID int64
 	if in.taskID != nil {
 		taskID = *in.taskID
@@ -1638,6 +1642,10 @@ func (d *DB) setFindingCol(id int64, col, jsonKey, val string) (int64, error) {
 // SetFindingSeverity updates one finding's severity (+ node payload sync). Returns
 // rows affected (0 when no finding has that id).
 func (d *DB) SetFindingSeverity(id int64, severity string) (int64, error) {
+	severity = NormalizeFindingSeverity(severity)
+	if !ValidSeverity(severity) {
+		return 0, fmt.Errorf("%w: %q", ErrFindingSeverityInvalid, severity)
+	}
 	return d.setFindingCol(id, "severity", "severity", severity)
 }
 

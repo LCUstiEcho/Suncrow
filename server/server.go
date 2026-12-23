@@ -3632,6 +3632,7 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		Severity    *string `json:"severity"`
 		Name        *string `json:"name"`
 		VulnClass   *string `json:"vulnclass"`
+		Reason      *string `json:"reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
@@ -3640,6 +3641,14 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	if body.Status == nil && body.ReportState == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil {
 		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/report_state")
 		return
+	}
+	if body.Severity != nil {
+		normalized := db.NormalizeFindingSeverity(*body.Severity)
+		body.Severity = &normalized
+		if !db.ValidSeverity(normalized) {
+			writeErr(w, 400, "bad severity: "+*body.Severity)
+			return
+		}
 	}
 	if body.Status != nil {
 		if !db.ValidFindingStatus(*body.Status) {
@@ -3681,16 +3690,37 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Severity != nil {
-		if !db.ValidSeverity(*body.Severity) {
-			writeErr(w, 400, "bad severity: "+*body.Severity)
-			return
+		actorType, actorID := "system", "system"
+		var actorUserID *int64
+		if p := s.requestPrincipal(r); p != nil && p.User != nil {
+			actorType = "user"
+			actorID = p.User.Username
+			if p.User.ID > 0 {
+				uid := p.User.ID
+				actorUserID = &uid
+			}
 		}
-		n, err := s.m.pg.SetFindingSeverity(id, *body.Severity)
+		reason := "manual edit on findings page"
+		if body.Reason != nil && strings.TrimSpace(*body.Reason) != "" {
+			reason = strings.TrimSpace(*body.Reason)
+		}
+		res, err := s.m.pg.ChangeFindingSeverity(r.Context(), db.FindingSeverityChange{
+			FindingID:   id,
+			Severity:    *body.Severity,
+			ActorType:   actorType,
+			ActorID:     actorID,
+			ActorUserID: actorUserID,
+			Reason:      reason,
+		})
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			if errors.Is(err, db.ErrFindingSeverityInvalid) {
+				writeErr(w, 400, err.Error())
+			} else {
+				writeErr(w, 500, err.Error())
+			}
 			return
 		}
-		if n == 0 {
+		if !res.Found {
 			writeErr(w, 404, "finding not found")
 			return
 		}
