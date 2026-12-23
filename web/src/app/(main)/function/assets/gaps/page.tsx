@@ -5,7 +5,6 @@ import * as React from "react";
 import Link from "next/link";
 
 import {
-  ArrowLeftIcon,
   ArrowUpRightIcon,
   CheckCircle2Icon,
   Clock3Icon,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackLink } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
@@ -273,16 +273,12 @@ export default function AssetCollectionGapsPage() {
         description={t("What is missing, why it is missing, and the next collection action.")}
         actions={
           <>
-            <Button variant="outline" size="sm" asChild>
-              <Link
-                href={
-                  ownerScope ? `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}` : "/function/assets"
-                }
-              >
-                <ArrowLeftIcon className="size-4" />
-                {t("Back to assets")}
-              </Link>
-            </Button>
+            <BackLink
+              fallback={
+                ownerScope ? `/function/assets?owner_scope=${encodeURIComponent(ownerScope)}` : "/function/assets"
+              }
+              label={t("Back to assets")}
+            />
             <Button size="sm" onClick={() => void refreshGaps()} disabled={refreshing}>
               <RefreshCwIcon className={cn("size-4", refreshing && "animate-spin")} />
               {t("Recalculate")}

@@ -330,7 +330,7 @@ export default function ScanJobDetailPage() {
     return (
       <div>
         <p className="text-muted-foreground text-sm">{t("Scan job not found.")}</p>
-        <BackLink fallback="/scan/jobs" label={t("Back to scan jobs")} className="mt-3 text-sm" />
+        <BackLink fallback="/scan/jobs" label={t("Back to scan jobs")} className="mt-3" />
       </div>
     );
   }

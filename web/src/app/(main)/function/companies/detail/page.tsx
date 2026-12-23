@@ -318,7 +318,7 @@ export default function CompanyDetailPage() {
   if (!company) {
     return (
       <div className="space-y-4">
-        <BackLink fallback="/function/companies" label={t("Back to companies")} className="px-2 py-1" />
+        <BackLink fallback="/function/companies" label={t("Back to companies")} />
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center text-muted-foreground text-sm">
             <BuildingIcon className="size-6 opacity-50" />
@@ -347,7 +347,7 @@ export default function CompanyDetailPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <BackLink fallback="/function/companies" label={t("Back to companies")} className="px-2 py-1" />
+        <BackLink fallback="/function/companies" label={t("Back to companies")} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {plane === "external" && (
             <Button variant="outline" size="sm" asChild>

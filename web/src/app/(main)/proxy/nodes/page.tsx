@@ -4,7 +4,6 @@ import * as React from "react";
 
 import {
   ActivityIcon,
-  ArrowLeftIcon,
   BadgeCheckIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -26,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackButton } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
 import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
@@ -1635,18 +1635,13 @@ function EnrollmentDialog({
       body = (
         <div className="space-y-3 py-1">
           <div className="flex items-center justify-between gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2 h-7 gap-1.5 px-2 text-muted-foreground text-xs"
+            <BackButton
+              label={t("Back to one-click install")}
               onClick={() => {
                 setView("quick");
                 setCopied(null);
               }}
-            >
-              <ArrowLeftIcon className="size-3.5" />
-              {t("Back to one-click install")}
-            </Button>
+            />
             {canChooseWindows ? (
               <Tabs
                 value={platform}

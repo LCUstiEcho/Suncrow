@@ -382,7 +382,7 @@ function TaskDetailInner() {
         <p className="text-muted-foreground">
           {loaded ? t("Task {id} was deleted, archived, or does not exist", { id }) : t("Loading…")}
         </p>
-        {loaded && <BackLink fallback="/function/tasks" label={t("Back to task list")} className="text-sm" />}
+        {loaded && <BackLink fallback="/function/tasks" label={t("Back to task list")} />}
       </div>
     );
   }
@@ -440,7 +440,7 @@ function TaskDetailInner() {
       <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-[18rem] flex-1 items-center gap-1.5">
-            <BackLink compact fallback="/function/tasks" label={t("Tasks")} />
+            <BackLink compact fallback="/function/tasks" label={t("Back to task list")} />
             <Separator
               orientation="vertical"
               className="mx-1 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"

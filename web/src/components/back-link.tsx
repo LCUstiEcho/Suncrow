@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { ArrowLeftIcon } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
@@ -15,6 +16,19 @@ export function safeReturnTo(raw: string): string | null {
   const value = raw.trim();
   if (!value.startsWith("/") || value.startsWith("//")) return null;
   return value;
+}
+
+const backIconMotion = "transition-transform group-hover/button:-translate-x-0.5";
+
+// BackButton is the click-handler counterpart of BackLink for back actions
+// that stay on the same route (wizard steps, dialog views).
+export function BackButton({ label, onClick, className }: { label?: string; onClick: () => void; className?: string }) {
+  return (
+    <Button type="button" variant="outline" size="sm" className={className} onClick={onClick}>
+      <ArrowLeftIcon className={backIconMotion} data-icon="inline-start" aria-hidden="true" />
+      {label ?? t("Back")}
+    </Button>
+  );
 }
 
 // BackLink is the single back affordance for detail pages. It prefers the
@@ -35,18 +49,16 @@ export function BackLink({
   const href = safeReturnTo(returnTo) ?? fallback;
   const text = label ?? t("Back");
   const link = (
-    <Link
-      href={href}
-      aria-label={compact ? text : undefined}
-      className={cn(
-        "inline-flex shrink-0 items-center text-muted-foreground text-xs transition-colors hover:text-foreground",
-        compact ? "size-7 justify-center rounded-md hover:bg-muted" : "gap-1.5 rounded-md",
-        className,
-      )}
-    >
-      <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
-      {!compact && <span>{text}</span>}
-    </Link>
+    <Button variant="outline" size={compact ? "icon-sm" : "sm"} asChild className={className}>
+      <Link href={href} aria-label={compact ? text : undefined}>
+        <ArrowLeftIcon
+          className={compact ? cn("size-4", backIconMotion) : backIconMotion}
+          data-icon={compact ? undefined : "inline-start"}
+          aria-hidden="true"
+        />
+        {!compact && <span>{text}</span>}
+      </Link>
+    </Button>
   );
   if (!compact) return link;
   return (

@@ -259,7 +259,7 @@ function FindingDetailInner() {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
         <p className="text-muted-foreground">{loaded ? t("Finding {id} not found", { id }) : t("Loading…")}</p>
-        {loaded && <BackLink fallback={backHref} label={t("Back to findings")} className="text-sm" />}
+        {loaded && <BackLink fallback={backHref} label={t("Back to findings")} />}
       </div>
     );
   }
@@ -307,7 +307,7 @@ function FindingDetailInner() {
       {/* Finding-specific context and controls */}
       <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
         <div className="flex min-w-0 items-center gap-1.5">
-          <BackLink compact fallback={backHref} label={t("Findings")} />
+          <BackLink compact fallback={backHref} label={t("Back to findings")} />
           <Separator
             orientation="vertical"
             className="mx-1 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"

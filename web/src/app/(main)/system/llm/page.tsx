@@ -3,7 +3,6 @@
 import * as React from "react";
 
 import {
-  ArrowLeftIcon,
   BellRingIcon,
   ChevronDownIcon,
   CircleAlertIcon,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { BackButton } from "@/components/back-link";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -1099,9 +1099,7 @@ function ProfileDialog({
                 <>
                   {canQuickSetup && (
                     <div className="flex justify-end">
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced(false)}>
-                        <ArrowLeftIcon /> {t("Back")}
-                      </Button>
+                      <BackButton onClick={() => setShowAdvanced(false)} />
                     </div>
                   )}
                   <div className="grid gap-4 sm:grid-cols-2">
