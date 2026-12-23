@@ -2263,6 +2263,7 @@
   "Skill created": "Đã tạo Skill",
   "Skill deleted: {name}": "Đã xóa skill: {name}",
   "Skill installed: {name} ({count} files)": "Đã cài skill: {name} ({count} tệp)",
+  "Skill library": "Thư viện skill",
   "Skill library · agentskills.io spec · visibility granted per agent": "Thư viện skill · đặc tả agentskills.io · quyền hiển thị cấp theo agent",
   "Skill library overview": "Tổng quan thư viện skill",
   "Skills agents invoke by name that do not exist in the library. Sorted by invocation count.": "Các skill agent gọi theo tên nhưng không tồn tại trong thư viện. Sắp xếp theo số lần gọi.",

@@ -2263,6 +2263,7 @@
   "Skill created": "Skill créée",
   "Skill deleted: {name}": "Skill supprimée : {name}",
   "Skill installed: {name} ({count} files)": "Skill installée : {name} ({count} fichiers)",
+  "Skill library": "Bibliothèque de skills",
   "Skill library · agentskills.io spec · visibility granted per agent": "Bibliothèque de skills · spécification agentskills.io · visibilité accordée par agent",
   "Skill library overview": "Vue d'ensemble de la bibliothèque de skills",
   "Skills agents invoke by name that do not exist in the library. Sorted by invocation count.": "Skills invoquées par nom par les agents mais absentes de la bibliothèque. Triées par nombre d'invocations.",

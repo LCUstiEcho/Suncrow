@@ -7,16 +7,23 @@ import {
   AlertTriangleIcon,
   ArchiveIcon,
   BookOpenIcon,
+  ChartColumnIcon,
   ChevronRightIcon,
+  ClockIcon,
+  EyeIcon,
   FilePlusIcon,
   FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  HistoryIcon,
+  LayersIcon,
+  PlugIcon,
   PlusIcon,
   SearchIcon,
   Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -34,6 +41,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -126,6 +134,33 @@ function sortNodes(nodes: TreeNode[]): void {
 }
 
 // ── Overview (empty-state) ──────────────────────────────────────────────────
+// CheckOption is a full-row checkbox tile: the whole rounded label is clickable
+// and the checked state is tinted so selected agents/MCPs read at a glance.
+function CheckOption({
+  id,
+  checked,
+  onCheckedChange,
+  children,
+}: {
+  id: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      className={cn(
+        "group/option flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors",
+        checked ? "border-primary/40 bg-primary/5" : "border-border/70 hover:bg-muted/50",
+      )}
+    >
+      <Checkbox id={id} checked={checked} onCheckedChange={(on) => onCheckedChange(on === true)} />
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+    </label>
+  );
+}
+
 // Shown when nothing is selected: a library-wide snapshot from data already loaded
 // (the skill list carries per-skill usage; missing is fetched alongside). No extra
 // requests — this is pure aggregation over props.
@@ -161,11 +196,14 @@ function SkillsOverview({
 
   if (skills.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-muted-foreground">
-          {t('No skills yet — click "Create" or "Upload archive" on the left to get started')}
-        </p>
-      </div>
+      <Card className="border-dashed">
+        <CardContent className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+          <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
+            <BookOpenIcon className="size-4" />
+          </span>
+          <p className="text-muted-foreground text-sm">{t('No skills yet — click "Create" to get started')}</p>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -206,8 +244,8 @@ function SkillsOverview({
   ];
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6">
-      <div>
+    <>
+      <div className="space-y-1">
         <h2 className="text-base font-semibold">{t("Skill library overview")}</h2>
         <p className="text-muted-foreground text-sm">
           {t(
@@ -217,92 +255,125 @@ function SkillsOverview({
       </div>
 
       {/* stat cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 @2xl/skills:grid-cols-4">
         {stats.map((s) => (
           <StatCard key={s.label} label={s.label} value={s.value} hint={s.hint} tone={s.tone} icon={s.icon} />
         ))}
       </div>
 
       {agg.totalCalls === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-12 text-center">
-          <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
-            <ActivityIcon className="size-4" />
-          </span>
-          <div className="space-y-1">
-            <p className="text-sm font-medium">{t("No skill call records yet.")}</p>
-            <p className="text-muted-foreground max-w-sm text-xs">
-              {t("Calls appear here once an agent loads a skill.")}
-            </p>
-          </div>
-        </div>
+        <Card className="border-dashed">
+          <CardContent className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+            <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
+              <ActivityIcon className="size-4" />
+            </span>
+            <div className="space-y-1">
+              <p className="text-sm font-medium">{t("No skill call records yet.")}</p>
+              <p className="text-muted-foreground max-w-sm text-xs">
+                {t("Calls appear here once an agent loads a skill.")}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
       ) : (
         <>
-          {/* call ranking */}
-          <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t("Call ranking")}</Label>
-            <div className="space-y-1.5">
-              {agg.ranked.slice(0, 8).map((s) => (
-                <button
-                  key={s.name}
-                  type="button"
-                  onClick={() => onSelect(s.name)}
-                  className="group flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted"
-                >
-                  <span className="w-40 shrink-0 truncate font-mono text-xs" title={s.name}>
-                    {s.name}
-                  </span>
-                  <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                    <span
-                      className="absolute inset-y-0 left-0 rounded-full bg-primary/70"
-                      style={{ width: `${agg.topCalls > 0 ? (s.calls / agg.topCalls) * 100 : 0}%` }}
-                    />
-                  </span>
-                  <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                    {t("{count} calls", { count: s.calls })}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-6 sm:grid-cols-2">
-            {/* recent calls */}
-            <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">{t("Recent calls")}</Label>
-              <div className="space-y-1">
-                {agg.recent.map((s) => (
+          <div className="grid gap-4 @4xl/skills:grid-cols-2">
+            {/* call ranking */}
+            <Card className="flex flex-col">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ChartColumnIcon className="text-muted-foreground size-4" />
+                  {t("Call ranking")}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-0.5">
+                {agg.ranked.slice(0, 8).map((s) => (
                   <button
                     key={s.name}
                     type="button"
                     onClick={() => onSelect(s.name)}
-                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-muted"
+                    className="group hover:bg-muted/60 flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors"
                   >
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>
+                    <span className="w-40 shrink-0 truncate font-mono text-xs font-medium" title={s.name}>
                       {s.name}
                     </span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                      {formatShortDateTime(s.last_used, { seconds: false, empty: t("Never called") })}
+                    <span className="bg-muted relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full">
+                      <span
+                        className="bg-primary/70 group-hover:bg-primary absolute inset-y-0 left-0 rounded-full transition-colors"
+                        style={{ width: `${agg.topCalls > 0 ? (s.calls / agg.topCalls) * 100 : 0}%` }}
+                      />
+                    </span>
+                    <span className="text-muted-foreground w-20 shrink-0 text-right text-xs tabular-nums">
+                      {t("{count} calls", { count: s.calls })}
                     </span>
                   </button>
                 ))}
-              </div>
-            </div>
+              </CardContent>
+            </Card>
 
-            {/* unused (candidates for cleanup / exposure) */}
-            <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">
+            {/* recent calls */}
+            <Card className="flex flex-col">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <HistoryIcon className="text-muted-foreground size-4" />
+                  {t("Recent calls")}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-0.5">
+                {agg.recent.length === 0 ? (
+                  <p className="text-muted-foreground px-2 py-1.5 text-sm">
+                    {t("Calls appear here once an agent loads a skill.")}
+                  </p>
+                ) : (
+                  agg.recent.map((s) => (
+                    <button
+                      key={s.name}
+                      type="button"
+                      onClick={() => onSelect(s.name)}
+                      className="group hover:bg-muted/60 flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium" title={s.name}>
+                        {s.name}
+                      </span>
+                      <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
+                        {formatShortDateTime(s.last_used, { seconds: false, empty: t("Never called") })}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* unused (candidates for cleanup / exposure) */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ArchiveIcon className="text-muted-foreground size-4" />
                 {t("Unused skills")}
-                {agg.neverUsed.length > 0 && <span className="ml-1 font-normal"> ({agg.neverUsed.length})</span>}
-              </Label>
+                {agg.neverUsed.length > 0 && (
+                  <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-normal tabular-nums">
+                    {agg.neverUsed.length}
+                  </Badge>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
               {agg.neverUsed.length === 0 ? (
-                <p className="text-muted-foreground text-xs">{t("All skills have been called.")}</p>
+                <p className="text-muted-foreground text-sm">{t("All skills have been called.")}</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {agg.neverUsed.map((s) => (
-                    <button key={s.name} type="button" onClick={() => onSelect(s.name)} title={s.name}>
+                    <button
+                      key={s.name}
+                      type="button"
+                      onClick={() => onSelect(s.name)}
+                      title={s.name}
+                      className="max-w-full"
+                    >
                       <Badge
                         variant="outline"
-                        className="max-w-[12rem] cursor-pointer truncate font-mono text-xs font-normal hover:bg-muted"
+                        className="hover:bg-muted max-w-[14rem] cursor-pointer truncate font-mono text-xs font-normal"
                       >
                         {s.name}
                       </Badge>
@@ -310,11 +381,11 @@ function SkillsOverview({
                   ))}
                 </div>
               )}
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -325,6 +396,7 @@ export default function SkillsPage() {
     state;
   const { skills, agents, mcpOptions, missing, visibility } = library;
   const [query, setQuery] = React.useState("");
+  const optionPrefix = React.useId();
   const filteredSkills = React.useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return skills;
@@ -646,15 +718,15 @@ export default function SkillsPage() {
   // Defined as a plain function returning JSX so React never sees a new component type.
   function inlineInputJSX(indent: number) {
     return (
-      <div key="__inline_create__" className="flex items-center gap-1 py-0.5 pr-2" style={{ paddingLeft: indent }}>
+      <div key="__inline_create__" className="flex items-center gap-1.5 py-0.5 pr-2" style={{ paddingLeft: indent }}>
         {creating?.kind === "dir" ? (
-          <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
+          <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
         ) : (
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <FileTextIcon className="text-muted-foreground size-3.5 shrink-0" />
         )}
         <Input
           ref={inlineRef}
-          className="h-6 flex-1 px-1 py-0 font-mono text-xs"
+          className="h-6 flex-1 px-1.5 py-0 font-mono text-xs"
           placeholder={creating?.kind === "dir" ? "folder-name" : "filename.py"}
           value={newEntryName}
           onChange={(e) => dispatch({ type: "inlineCreateNameChanged", name: e.target.value })}
@@ -675,9 +747,9 @@ export default function SkillsPage() {
 
   // ── Recursive tree renderer ───────────────────────────────────────────────
   function renderTree(nodes: TreeNode[], skill: string, depth: number): React.ReactNode {
-    // depth+1: the skill root sits at 8px (px-2); its children indent one step
+    // depth+1: the skill root sits at 6px (pl-1.5); its children indent one step
     // further in so the tree reads as nested under the skill folder.
-    const baseIndent = 8 + (depth + 1) * 14;
+    const baseIndent = 10 + (depth + 1) * 14;
     return nodes.map((node) => {
       if (node.type === "dir") {
         const key = `${skill}:${node.path}`;
@@ -688,7 +760,7 @@ export default function SkillsPage() {
               role="treeitem"
               aria-expanded={open}
               tabIndex={0}
-              className="group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm hover:bg-muted"
+              className="group hover:bg-muted/60 focus-visible:ring-ring/50 relative flex cursor-pointer items-center gap-1 rounded-md py-1 pr-1 text-sm transition-colors outline-none select-none focus-visible:ring-2"
               style={{ paddingLeft: baseIndent }}
               onClick={() => toggleExpanded(key)}
               onKeyDown={(e) => {
@@ -697,17 +769,19 @@ export default function SkillsPage() {
                 toggleExpanded(key);
               }}
             >
-              <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+              <ChevronRightIcon
+                className={cn("text-muted-foreground size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+              />
               {open ? (
-                <FolderOpenIcon className="size-3.5 shrink-0 text-amber-500" />
+                <FolderOpenIcon className="text-muted-foreground size-3.5 shrink-0" />
               ) : (
-                <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
+                <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
               )}
               <span className="min-w-0 flex-1 truncate" title={node.path}>
                 {node.name}
               </span>
               {/* Absolute so a long name can never push the actions out of view */}
-              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
+              <span className="bg-card ring-border absolute inset-y-0.5 right-1 hidden items-center gap-0.5 rounded-md px-0.5 shadow-sm ring-1 group-focus-visible:flex group-hover:flex">
                 <Button
                   size="icon"
                   variant="ghost"
@@ -749,7 +823,7 @@ export default function SkillsPage() {
             {open && (
               <>
                 {renderTree(node.children, skill, depth + 1)}
-                {creating?.skill === skill && creating.inDir === node.path && inlineInputJSX(baseIndent + 14)}
+                {creating?.skill === skill && creating.inDir === node.path && inlineInputJSX(baseIndent + 18)}
               </>
             )}
           </div>
@@ -765,10 +839,10 @@ export default function SkillsPage() {
           aria-selected={isSelected}
           tabIndex={0}
           className={cn(
-            "group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm",
-            isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+            "group focus-visible:ring-ring/50 relative flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1 text-sm transition-colors outline-none select-none focus-visible:ring-2",
+            isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
           )}
-          style={{ paddingLeft: baseIndent + 16 }}
+          style={{ paddingLeft: baseIndent + 18 }}
           onClick={() => setSelected({ skill, path: node.path })}
           onKeyDown={(e) => {
             if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
@@ -776,16 +850,11 @@ export default function SkillsPage() {
             setSelected({ skill, path: node.path });
           }}
         >
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <FileTextIcon className="text-muted-foreground size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
             {node.name}
           </span>
-          <span
-            className={cn(
-              "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
-              isSelected ? "bg-accent" : "bg-muted",
-            )}
-          >
+          <span className="bg-card ring-border absolute inset-y-0.5 right-1 hidden items-center gap-0.5 rounded-md px-0.5 shadow-sm ring-1 group-focus-visible:flex group-hover:flex">
             <Button
               size="icon"
               variant="ghost"
@@ -807,16 +876,14 @@ export default function SkillsPage() {
   const selectedSkill = selected ? (skills.find((s) => s.name === selected.skill) ?? null) : null;
 
   return (
-    <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center gap-3 border-b px-4 py-2.5 lg:px-6">
-        <PageHeader
-          density="compact"
-          className="w-full"
-          title={t("Skill")}
-          description={t("Skill library · agentskills.io spec · visibility granted per agent")}
-          actions={
-            /* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */
-            missing.length > 0 ? (
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title={t("Skill")}
+        description={t("Skill library · agentskills.io spec · visibility granted per agent")}
+        actions={
+          <>
+            {/* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */}
+            {missing.length > 0 && (
               <Popover>
                 <PopoverTrigger asChild>
                   <Button size="sm" variant="outline">
@@ -825,7 +892,7 @@ export default function SkillsPage() {
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-80">
-                  <p className="mb-2 text-xs text-muted-foreground">
+                  <p className="text-muted-foreground mb-2 text-xs">
                     {t("Skills agents invoke by name that do not exist in the library. Sorted by invocation count.")}
                   </p>
                   <div className="space-y-1">
@@ -834,10 +901,10 @@ export default function SkillsPage() {
                         <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
                           {m.skill}
                         </code>
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                        <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                           {t("{count} calls", { count: m.calls })}
                         </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span className="text-muted-foreground shrink-0 text-xs">
                           {formatShortDateTime(m.last_used, { seconds: false, empty: t("Never called") })}
                         </span>
                       </div>
@@ -845,18 +912,7 @@ export default function SkillsPage() {
                   </div>
                 </PopoverContent>
               </Popover>
-            ) : null
-          }
-        />
-      </div>
-      <div className="flex flex-1 overflow-hidden">
-        {/* ── left file tree ── */}
-        <div className="flex w-64 shrink-0 flex-col border-r">
-          <div className="flex flex-col gap-1.5 border-b p-2">
-            <Button size="sm" className="w-full" onClick={() => dispatch({ type: "newSkillOpenChanged", open: true })}>
-              <PlusIcon className="size-3.5" />
-              {t("Create skill")}
-            </Button>
+            )}
             <input
               ref={uploadRef}
               type="file"
@@ -866,8 +922,7 @@ export default function SkillsPage() {
             />
             <Button
               size="sm"
-              variant="ghost"
-              className="text-muted-foreground hover:text-foreground w-full"
+              variant="outline"
               disabled={uploading}
               onClick={() => uploadRef.current?.click()}
               title={t("Upload a .zip archive containing SKILL.md")}
@@ -875,28 +930,50 @@ export default function SkillsPage() {
               <UploadIcon className="size-3.5" />
               {uploading ? t("Uploading…") : t("Upload archive")}
             </Button>
+            <Button size="sm" onClick={() => dispatch({ type: "newSkillOpenChanged", open: true })}>
+              <PlusIcon className="size-3.5" />
+              {t("Create skill")}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="flex min-h-0 flex-1 gap-4">
+        {/* ── left: skill library ── */}
+        <Card className="flex w-64 shrink-0 flex-col gap-0 overflow-hidden py-0 xl:w-72">
+          <div className="flex shrink-0 flex-col gap-2 border-b px-3 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">{t("Skill library")}</span>
+              <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] leading-none font-medium tabular-nums">
+                {filteredSkills.length}
+              </span>
+            </div>
             <div className="relative">
-              <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
+              <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("Search")}
                 aria-label={t("Search")}
-                className="h-8 pl-7 text-xs"
+                className="h-8 pr-7 pl-7 text-xs"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label={t("Clear search")}
+                  className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              )}
             </div>
           </div>
           {/* Radix viewport wraps children in a display:table div that grows with
               content — force it to block so long names truncate instead of
               widening the rows past the sidebar. */}
           <ScrollArea className="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]>div]:!block">
-            <div className="p-1">
-              <div className="flex items-center justify-between px-2 pt-1 pb-1">
-                <span className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">
-                  {t("All")}
-                </span>
-                <span className="text-muted-foreground text-[10px] tabular-nums">{filteredSkills.length}</span>
-              </div>
+            <div className="flex flex-col gap-0.5 p-2">
               {filteredSkills.map((s) => {
                 const isOpen = expanded.has(s.name);
                 const tree = buildTree(s.files);
@@ -910,8 +987,8 @@ export default function SkillsPage() {
                       aria-selected={isSkillSelected}
                       tabIndex={0}
                       className={cn(
-                        "group relative flex cursor-pointer select-none items-center gap-1.5 rounded px-2 py-1.5 text-sm",
-                        isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+                        "group focus-visible:ring-ring/50 relative flex cursor-pointer items-center gap-1.5 rounded-lg py-1.5 pr-2 pl-1.5 text-sm transition-colors outline-none select-none focus-visible:ring-2",
+                        isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
                       )}
                       onClick={() => {
                         toggleExpanded(s.name);
@@ -925,19 +1002,22 @@ export default function SkillsPage() {
                       }}
                     >
                       <ChevronRightIcon
-                        className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")}
+                        className={cn(
+                          "text-muted-foreground size-3.5 shrink-0 transition-transform",
+                          isOpen && "rotate-90",
+                        )}
                       />
                       {isOpen ? (
-                        <FolderOpenIcon className="size-3.5 shrink-0 text-blue-500" />
+                        <FolderOpenIcon className="text-primary size-4 shrink-0" />
                       ) : (
-                        <FolderIcon className="size-3.5 shrink-0 text-blue-500" />
+                        <FolderIcon className="text-primary size-4 shrink-0" />
                       )}
-                      <span className="min-w-0 flex-1 truncate font-semibold" title={s.name}>
+                      <span className="min-w-0 flex-1 truncate font-medium" title={s.name}>
                         {s.name}
                       </span>
                       {s.calls > 0 && (
                         <span
-                          className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground"
+                          className="bg-muted text-muted-foreground shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums"
                           title={t("Called {count} times · last {time}", {
                             count: s.calls,
                             time: formatShortDateTime(s.last_used, { seconds: false, empty: t("Never called") }),
@@ -946,12 +1026,7 @@ export default function SkillsPage() {
                           {s.calls}
                         </span>
                       )}
-                      <span
-                        className={cn(
-                          "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
-                          isSkillSelected ? "bg-accent" : "bg-muted",
-                        )}
-                      >
+                      <span className="bg-card ring-border absolute inset-y-1 right-1 hidden items-center gap-0.5 rounded-md px-0.5 shadow-sm ring-1 group-focus-visible:flex group-hover:flex">
                         <Button
                           size="icon"
                           variant="ghost"
@@ -995,7 +1070,7 @@ export default function SkillsPage() {
                     {isOpen && (
                       <>
                         {renderTree(tree, s.name, 0)}
-                        {creating?.skill === s.name && creating.inDir === "" && inlineInputJSX(22)}
+                        {creating?.skill === s.name && creating.inDir === "" && inlineInputJSX(24)}
                       </>
                     )}
                   </div>
@@ -1003,32 +1078,34 @@ export default function SkillsPage() {
               })}
 
               {filteredSkills.length === 0 && (
-                <p className="p-3 text-xs text-muted-foreground">
-                  {query.trim() ? t("No matching skills") : t('No skills yet — click "Create" to get started')}
-                </p>
+                <div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
+                  <SearchIcon className="text-muted-foreground/50 size-5" />
+                  <p className="text-muted-foreground text-xs">
+                    {query.trim() ? t("No matching skills") : t('No skills yet — click "Create" to get started')}
+                  </p>
+                </div>
               )}
             </div>
           </ScrollArea>
-        </div>
+        </Card>
 
-        {/* ── right panel ── */}
-        <div className="flex flex-1 flex-col overflow-auto p-4">
+        {/* ── right: overview / skill detail / file editor ── */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {!selected && (
-            <SkillsOverview
-              skills={skills}
-              missing={missing}
-              onSelect={(name) => setSelected({ skill: name, path: null })}
-            />
+            <div className="@container/skills scrollbar-soft flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+              <SkillsOverview
+                skills={skills}
+                missing={missing}
+                onSelect={(name) => setSelected({ skill: name, path: null })}
+              />
+            </div>
           )}
 
           {selected && selected.path === null && selectedSkill && (
-            <div className="max-w-5xl space-y-5">
-              <div>
-                <h2 className="font-mono text-base font-semibold">{selectedSkill.name}</h2>
-                {selectedSkill.description && (
-                  <p className="mt-1 text-sm text-muted-foreground">{selectedSkill.description}</p>
-                )}
-                <div className="mt-2 flex flex-wrap gap-2">
+            <div className="@container/skills scrollbar-soft flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+              <div className="min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-mono text-lg font-semibold break-all">{selectedSkill.name}</h2>
                   {selectedSkill.license && (
                     <Badge variant="outline" className="text-xs font-normal">
                       {t("License: {license}", { license: selectedSkill.license })}
@@ -1040,153 +1117,174 @@ export default function SkillsPage() {
                     </Badge>
                   )}
                 </div>
+                {selectedSkill.description && (
+                  <p className="text-muted-foreground max-w-3xl text-sm leading-relaxed">{selectedSkill.description}</p>
+                )}
               </div>
 
-              {/* Two columns: config (MCP/visibility) primary on the left, call stats secondary on the right.
-                  Below lg they fall back to one column via flex-row-reverse — stats come first in DOM order,
-                  so on narrow screens they land above the config (same top-down order as before the redesign). */}
-              <div className="flex flex-col gap-6 lg:flex-row-reverse lg:items-start">
-                {/* ── right: call stats ── */}
-                <div className="space-y-2 lg:w-80 lg:shrink-0">
-                  <Label className="text-xs text-muted-foreground">{t("Call stats")}</Label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-md border p-2">
-                      <p className="text-lg font-semibold tabular-nums">{selectedSkill.calls}</p>
-                      <p className="text-xs text-muted-foreground">{t("Total calls")}</p>
-                    </div>
-                    <div className="rounded-md border p-2">
-                      <p className="text-lg font-semibold tabular-nums">{selectedSkill.tasks}</p>
-                      <p className="text-xs text-muted-foreground">{t("Tasks covered")}</p>
-                    </div>
-                    <div className="rounded-md border p-2">
-                      <p
-                        className="truncate text-sm font-medium"
-                        title={formatShortDateTime(selectedSkill.last_used, {
-                          seconds: false,
-                          empty: t("Never called"),
-                        })}
-                      >
-                        {formatShortDateTime(selectedSkill.last_used, { seconds: false, empty: t("Never called") })}
-                      </p>
-                      <p className="text-xs text-muted-foreground">{t("Last called")}</p>
-                    </div>
-                  </div>
-                  {selectedSkill.usage_agents.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-xs text-muted-foreground">{t("Called by:")}</span>
-                      {selectedSkill.usage_agents.map((k) => (
-                        <Badge key={k} variant="secondary" className="text-xs font-normal">
-                          {k}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                  {usageLoading ? (
-                    <p className="text-xs text-muted-foreground">{t("Loading call details…")}</p>
-                  ) : usageCalls.length > 0 ? (
-                    <div className="rounded-md border">
-                      <div className="border-b px-2 py-1 text-xs text-muted-foreground">
-                        {t("Last {count} calls", { count: usageCalls.length })}
-                      </div>
-                      <div className="max-h-56 overflow-y-auto">
-                        {usageCalls.map((c, i) => (
-                          <div
-                            key={`${c.ts}-${i}`}
-                            className="flex items-center gap-2 border-b px-2 py-1 text-xs last:border-b-0"
-                          >
-                            <span className="tabular-nums text-muted-foreground">
-                              {formatShortDateTime(c.ts, { seconds: false, empty: t("Never called") })}
-                            </span>
-                            <Badge variant="outline" className="font-normal">
-                              {c.agent_key || "—"}
-                            </Badge>
-                            <span className="ml-auto text-muted-foreground">
-                              {c.task_id > 0
-                                ? t("Task #{id}", { id: c.task_id })
-                                : c.session_id
-                                  ? t("Chat session")
-                                  : "—"}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">{t("No call records yet.")}</p>
-                  )}
-                </div>
+              <div className="grid grid-cols-2 gap-3 @lg/skills:grid-cols-3">
+                <StatCard
+                  label={t("Total calls")}
+                  value={selectedSkill.calls}
+                  hint={
+                    selectedSkill.usage_agents.length > 0
+                      ? `${t("Called by:")} ${selectedSkill.usage_agents.join(", ")}`
+                      : undefined
+                  }
+                  tone="sky"
+                  icon={<ActivityIcon className="size-4" />}
+                />
+                <StatCard
+                  label={t("Tasks covered")}
+                  value={selectedSkill.tasks}
+                  tone="primary"
+                  icon={<LayersIcon className="size-4" />}
+                />
+                <StatCard
+                  label={t("Last called")}
+                  value={
+                    <span className="text-lg">
+                      {formatShortDateTime(selectedSkill.last_used, { seconds: false, empty: t("Never called") })}
+                    </span>
+                  }
+                  tone="emerald"
+                  icon={<ClockIcon className="size-4" />}
+                />
+              </div>
 
-                {/* ── left: linked MCP + visibility ── */}
-                <div className="space-y-5 lg:min-w-0 lg:flex-1">
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">
-                      {t("Linked MCP")}
-                      <span className="ml-1 font-normal">
-                        {" "}
-                        {t("(tools are disclosed/unlocked only when the skill loads)")}
-                      </span>
-                    </Label>
-                    {mcpOptions.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">
-                        {t('No MCP servers yet; add one on the "MCP" page.')}
-                      </p>
-                    ) : (
-                      <div className="flex flex-wrap gap-x-4 gap-y-2">
-                        {mcpOptions.map((m) => (
-                          <div key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                            <Checkbox
-                              aria-label={m.name}
+              <div className="grid items-start gap-4 @4xl/skills:grid-cols-[minmax(0,1fr)_20rem]">
+                {/* config: linked MCP + visibility */}
+                <div className="flex min-w-0 flex-col gap-4">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <PlugIcon className="text-muted-foreground size-4" />
+                        {t("Linked MCP")}
+                      </CardTitle>
+                      <CardDescription>
+                        {t("The selected MCP's tools are disclosed and unlocked only when the skill loads.")}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      {mcpOptions.length === 0 ? (
+                        <p className="text-muted-foreground text-sm">
+                          {t('No MCP servers yet; add one on the "MCP" page.')}
+                        </p>
+                      ) : (
+                        <div className="grid gap-2 @lg/skills:grid-cols-2">
+                          {mcpOptions.map((m) => (
+                            <CheckOption
+                              key={m.id}
+                              id={`${optionPrefix}-mcp-${m.id}`}
                               checked={detailMcps.includes(m.name)}
-                              onCheckedChange={(on) => toggleSkillMcp(selectedSkill.name, m.name, !!on)}
-                            />
-                            {m.name}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">{t("Visibility (granted per agent)")}</Label>
-                    <div className="space-y-2">
-                      {agents.map((a) => (
-                        <div key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
-                          <Checkbox
-                            aria-label={a.name}
-                            checked={(visibility[selectedSkill.name] ?? []).includes(a.id)}
-                            onCheckedChange={() => toggleVisibility(selectedSkill.name, a.id, a.name)}
-                          />
-                          {a.name}
+                              onCheckedChange={(on) => toggleSkillMcp(selectedSkill.name, m.name, on)}
+                            >
+                              {m.name}
+                            </CheckOption>
+                          ))}
                         </div>
-                      ))}
-                      {agents.length === 0 && <span className="text-xs text-muted-foreground">{t("(no agents)")}</span>}
-                    </div>
-                  </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <EyeIcon className="text-muted-foreground size-4" />
+                        {t("Visibility (granted per agent)")}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {agents.length === 0 ? (
+                        <p className="text-muted-foreground text-sm">{t("(no agents)")}</p>
+                      ) : (
+                        <div className="grid gap-2 @lg/skills:grid-cols-2">
+                          {agents.map((a) => (
+                            <CheckOption
+                              key={a.key}
+                              id={`${optionPrefix}-agent-${a.id}`}
+                              checked={(visibility[selectedSkill.name] ?? []).includes(a.id)}
+                              onCheckedChange={() => toggleVisibility(selectedSkill.name, a.id, a.name)}
+                            >
+                              {a.name}
+                            </CheckOption>
+                          ))}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
                 </div>
+
+                {/* recent usage */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <HistoryIcon className="text-muted-foreground size-4" />
+                      {t("Recent calls")}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-3">
+                    {usageLoading ? (
+                      <p className="text-muted-foreground text-xs">{t("Loading call details…")}</p>
+                    ) : usageCalls.length > 0 ? (
+                      <div className="overflow-hidden rounded-lg border">
+                        <div className="bg-muted/40 text-muted-foreground border-b px-3 py-1.5 text-xs font-medium">
+                          {t("Last {count} calls", { count: usageCalls.length })}
+                        </div>
+                        <div className="scrollbar-soft max-h-72 divide-y overflow-y-auto">
+                          {usageCalls.map((c, i) => (
+                            <div key={`${c.ts}-${i}`} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+                              <span className="text-muted-foreground shrink-0 tabular-nums">
+                                {formatShortDateTime(c.ts, { seconds: false, empty: t("Never called") })}
+                              </span>
+                              <Badge variant="outline" className="shrink-0 font-normal">
+                                {c.agent_key || "—"}
+                              </Badge>
+                              <span className="text-muted-foreground ml-auto truncate">
+                                {c.task_id > 0
+                                  ? t("Task #{id}", { id: c.task_id })
+                                  : c.session_id
+                                    ? t("Chat session")
+                                    : "—"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-muted-foreground text-xs">{t("No call records yet.")}</p>
+                    )}
+                  </CardContent>
+                </Card>
               </div>
             </div>
           )}
 
           {selected && selected.path !== null && (
-            <div className="flex h-full flex-col gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">{selected.skill}</span>
-                <span>/</span>
-                <span className="font-mono">{selected.path}</span>
+            <Card className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden py-0">
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs">
+                <FileTextIcon className="text-muted-foreground size-4 shrink-0" />
+                <span className="font-medium">{selected.skill}</span>
+                <span className="text-muted-foreground">/</span>
+                <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono" title={selected.path}>
+                  {selected.path}
+                </span>
                 <Button size="sm" className="ml-auto" onClick={saveFile} disabled={!dirty || saving}>
                   {saving ? t("Saving…") : t("Save")}
                 </Button>
               </div>
               {fileLoading ? (
-                <p className="text-xs text-muted-foreground">{t("Loading…")}</p>
+                <div className="flex flex-1 items-center justify-center p-6">
+                  <p className="text-muted-foreground text-xs">{t("Loading…")}</p>
+                </div>
               ) : (
                 <Textarea
-                  className="flex-1 resize-none font-mono text-xs"
+                  className="field-sizing-fixed max-h-none min-h-0 flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 font-mono text-xs shadow-none focus-visible:ring-0 dark:bg-transparent"
                   value={fileContent}
                   onChange={(e) => dispatch({ type: "fileEdited", content: e.target.value })}
                 />
               )}
-            </div>
+            </Card>
           )}
         </div>
       </div>
@@ -1340,16 +1438,16 @@ export default function SkillsPage() {
               {mcpOptions.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t('No MCP servers yet; add one on the "MCP" page.')}</p>
               ) : (
-                <div className="flex flex-col gap-2">
+                <div className="grid gap-2 sm:grid-cols-2">
                   {mcpOptions.map((m) => (
-                    <div key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                      <Checkbox
-                        aria-label={m.name}
-                        checked={newMcps.includes(m.name)}
-                        onCheckedChange={(on) => dispatch({ type: "newSkillMcpToggled", name: m.name, on: !!on })}
-                      />
+                    <CheckOption
+                      key={m.id}
+                      id={`${optionPrefix}-new-mcp-${m.id}`}
+                      checked={newMcps.includes(m.name)}
+                      onCheckedChange={(on) => dispatch({ type: "newSkillMcpToggled", name: m.name, on })}
+                    >
                       {m.name}
-                    </div>
+                    </CheckOption>
                   ))}
                 </div>
               )}
@@ -1363,16 +1461,16 @@ export default function SkillsPage() {
               {agents.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t("(no agents)")}</p>
               ) : (
-                <div className="flex flex-col gap-2">
+                <div className="grid gap-2 sm:grid-cols-2">
                   {agents.map((a) => (
-                    <div key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
-                      <Checkbox
-                        aria-label={a.name}
-                        checked={newVisibility.includes(a.id)}
-                        onCheckedChange={(on) => dispatch({ type: "newSkillAgentToggled", id: a.id, on: !!on })}
-                      />
+                    <CheckOption
+                      key={a.key}
+                      id={`${optionPrefix}-new-agent-${a.id}`}
+                      checked={newVisibility.includes(a.id)}
+                      onCheckedChange={(on) => dispatch({ type: "newSkillAgentToggled", id: a.id, on })}
+                    >
                       {a.name}
-                    </div>
+                    </CheckOption>
                   ))}
                 </div>
               )}

@@ -2287,6 +2287,7 @@
   "Skill created": "已创建 Skill",
   "Skill deleted: {name}": "已删除技能：{name}",
   "Skill installed: {name} ({count} files)": "已安装技能：{name}（{count} 个文件）",
+  "Skill library": "技能库",
   "Skill library · agentskills.io spec · visibility granted per agent": "技能库 · agentskills.io 规范 · 按 Agent 授权可见",
   "Skill library overview": "技能库总览",
   "Skills agents invoke by name that do not exist in the library. Sorted by invocation count.": "Agent 点名调用、但技能库里不存在的 skill。按被点名次数排序。",

@@ -2263,6 +2263,7 @@
   "Skill created": "Beceri oluşturuldu",
   "Skill deleted: {name}": "Beceri silindi: {name}",
   "Skill installed: {name} ({count} files)": "Beceri yüklendi: {name} ({count} dosya)",
+  "Skill library": "Beceri kütüphanesi",
   "Skill library · agentskills.io spec · visibility granted per agent": "Beceri kütüphanesi · agentskills.io belirtimi · görünürlük ajan bazında verilir",
   "Skill library overview": "Beceri kütüphanesine genel bakış",
   "Skills agents invoke by name that do not exist in the library. Sorted by invocation count.": "Ajanların adıyla çağırdığı ancak kütüphanede bulunmayan beceriler. Çağrı sayısına göre sıralıdır.",
