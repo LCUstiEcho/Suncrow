@@ -86,7 +86,7 @@ const goalsQualityTail = `
   synonyms or overlapping restatements of the same outcome. Each goal must be
   mutually independent and independently verifiable.
 - If the operator asks only for reconnaissance or an inventory with no
-  vulnerability outcome, a single verifiable enumeration goal is acceptable.`
+  vulnerability outcome, a single verifiable enumeration goal is acceptable.` + outputLanguageRule
 
 // GoalSpec is one decomposed objective.
 type GoalSpec struct {

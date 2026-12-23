@@ -72,6 +72,14 @@ func renderSystem(agentKey, def string, vars any) string {
 	return def
 }
 
+// outputLanguageRule is the code-owned tail appended after every agent's editable
+// body. Nothing else pins the language an agent writes in: a Chinese model wrote
+// Chinese goals, constraints and scope reasons for an English task.
+const outputLanguageRule = `
+
+Output language rule (code-owned):
+- Write every text you submit or report (goal, constraint and scope-reason text, intent and fact summaries, finding titles, evidence, reports, replies to the operator) in the language of the operator's own words (task goal, task description, or chat message); when the operator wrote in English, write English. Never switch languages on your own.`
+
 func renderTmpl(tmpl string, vars any) (string, error) {
 	t, err := template.New("p").Option("missingkey=error").Parse(tmpl)
 	if err != nil {

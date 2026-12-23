@@ -110,6 +110,9 @@ func isOrchestrationChatAgent(agentKey string) bool {
 func chatSystem(agentKey, dataDir, workDir string) string {
 	body := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()})
 	body += untrustedContentTail(body)
+	if agentKey == "auto" || agentKey == "pentest" {
+		body += outputLanguageRule
+	}
 	if isOrchestrationChatAgent(agentKey) {
 		return body
 	}
