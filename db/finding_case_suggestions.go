@@ -207,16 +207,19 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 	if otherIDs == nil {
 		otherIDs = []int64{}
 	}
-	// Deduplicate: an existing pending suggestion with the same digest is returned.
+	// Deduplicate: a pending suggestion is returned as-is, and a previously
+	// rejected/expired one with the same input digest is not re-raised.
 	row := tx.QueryRow(`SELECT `+findingCaseSuggestionCols+` FROM finding_case_suggestions
-WHERE state='pending' AND action=$1 AND finding_id=$2 AND input_digest=$3
+WHERE action=$1 AND finding_id=$2 AND input_digest=$3
   AND target_case_id IS NOT DISTINCT FROM $4
 ORDER BY id DESC LIMIT 1`, action, findingID, digest, target)
 	if existing, err := scanFindingCaseSuggestion(row); err == nil {
-		if err := tx.Commit(); err != nil {
-			return nil, err
+		if existing.State == SuggestionStatePending || existing.State == SuggestionStateRejected || existing.State == SuggestionStateExpired {
+			if err := tx.Commit(); err != nil {
+				return nil, err
+			}
+			return existing, nil
 		}
-		return existing, nil
 	}
 	var id int64
 	err = tx.QueryRow(`INSERT INTO finding_case_suggestions
@@ -327,6 +330,10 @@ WHERE id=$1 AND state='pending'`, id, actor, reason)
 		opErr = fmt.Errorf("%w: unknown suggestion action %q", ErrFindingCaseInvalid, s.Action)
 	}
 	if opErr != nil {
+		if errors.Is(opErr, ErrFindingCaseConflict) || errors.Is(opErr, ErrFindingCaseInvalid) || errors.Is(opErr, ErrFindingCaseNotFound) {
+			_, _ = d.Exec(`UPDATE finding_case_suggestions SET state='expired', decided_by=$2, decided_at=now(), decision_reason=$3
+WHERE id=$1 AND state='pending'`, id, actor, normalizeCaseText(opErr.Error(), findingCaseMaxNote))
+		}
 		return nil, opErr
 	}
 	_, err = d.Exec(`UPDATE finding_case_suggestions SET state='accepted', decided_by=$2, decided_at=now(),

@@ -2124,6 +2124,17 @@ export const api = {
       ids: opts.scope === "selected" ? (opts.ids ?? []).map(Number).filter(Number.isFinite) : [],
     });
   },
+  startFindingIssueExportJob: (opts: { format: "json" | "md-single" | "md-zip"; filters?: string }) =>
+    post<ExportJob>("/export-jobs/finding-issues", { format: opts.format, filters: opts.filters ?? "" }),
+  runFindingCaseRuleSuggestions: () =>
+    post<{ candidates: number; created: number; auto_accepted: number; expired: number }>(
+      "/exploration/finding-cases/rule-suggestions/run",
+      {},
+    ),
+  getFindingCaseRuleSettings: () =>
+    get<{ auto_accept: boolean }>("/exploration/finding-cases/rule-suggestions/settings"),
+  setFindingCaseRuleSettings: (auto_accept: boolean) =>
+    put<{ auto_accept: boolean }>("/exploration/finding-cases/rule-suggestions/settings", { auto_accept }),
   startCompanyAssetExport: (opts: { companyId: number; format: "xlsx" | "csv" | "json" }) =>
     post<ExportJob>("/export-jobs/company-assets", {
       company_id: opts.companyId,

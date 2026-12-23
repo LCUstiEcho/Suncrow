@@ -12,6 +12,7 @@
   "Exporting {percent}%": "%{percent} dışa aktarıldı",
   "Exports run in the background and are kept for 7 days.": "Dışa aktarımlar arka planda çalışır ve 7 gün saklanır.",
   "Finding report": "Bulgu raporu",
+  "Finding issue report": "Bulgu sorunu raporu",
   "Finished": "Tamamlandı",
   "Mark all read": "Tümünü okundu işaretle",
   "Mark read": "Okundu işaretle",
@@ -6784,5 +6785,19 @@
   "Split into issue #{id}": "Sorun #{id} olarak ayrıldı",
   "Split selected": "Seçilenleri ayır",
   "Split issue": "Sorunu ayır",
-  "Selected members move into a new issue. Relations inside the selection are kept.": "Seçilen üyeler yeni bir soruna taşınır. Seçim içindeki ilişkiler korunur."
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Seçilen üyeler yeni bir soruna taşınır. Seçim içindeki ilişkiler korunur.",
+  "{count} new suggestions": "{count} yeni öneri",
+  "Export started": "Dışa aktarma başlatıldı",
+  "Auto-accept rule suggestions": "Kural önerilerini otomatik kabul et",
+  "Auto-accept rule suggestions: on": "Kural önerileri otomatik kabul: açık",
+  "Auto-accept rule suggestions: off": "Kural önerileri otomatik kabul: kapalı",
+  "Scan now": "Şimdi tara",
+  "Export issues": "Sorunları dışa aktar",
+  "Matched {matched} of {total}": "{total} içinden {matched} eşleşti",
+  "Show fewer members": "Daha az üye göster",
+  "Show all {count} members": "{count} üyenin tümünü göster",
+  "Exports the current filtered issues with their summary report and member index.": "Geçerli filtreyle sorunları özet raporları ve üye diziniyle dışa aktarır.",
+  "Markdown": "Markdown",
+  "Markdown (ZIP)": "Markdown (ZIP)",
+  "Primary count": "Ana sayım"
 }

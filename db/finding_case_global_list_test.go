@@ -42,6 +42,23 @@ func TestGlobalFindingCaseListFiltersAndStats(t *testing.T) {
 	if len(list[0].Members) != 2 || len(list[0].Relations) != 1 {
 		t.Fatalf("batch summary members=%d relations=%d", len(list[0].Members), len(list[0].Relations))
 	}
+	unfiltered, _, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", Limit: 200})
+	if err != nil {
+		t.Fatalf("unfiltered list: %v", err)
+	}
+	for _, c := range unfiltered {
+		if c.ID == c1.ID && (c.MatchedMemberCount != 2 || c.MatchedObservationCount != 2) {
+			t.Fatalf("unfiltered matched counts=%d/%d, want 2/2", c.MatchedMemberCount, c.MatchedObservationCount)
+		}
+	}
+
+	byMember, _, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", Query: "list1"})
+	if err != nil {
+		t.Fatalf("member query filter: %v", err)
+	}
+	if len(byMember) != 1 || byMember[0].ID != c1.ID || byMember[0].MatchedMemberCount != 1 {
+		t.Fatalf("member query matched=%d items=%d", byMember[0].MatchedMemberCount, len(byMember))
+	}
 
 	byKind, _, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", GroupKind: CaseGroupComposite})
 	if err != nil {

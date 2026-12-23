@@ -255,6 +255,19 @@ func restoreArchivedCaseMembersTx(tx *sql.Tx, c archiveFindingCaseRef, restoredS
 		if !restoredSet[id] {
 			continue
 		}
+		// A finding marked dedup_bypass was explicitly forced independent
+		// (for example after a detach). Restoring the archive keeps that
+		// decision: never auto re-attach it and never queue a merge suggestion.
+		var bypass bool
+		if err := tx.QueryRow(`SELECT COALESCE(dedup_bypass,false) FROM findings WHERE id=$1`, id).Scan(&bypass); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		if bypass {
+			continue
+		}
 		var existingCase int64
 		err := tx.QueryRow(`SELECT case_id FROM finding_case_members WHERE finding_id=$1`, id).Scan(&existingCase)
 		if err == nil {
@@ -437,11 +450,14 @@ func suggestRestoreFindingCaseTx(tx *sql.Tx, findingID int64, c archiveFindingCa
 		if other == findingID {
 			continue
 		}
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM findings WHERE id=$1)`, other).Scan(&exists); err != nil {
+		var exists, bypass bool
+		if err := tx.QueryRow(`SELECT TRUE, COALESCE(dedup_bypass,false) FROM findings WHERE id=$1`, other).Scan(&exists, &bypass); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
 			return err
 		}
-		if exists {
+		if exists && !bypass {
 			others = append(others, other)
 		}
 	}

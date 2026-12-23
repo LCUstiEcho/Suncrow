@@ -909,18 +909,7 @@ ORDER BY c.id DESC LIMIT $2`, taskID, limit)
 		return nil, err
 	}
 	rows.Close()
-	out := make([]*FindingCase, 0, len(ids))
-	for _, id := range ids {
-		c, err := d.GetFindingCaseByID(id)
-		if err != nil {
-			if errors.Is(err, ErrFindingCaseNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, nil
+	return d.loadFindingCaseSummaries(ids)
 }
 
 // ---------------------------------------------------------------------------

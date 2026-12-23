@@ -12,6 +12,7 @@
   "Exporting {percent}%": "Đang xuất {percent}%",
   "Exports run in the background and are kept for 7 days.": "Tác vụ xuất chạy ở nền và được lưu trong 7 ngày.",
   "Finding report": "Báo cáo lỗ hổng",
+  "Finding issue report": "Báo cáo nhóm lỗ hổng",
   "Finished": "Đã xong",
   "Mark all read": "Đánh dấu tất cả đã đọc",
   "Mark read": "Đánh dấu đã đọc",
@@ -6784,5 +6785,19 @@
   "Split into issue #{id}": "Đã tách thành vấn đề #{id}",
   "Split selected": "Tách mục đã chọn",
   "Split issue": "Tách vấn đề",
-  "Selected members move into a new issue. Relations inside the selection are kept.": "Các thành viên được chọn chuyển sang vấn đề mới. Quan hệ bên trong được giữ nguyên."
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Các thành viên được chọn chuyển sang vấn đề mới. Quan hệ bên trong được giữ nguyên.",
+  "{count} new suggestions": "{count} đề xuất mới",
+  "Export started": "Đã bắt đầu xuất",
+  "Auto-accept rule suggestions": "Tự động chấp nhận đề xuất quy tắc",
+  "Auto-accept rule suggestions: on": "Tự động chấp nhận đề xuất quy tắc: bật",
+  "Auto-accept rule suggestions: off": "Tự động chấp nhận đề xuất quy tắc: tắt",
+  "Scan now": "Quét ngay",
+  "Export issues": "Xuất vấn đề",
+  "Matched {matched} of {total}": "{matched}/{total} khớp",
+  "Show fewer members": "Hiển thị ít thành viên hơn",
+  "Show all {count} members": "Hiển thị tất cả {count} thành viên",
+  "Exports the current filtered issues with their summary report and member index.": "Xuất các vấn đề đã lọc kèm báo cáo tổng hợp và chỉ mục thành viên.",
+  "Markdown": "Markdown",
+  "Markdown (ZIP)": "Markdown (ZIP)",
+  "Primary count": "Số đếm chính"
 }

@@ -19,6 +19,12 @@ import (
 // The key is a business-consistency token, not an ACL: company filters remain
 // query filters and role permissions remain the only read control.
 func findingCompanyKeysTx(tx *sql.Tx, ids []int64) (map[int64]string, error) {
+	return findingCompanyKeysQ(tx, ids)
+}
+
+func findingCompanyKeysQ(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, ids []int64) (map[int64]string, error) {
 	keys := make(map[int64]string, len(ids))
 	for _, id := range ids {
 		keys[id] = ""
@@ -26,7 +32,7 @@ func findingCompanyKeysTx(tx *sql.Tx, ids []int64) (map[int64]string, error) {
 	if len(ids) == 0 {
 		return keys, nil
 	}
-	rows, err := tx.Query(`SELECT fr.finding_id, s.company_id
+	rows, err := q.Query(`SELECT fr.finding_id, s.company_id
 FROM finding_asset_refs fr
 JOIN asset_refs ar ON ar.id = fr.asset_ref_id
 JOIN asset_owner_scopes s ON s.id = ar.owner_scope_id

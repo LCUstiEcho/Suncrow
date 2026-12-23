@@ -2156,6 +2156,8 @@ export interface FindingCase {
   version?: number;
   member_count?: number;
   effective_member_count?: number;
+  matched_member_count?: number;
+  matched_observation_count?: number;
   asset_count?: number;
   task_count?: number;
   source_count?: number;

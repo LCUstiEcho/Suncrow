@@ -825,6 +825,57 @@ func (s *Server) listFindingCaseSuggestions(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (s *Server) runFindingCaseRuleSuggestions(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	res, err := s.m.pg.RunFindingCaseRuleSuggestions(limit)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.rule_suggestions_run", 0, 0, map[string]any{
+		"candidates": res.Candidates, "created": res.Created, "auto_accepted": res.AutoAccepted,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) getFindingCaseRuleSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	enabled, err := s.m.pg.FindingCaseRuleAutoAccept()
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"auto_accept": enabled})
+}
+
+func (s *Server) setFindingCaseRuleSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	var body struct {
+		AutoAccept bool `json:"auto_accept"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	if err := s.m.pg.SetFindingCaseRuleAutoAccept(body.AutoAccept); err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.rule_settings_update", 0, 0, map[string]any{"auto_accept": body.AutoAccept})
+	writeJSON(w, http.StatusOK, map[string]any{"auto_accept": body.AutoAccept})
+}
+
 func (s *Server) decideFindingCaseSuggestion(w http.ResponseWriter, r *http.Request, accept bool) {
 	if !s.findingCasesReady(w) {
 		return

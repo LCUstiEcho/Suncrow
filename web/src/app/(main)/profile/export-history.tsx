@@ -28,6 +28,7 @@ function jobLabel(job: ExportJob) {
     plane?: string;
   };
   if (job.kind === "findings") return t("Finding report");
+  if (job.kind === "finding_issues") return t("Finding issue report");
   if (params.display?.company_name || params.company_name) {
     return params.display?.company_name || params.company_name || t("Asset export");
   }

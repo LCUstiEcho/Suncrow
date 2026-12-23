@@ -68,6 +68,8 @@ type FindingCase struct {
 	Version                int64                 `json:"version,omitempty"`
 	MemberCount            int                   `json:"member_count,omitempty"`
 	EffectiveMemberCount   int                   `json:"effective_member_count,omitempty"`
+	MatchedMemberCount     int                   `json:"matched_member_count,omitempty"`
+	MatchedObservationCount int                  `json:"matched_observation_count,omitempty"`
 	AssetCount             int                   `json:"asset_count,omitempty"`
 	TaskCount              int                   `json:"task_count,omitempty"`
 	SourceCount            int                   `json:"source_count,omitempty"`

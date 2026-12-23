@@ -23,7 +23,7 @@ func (w *exportJobWorker) Run(ctx context.Context) {
 	_, _, _ = store.RequeueStaleRunning(ctx)
 	_, _ = store.CleanupFinished(ctx)
 	go w.lane(ctx, []string{"assets", "company_assets"})
-	go w.lane(ctx, []string{"findings"})
+	go w.lane(ctx, []string{"findings", "finding_issues"})
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -144,6 +144,8 @@ func exportJobStage(kind string) string {
 	switch kind {
 	case "findings":
 		return "building findings export"
+	case "finding_issues":
+		return "building issues export"
 	case "company_assets":
 		return "building company workbook"
 	default:
@@ -161,6 +163,9 @@ func (w *exportJobWorker) build(
 			return nil, "", "", exportBuildMeta{}, err
 		}
 		data, filename, contentType, err := w.s.buildFindingsExport(ctx, job, filter, ids)
+		return data, filename, contentType, exportBuildMeta{}, err
+	case "finding_issues":
+		data, filename, contentType, err := w.s.buildFindingIssuesExport(ctx, job)
 		return data, filename, contentType, exportBuildMeta{}, err
 	case "company_assets":
 		var params struct {

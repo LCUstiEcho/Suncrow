@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { useActiveCompany, useActiveCompanyID } from "@/stores/company/company-store";
 
 import { ScanStatusBadge } from "../scan/_components/scan-shared";
+import { IssueStatsCard } from "./_components/issue-stats-card";
 import { dashboardPageReducer, initialDashboardPageState } from "./_state/dashboard-page.reducer";
 
 // ── chart constants ───────────────────────────────────────────────────────────
@@ -1534,6 +1535,8 @@ export default function DashboardPage() {
             )}
           </div>
         </Card>
+
+        <IssueStatsCard companyId={companyId} />
 
         {/* Findings */}
         <Card className="p-4">

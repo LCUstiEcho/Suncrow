@@ -12,6 +12,7 @@
   "Exporting {percent}%": "Exportando {percent}%",
   "Exports run in the background and are kept for 7 days.": "As exportações rodam em segundo plano e são mantidas por 7 dias.",
   "Finding report": "Relatório de vulnerabilidade",
+  "Finding issue report": "Relatório de problemas de vulnerabilidade",
   "Finished": "Concluído",
   "Mark all read": "Marcar todas como lidas",
   "Mark read": "Marcar como lida",
@@ -6784,5 +6785,19 @@
   "Split into issue #{id}": "Dividido no problema #{id}",
   "Split selected": "Dividir selecionados",
   "Split issue": "Dividir problema",
-  "Selected members move into a new issue. Relations inside the selection are kept.": "Os membros selecionados vão para um novo problema. As relações internas são mantidas."
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Os membros selecionados vão para um novo problema. As relações internas são mantidas.",
+  "{count} new suggestions": "{count} novas sugestões",
+  "Export started": "Exportação iniciada",
+  "Auto-accept rule suggestions": "Aceitar sugestões de regra automaticamente",
+  "Auto-accept rule suggestions: on": "Aceitar sugestões de regra: ligado",
+  "Auto-accept rule suggestions: off": "Aceitar sugestões de regra: desligado",
+  "Scan now": "Verificar agora",
+  "Export issues": "Exportar problemas",
+  "Matched {matched} of {total}": "{matched} de {total} correspondentes",
+  "Show fewer members": "Mostrar menos membros",
+  "Show all {count} members": "Mostrar todos os {count} membros",
+  "Exports the current filtered issues with their summary report and member index.": "Exporta os problemas filtrados com o relatório resumido e o índice de membros.",
+  "Markdown": "Markdown",
+  "Markdown (ZIP)": "Markdown (ZIP)",
+  "Primary count": "Contagem principal"
 }

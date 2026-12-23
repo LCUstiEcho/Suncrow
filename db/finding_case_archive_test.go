@@ -155,3 +155,37 @@ func TestFindingCaseArchiveSidecarDoesNotResurrectDissolvedIssue(t *testing.T) {
 		t.Fatalf("expected a pending restore suggestion, got %+v", suggestions)
 	}
 }
+
+func TestFindingCaseArchiveRestoreKeepsBypassFindingIndependent(t *testing.T) {
+	d := newFindingCaseTestDB(t)
+	taskID, f1, f2 := archiveIssueTestTask(t, d)
+	if _, err := d.FindingCaseIDForFinding(f1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE findings SET dedup_bypass=TRUE, duplicate_of=NULL WHERE id=$1`, f2); err != nil {
+		t.Fatal(err)
+	}
+	archiveID, snapshot := archiveIssueSnapshot(t, d, taskID)
+	archiveIssueRestore(t, d, archiveID, snapshot)
+
+	if got, err := d.FindingCaseIDForFinding(f2); err != nil || got != 0 {
+		t.Fatalf("dedup_bypass finding auto re-attached: case=%d err=%v", got, err)
+	}
+	var bypass bool
+	if err := d.QueryRow(`SELECT COALESCE(dedup_bypass,false) FROM findings WHERE id=$1`, f2).Scan(&bypass); err != nil || !bypass {
+		t.Fatalf("dedup_bypass flag lost after restore: %v", err)
+	}
+	var pending int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM finding_case_suggestions WHERE finding_id=$1 AND state='pending'`, f2).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("dedup_bypass finding got %d pending suggestions", pending)
+	}
+	if _, err := d.ConsumeFindingCaseRecomputeQueue(50); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.FindingCaseIDForFinding(f2); err != nil || got != 0 {
+		t.Fatalf("dedup_bypass finding attached after reconcile: case=%d err=%v", got, err)
+	}
+}

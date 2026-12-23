@@ -12,6 +12,7 @@
   "Exporting {percent}%": "正在导出 {percent}%",
   "Exports run in the background and are kept for 7 days.": "导出在后台运行，记录保留 7 天。",
   "Finding report": "漏洞报告",
+  "Finding issue report": "漏洞问题报告",
   "Finished": "已完成",
   "Mark all read": "全部标为已读",
   "Mark read": "标为已读",
@@ -6784,5 +6785,19 @@
   "Split into issue #{id}": "已拆分为问题 #{id}",
   "Split selected": "拆分所选",
   "Split issue": "拆分问题",
-  "Selected members move into a new issue. Relations inside the selection are kept.": "所选成员会移入一个新问题，成员之间的关系会保留。"
+  "Selected members move into a new issue. Relations inside the selection are kept.": "所选成员会移入一个新问题，成员之间的关系会保留。",
+  "{count} new suggestions": "新增 {count} 条建议",
+  "Export started": "导出已开始",
+  "Auto-accept rule suggestions": "自动采纳规则建议",
+  "Auto-accept rule suggestions: on": "自动采纳规则建议：开",
+  "Auto-accept rule suggestions: off": "自动采纳规则建议：关",
+  "Scan now": "立即扫描",
+  "Export issues": "导出问题",
+  "Matched {matched} of {total}": "命中 {matched} / {total}",
+  "Show fewer members": "收起成员",
+  "Show all {count} members": "显示全部 {count} 个成员",
+  "Exports the current filtered issues with their summary report and member index.": "按当前筛选导出问题及其汇总报告与成员索引。",
+  "Markdown": "Markdown",
+  "Markdown (ZIP)": "Markdown (ZIP)",
+  "Primary count": "主口径"
 }

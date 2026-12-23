@@ -13,9 +13,18 @@ import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -27,6 +36,7 @@ import type {
   Severity,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 import { IssueMergeDialog } from "./issue-merge-dialog";
 
@@ -106,12 +116,30 @@ export function IssuesView({ company }: { company?: string }) {
   const [loading, setLoading] = React.useState(true);
   const [loaded, setLoaded] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
-  const [expanded, setExpanded] = React.useState<number | null>(null);
+  const [openParam, setOpenParam] = useQueryState("open", "");
+  const expanded = openParam && /^\d+$/.test(openParam) ? Number(openParam) : null;
   const [details, setDetails] = React.useState<Record<number, FindingCase>>({});
   const [detailLoading, setDetailLoading] = React.useState<number | null>(null);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
   const [decidingId, setDecidingId] = React.useState<number | null>(null);
+  const [ruleAutoAccept, setRuleAutoAccept] = React.useState(false);
+  const [ruleBusy, setRuleBusy] = React.useState(false);
+  const [showAllMembers, setShowAllMembers] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportFormat, setExportFormat] = React.useState<"json" | "md-single" | "md-zip">("json");
+  const [exporting, setExporting] = React.useState(false);
+
+  React.useEffect(() => {
+    api
+      .getFindingCaseRuleSettings()
+      .then((s) => setRuleAutoAccept(Boolean(s.auto_accept)))
+      .catch(() => undefined);
+  }, []);
+
+  React.useEffect(() => {
+    setShowAllMembers(false);
+  }, [openParam]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchInput.trim()), 300);
@@ -170,10 +198,10 @@ export function IssuesView({ company }: { company?: string }) {
 
   const toggleExpand = (id: number) => {
     if (expanded === id) {
-      setExpanded(null);
+      setOpenParam("");
       return;
     }
-    setExpanded(id);
+    setOpenParam(String(id));
     if (details[id]) return;
     setDetailLoading(id);
     api
@@ -184,6 +212,58 @@ export function IssuesView({ company }: { company?: string }) {
   };
 
   const refresh = () => setReloadKey((k) => k + 1);
+
+  const filterQueryString = () => {
+    const qs = new URLSearchParams();
+    if (state !== "all") qs.set("state", state);
+    if (company) qs.set("company", company);
+    if (severity !== "all") qs.set("severity", severity);
+    if (groupKind !== "all") qs.set("group_kind", groupKind);
+    if (reportState !== "all") qs.set("report_state", reportState);
+    if (query) qs.set("q", query);
+    qs.set("sort", sort);
+    return qs.toString();
+  };
+
+  const runRuleScan = async () => {
+    setRuleBusy(true);
+    try {
+      const res = await api.runFindingCaseRuleSuggestions();
+      toast.success(t("{count} new suggestions", { count: res.created }));
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+
+  const toggleRuleAutoAccept = async (next: boolean) => {
+    setRuleBusy(true);
+    try {
+      const res = await api.setFindingCaseRuleSettings(next);
+      setRuleAutoAccept(Boolean(res.auto_accept));
+      toast.success(t("Saved"));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+
+  const submitIssueExport = async () => {
+    setExporting(true);
+    try {
+      await api.startFindingIssueExportJob({ format: exportFormat, filters: filterQueryString() });
+      notifyExportJobsChanged();
+      toast.success(t("Export started"));
+      setExportOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const decideSuggestion = async (id: number, accept: boolean) => {
     setDecidingId(id);
@@ -327,6 +407,21 @@ export function IssuesView({ company }: { company?: string }) {
             : null}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={ruleAutoAccept ? "secondary" : "outline"}
+            onClick={() => void toggleRuleAutoAccept(!ruleAutoAccept)}
+            disabled={ruleBusy}
+            title={t("Auto-accept rule suggestions")}
+          >
+            {ruleAutoAccept ? t("Auto-accept rule suggestions: on") : t("Auto-accept rule suggestions: off")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void runRuleScan()} disabled={ruleBusy}>
+            {t("Scan now")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setExportOpen(true)}>
+            {t("Export issues")}
+          </Button>
           <Button size="sm" variant="outline" onClick={refresh} disabled={loading}>
             <RefreshCwIcon className={cn(loading && "animate-spin")} /> {t("Refresh")}
           </Button>
@@ -339,7 +434,7 @@ export function IssuesView({ company }: { company?: string }) {
       {suggestions.length > 0 && (
         <Card className="gap-0 border-dashed">
           <CardContent className="flex flex-col gap-2 px-4 py-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-sm">{t("Pending suggestions")}</span>
               <Badge variant="secondary">{suggestions.length}</Badge>
               <span className="text-muted-foreground text-xs">
@@ -434,6 +529,16 @@ export function IssuesView({ company }: { company?: string }) {
                         <Badge variant="outline">
                           {t("{count} members", { count: c.member_count ?? c.members?.length ?? 0 })}
                         </Badge>
+                        {typeof c.matched_member_count === "number" &&
+                          c.matched_member_count > 0 &&
+                          c.matched_member_count < (c.member_count ?? 0) && (
+                            <Badge variant="outline">
+                              {t("Matched {matched} of {total}", {
+                                matched: c.matched_member_count,
+                                total: c.member_count ?? 0,
+                              })}
+                            </Badge>
+                          )}
                         <Badge
                           variant={c.report_dirty ? "destructive" : c.report_status === "ready" ? "secondary" : "outline"}
                         >
@@ -448,6 +553,9 @@ export function IssuesView({ company }: { company?: string }) {
                         <Button asChild size="sm" variant="ghost">
                           <Link href={`/function/findings/issue?id=${c.id}`}>{t("Open issue")}</Link>
                         </Button>
+                        <Button asChild size="sm" variant="ghost">
+                          <Link href={`/function/findings/issue?id=${c.id}&tab=report`}>{t("Summary report")}</Link>
+                        </Button>
                       </div>
                     </div>
                     {open && (
@@ -458,7 +566,7 @@ export function IssuesView({ company }: { company?: string }) {
                           </div>
                         ) : (
                           <div className="flex flex-col gap-1.5">
-                            {(detail.members ?? []).map((m) => (
+                            {(showAllMembers ? (detail.members ?? []) : (detail.members ?? []).slice(0, 5)).map((m) => (
                               <div key={m.finding_id} className="flex flex-wrap items-center gap-2 text-xs">
                                 {severityBadge(m.severity)}
                                 <Link
@@ -481,6 +589,17 @@ export function IssuesView({ company }: { company?: string }) {
                                   </Badge>
                                 ))}
                               </div>
+                            )}
+                            {(detail.members?.length ?? 0) > 5 && (
+                              <button
+                                type="button"
+                                className="self-start text-primary text-xs hover:underline"
+                                onClick={() => setShowAllMembers((v) => !v)}
+                              >
+                                {showAllMembers
+                                  ? t("Show fewer members")
+                                  : t("Show all {count} members", { count: detail.members?.length ?? 0 })}
+                              </button>
                             )}
                             <div className="pt-1">
                               <Button asChild size="sm" variant="link" className="h-auto px-0">
@@ -521,6 +640,36 @@ export function IssuesView({ company }: { company?: string }) {
           refresh();
         }}
       />
+
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Export issues")}</DialogTitle>
+            <DialogDescription>
+              {t("Exports the current filtered issues with their summary report and member index.")}
+            </DialogDescription>
+          </DialogHeader>
+          <Select value={exportFormat} onValueChange={(v) => setExportFormat(v as typeof exportFormat)}>
+            <SelectTrigger aria-label={t("Format")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="json">JSON</SelectItem>
+              <SelectItem value="md-single">{t("Markdown")}</SelectItem>
+              <SelectItem value="md-zip">{t("Markdown (ZIP)")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitIssueExport()} disabled={exporting}>
+              {exporting ? <Spinner /> : null}
+              {t("Export")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

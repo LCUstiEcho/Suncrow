@@ -104,6 +104,40 @@ func (s *Server) runFindingCaseReportLoop(ctx context.Context) {
 	}
 }
 
+const findingCaseRuleSuggestionInterval = 5 * time.Minute
+
+// runFindingCaseRuleSuggestionLoop periodically scans deterministic merge
+// candidates and records rule suggestions. When the operator enabled
+// "auto accept rule suggestions", valid rule suggestions are accepted with the
+// rule-auto actor; AI suggestions are never touched here.
+func (s *Server) runFindingCaseRuleSuggestionLoop(ctx context.Context) {
+	ticker := time.NewTicker(findingCaseRuleSuggestionInterval)
+	defer ticker.Stop()
+	for {
+		s.runFindingCaseRuleSuggestionPass()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) runFindingCaseRuleSuggestionPass() {
+	if s.m == nil || s.m.pg == nil {
+		return
+	}
+	res, err := s.m.pg.RunFindingCaseRuleSuggestions(50)
+	if err != nil {
+		log.Printf("[finding-case] rule suggestions: %v", err)
+		return
+	}
+	if res.Created > 0 || res.AutoAccepted > 0 || res.Expired > 0 {
+		log.Printf("[finding-case] rule suggestions: candidates=%d created=%d auto_accepted=%d expired=%d",
+			res.Candidates, res.Created, res.AutoAccepted, res.Expired)
+	}
+}
+
 func (s *Server) claimAndGenerateFindingCaseReports(ctx context.Context) {
 	if s.m == nil || s.m.pg == nil {
 		return

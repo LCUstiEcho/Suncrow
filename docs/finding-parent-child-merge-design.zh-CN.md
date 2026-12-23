@@ -1,6 +1,6 @@
 # Finding 父子归并（问题聚合）设计
 
-状态：v0.8 已实施（Phase 1 + Phase 2；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n）
+状态：v0.9 已实施（Phase 1 + Phase 2 + Phase 3 主体；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n；本轮补齐规则同根因建议引擎与自动采纳开关、issue 口径异步导出、成员/观测命中计数、URL 深链与总览页 issue 卡片，详见 §8.3）
 日期：2026-12-23
 范围：全局发现页 `/function/findings`、finding 详情页、finding case 能力，以及与任务 / 资产 / 风险 / 报告 / 导出的计数口径
 关联：[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-verification-workflow.zh-CN.md`](risk-verification-workflow.zh-CN.md)
@@ -537,6 +537,16 @@
 | Phase 2 页面与交互 | “按问题”视图与折叠子表（关系徽标）、父项详情页（汇总报告 tab 默认：生成/过期提示/版本/语言/导出；关联关系 tab）、带关系类型的手动归并/合并对话框、子项所属问题与返回路径、i18n、reducer 测试 | 展开/分页/筛选/返回刷新行为稳定；问题数与观测数在列表、卡片、分页一致；打开问题即可阅读完整汇总报告，无需逐个看子报告；无 N+1 请求 |
 | Phase 3 自动化与全局口径 | 关系建议（同根因/组合提升）与可配置自动归并（组合类永不自动）、汇总报告自动重生成/冲突检测/翻译缓存、风险引用问题、报告/导出/看板统一口径、复测聚合、对账任务 | 自动归并可关闭、可审计、可撤销；AI 不直接写级别/状态；风险不因观测增加重复；导出与页面口径一致；报告自动刷新不覆盖人工版 |
 | Phase 4 可选增强 | 批量操作、问题时间线/关系图可视化增强、报告模板/差异对比增强、按问题的资产树聚合 | 视实际使用反馈再定 |
+
+### 8.3 落地记录（v0.9）
+
+- 规则建议引擎：`RunFindingCaseRuleSuggestions` 按 `(asset_ref_id, lower(vulnclass))` 聚合 ≥2 条 active、非 `duplicate_of`、非 `dedup_bypass`、非 dismissed 的 finding，企业不一致时跳过；建议 `source='rule'`、`relation_kind='same_root_cause'`、confidence 0.6。同 digest 已 rejected/expired 的建议不复活；accept 时若目标已失效/冲突，建议转 `expired`。
+- 自动采纳：设置键 `finding_case_rule_auto_accept`（`GET/PUT /api/exploration/finding-cases/rule-suggestions/settings`），开启后规则建议以 `rule-auto` actor 走同一 accept 路径（可审计、可撤销）；AI 来源建议永不自动接受，组合提升类不参与自动归并。
+- 调度：服务端 singleton 角色 `finding-case-rule-suggestions` 每 5 分钟执行一轮；`POST /api/exploration/finding-cases/rule-suggestions/run` 支持手动触发并返回 `candidates / created / auto_accepted / expired`。
+- issue 口径异步导出：`POST /api/export-jobs/finding-issues`（`format` 支持 `json` / `md-single` / `md-zip`，`filters` 复用列表查询串），导出父项当前汇总报告 + 成员索引 + 关系，JSON 带 `scope:"issue"`、`issue_count`、`observation_count`；导出历史页显示“漏洞问题报告”。
+- 列表与统计：按成员级筛选（`q` / `severity` / `company`）时返回 `matched_member_count`、`matched_observation_count`；任务侧 case 列表改为批量装载，去掉 N+1。
+- 前端：问题视图支持搜索/严重级别/归并类型/报告状态/排序、展开状态写入 `?open=<caseId>`、子项默认显示前 5 条并可“显示全部”、父项行展示 `Matched x of y` 与汇总报告快捷入口、拆分对话框、报告版本/语言切换；总览页新增 issue 口径统计卡（按企业过滤）。
+- 已知简化：展开子项采用“前 5 / 全部”而非独立分页；组合提升自动建议、复测聚合与独立对账任务仍属后续迭代。
 
 ## 9. 测试矩阵与验收
 

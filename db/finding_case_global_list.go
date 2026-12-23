@@ -286,7 +286,102 @@ func (d *DB) ListFindingCasesGlobalFiltered(filter FindingCaseListFilter) ([]*Fi
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := d.fillMatchedMemberCounts(filter, items); err != nil {
+		return nil, 0, err
+	}
 	return items, total, nil
+}
+
+// ListFindingCasesForExport returns every issue matching filter (capped) with
+// members and relations, for the asynchronous issue-scope export.
+func (d *DB) ListFindingCasesForExport(filter FindingCaseListFilter, max int) ([]*FindingCase, error) {
+	filter.normalize()
+	if max <= 0 || max > 5000 {
+		max = 2000
+	}
+	where, args := filter.caseWhere(false)
+	args = append(args, max)
+	query := fmt.Sprintf(`SELECT c.id FROM finding_cases c%s%s LIMIT $%d`, where, filter.orderBy(), len(args))
+	rows, err := d.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return d.loadFindingCaseSummaries(ids)
+}
+
+// fillMatchedMemberCounts annotates each issue with how many of its members
+// match the member-level part of the filter (q / severity / company). When no
+// member-level filter is set every member matches.
+func (d *DB) fillMatchedMemberCounts(filter FindingCaseListFilter, items []*FindingCase) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, c := range items {
+		ids = append(ids, c.ID)
+	}
+	var clauses []string
+	var args []any
+	args = append(args, ids)
+	if filter.Query != "" {
+		args = append(args, "%"+filter.Query+"%")
+		n := len(args)
+		clauses = append(clauses, fmt.Sprintf(`(COALESCE(f.name,'') ILIKE $%d OR COALESCE(f.vulnclass,'') ILIKE $%d OR COALESCE(f.summary,'') ILIKE $%d)`, n, n, n))
+	}
+	if filter.Severity != "" {
+		args = append(args, filter.Severity)
+		clauses = append(clauses, fmt.Sprintf("f.severity=$%d", len(args)))
+	}
+	if filter.CompanyID > 0 {
+		args = append(args, filter.CompanyID)
+		clauses = append(clauses, fmt.Sprintf(`EXISTS (SELECT 1 FROM finding_asset_refs fr
+JOIN asset_refs ar ON ar.id=fr.asset_ref_id
+JOIN asset_owner_scopes os ON os.id=ar.owner_scope_id
+WHERE fr.finding_id=f.id AND os.kind='company' AND os.company_id=$%d)`, len(args)))
+	}
+	query := `SELECT m.case_id, COUNT(*) FROM finding_case_members m JOIN findings f ON f.id=m.finding_id
+WHERE m.case_id = ANY($1::bigint[])`
+	if len(clauses) > 0 {
+		query += " AND " + strings.Join(clauses, " AND ")
+	}
+	query += " GROUP BY m.case_id"
+	rows, err := d.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	matched := map[int64]int{}
+	for rows.Next() {
+		var caseID int64
+		var n int
+		if err := rows.Scan(&caseID, &n); err != nil {
+			return err
+		}
+		matched[caseID] = n
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range items {
+		n := matched[c.ID]
+		c.MatchedMemberCount = n
+		c.MatchedObservationCount = n
+	}
+	return nil
 }
 
 // FindingCaseGlobalStatsFiltered computes the issue / observation counters for
