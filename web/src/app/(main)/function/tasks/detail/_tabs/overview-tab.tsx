@@ -7,6 +7,7 @@ import {
   AlertTriangleIcon,
   BugIcon,
   CheckIcon,
+  ChevronRightIcon,
   ClockIcon,
   CoinsIcon,
   ListChecksIcon,
@@ -38,6 +39,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -60,6 +62,7 @@ import type {
   TaskMode,
   TaskScopeRow,
 } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import { initialOverviewTabState, overviewTabReducer } from "../_state/overview-tab.reducer";
 import {
@@ -127,6 +130,90 @@ const SCOPE_SOURCE_LABELS: Record<TaskScopeRow["source"], string> = {
   manual: t("Manual"),
 };
 
+// Past this many rows the flat list becomes hard to scan, so rows are grouped
+// by kind into collapsible sections.
+const SCOPE_FLAT_ROW_LIMIT = 8;
+// Rows shown inside an expanded group before "Show more" reveals the rest.
+const SCOPE_GROUP_ROW_LIMIT = 8;
+
+function ScopeRowItem({
+  row,
+  taskId,
+  showKind,
+  grouped,
+  approvingScopeId,
+  onApprove,
+  onRemove,
+}: {
+  row: TaskScopeRow;
+  taskId: string;
+  showKind: boolean;
+  grouped?: boolean;
+  approvingScopeId: number | null;
+  onApprove: (row: TaskScopeRow) => void;
+  onRemove: (row: TaskScopeRow) => void;
+}) {
+  const value = scopeValue(row);
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 text-sm",
+        grouped ? "rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50" : "rounded-md border px-2.5 py-1.5",
+      )}
+    >
+      {showKind && (
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
+          {SCOPE_KIND_LABELS[row.kind]}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={value}>
+        {value}
+      </span>
+      <span className="shrink-0 text-muted-foreground text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+      {row.task_id.toString() === taskId &&
+        (row.approved_by_operator ? (
+          <span
+            className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-600 text-xs dark:text-emerald-400"
+            title={
+              [row.approved_by, row.approved_at ? new Date(row.approved_at).toLocaleString(intlLocale) : ""]
+                .filter(Boolean)
+                .join(" · ") || t("Approved")
+            }
+          >
+            {t("Approved")}
+          </span>
+        ) : (
+          <>
+            <span
+              className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-600 text-xs dark:text-amber-400"
+              title={t("Coverage only: counts toward testing coverage but does not grant network egress.")}
+            >
+              {t("Coverage only")}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 shrink-0 px-1.5"
+              disabled={approvingScopeId !== null}
+              title={t("Approve for this task")}
+              onClick={() => onApprove(row)}
+            >
+              <ShieldCheckIcon className="size-3.5" />
+              {t("Approve")}
+            </Button>
+          </>
+        ))}
+      {row.task_id.toString() === taskId ? (
+        <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" onClick={() => onRemove(row)}>
+          <Trash2Icon className="size-3.5 text-red-500" />
+        </Button>
+      ) : (
+        <span className="shrink-0 text-muted-foreground text-xs">{t("Inherited")}</span>
+      )}
+    </div>
+  );
+}
+
 function taskModeLabel(mode?: TaskMode): string {
   if (mode === "coverage") return t("Coverage task");
   if (mode === "triage") return t("Finding triage");
@@ -171,6 +258,70 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
     return [...groups.entries()];
   }, [pendingScopeRows]);
+  // Scope list display: flat for short lists, collapsed by kind once it grows.
+  const scopeGrouped = scope.length > SCOPE_FLAT_ROW_LIMIT;
+  const pendingScopeKindKey = React.useMemo(
+    () => [...new Set(pendingScopeRows.map((row) => row.kind))].sort().join(","),
+    [pendingScopeRows],
+  );
+  const scopeGroups = React.useMemo(() => {
+    const pendingIds = new Set(pendingScopeRows.map((row) => row.id));
+    const byKind = new Map<TaskScopeRow["kind"], TaskScopeRow[]>();
+    for (const row of scope) {
+      const rows = byKind.get(row.kind) ?? [];
+      rows.push(row);
+      byKind.set(row.kind, rows);
+    }
+    return (Object.keys(SCOPE_KIND_LABELS) as TaskScopeRow["kind"][])
+      .filter((kind) => byKind.has(kind))
+      .map((kind) => {
+        const rows = byKind.get(kind) ?? [];
+        return {
+          kind,
+          // Rows waiting for approval surface first so they are visible without expanding further.
+          rows: [...rows].sort((a, b) => Number(pendingIds.has(b.id)) - Number(pendingIds.has(a.id))),
+          pendingCount: rows.filter((row) => pendingIds.has(row.id)).length,
+        };
+      });
+  }, [scope, pendingScopeRows]);
+  const [expandedScopeKinds, setExpandedScopeKinds] = React.useState<ReadonlySet<TaskScopeRow["kind"]>>(
+    () => new Set(),
+  );
+  const [fullScopeKinds, setFullScopeKinds] = React.useState<ReadonlySet<TaskScopeRow["kind"]>>(() => new Set());
+  // Groups that contain pending rows open automatically so the approve actions stay reachable.
+  React.useEffect(() => {
+    if (!pendingScopeKindKey) return;
+    const pendingKinds = pendingScopeKindKey.split(",") as TaskScopeRow["kind"][];
+    setExpandedScopeKinds((prev) => {
+      if (pendingKinds.every((kind) => prev.has(kind))) return prev;
+      const next = new Set(prev);
+      for (const kind of pendingKinds) next.add(kind);
+      return next;
+    });
+  }, [pendingScopeKindKey]);
+  const toggleScopeKind = (kind: TaskScopeRow["kind"], open: boolean) =>
+    setExpandedScopeKinds((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(kind);
+      else next.delete(kind);
+      return next;
+    });
+  const showAllScopeRows = (kind: TaskScopeRow["kind"]) =>
+    setFullScopeKinds((prev) => {
+      if (prev.has(kind)) return prev;
+      const next = new Set(prev);
+      next.add(kind);
+      return next;
+    });
+  const allScopeKindsExpanded = scopeGroups.length > 0 && scopeGroups.every((g) => expandedScopeKinds.has(g.kind));
+  const toggleAllScopeGroups = () => {
+    if (allScopeKindsExpanded) {
+      setExpandedScopeKinds(new Set());
+      setFullScopeKinds(new Set());
+    } else {
+      setExpandedScopeKinds(new Set(scopeGroups.map((g) => g.kind)));
+    }
+  };
   // Goal management: goal list + add form + inline edit state.
   const { items: goals } = state.goals;
   const { pending: goalBusy, error: goalErr } = state.requests.goals;
@@ -1104,67 +1255,97 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {scopeErr && <span className="text-xs text-red-500">{scopeErr}</span>}
           </div>
           {/* Scope list */}
-          {scope.length > 0 ? (
-            <div className="flex flex-col gap-1.5">
-              {scope.map((row) => (
-                <div key={row.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
-                  <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
-                    {SCOPE_KIND_LABELS[row.kind]}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
-                  <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
-                  {row.task_id.toString() === taskId &&
-                    (row.approved_by_operator ? (
-                      <span
-                        className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-600 dark:text-emerald-400"
-                        title={
-                          [row.approved_by, row.approved_at ? new Date(row.approved_at).toLocaleString(intlLocale) : ""]
-                            .filter(Boolean)
-                            .join(" · ") || t("Approved")
-                        }
-                      >
-                        {t("Approved")}
-                      </span>
-                    ) : (
-                      <>
-                        <span
-                          className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
-                          title={t("Coverage only: counts toward testing coverage but does not grant network egress.")}
-                        >
-                          {t("Coverage only")}
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-6 shrink-0 px-1.5"
-                          disabled={approvingScopeId !== null}
-                          title={t("Approve for this task")}
-                          onClick={() => void approveScope(row)}
-                        >
-                          <ShieldCheckIcon className="size-3.5" />
-                          {t("Approve")}
-                        </Button>
-                      </>
-                    ))}
-                  {row.task_id.toString() === taskId ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 shrink-0 px-1.5"
-                      onClick={() => void removeScope(row)}
-                    >
-                      <Trash2Icon className="size-3.5 text-red-500" />
-                    </Button>
-                  ) : (
-                    <span className="text-muted-foreground shrink-0 text-xs">{t("Inherited")}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
+          {scope.length === 0 && (
             <p className="text-muted-foreground text-sm">
               {t("No test scope yet; once added it serves as the asset coverage denominator.")}
             </p>
+          )}
+          {scopeGrouped && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-muted-foreground text-xs"
+                  onClick={toggleAllScopeGroups}
+                >
+                  {allScopeKindsExpanded ? t("Collapse all") : t("Expand all")}
+                </Button>
+              </div>
+              {scopeGroups.map((group) => {
+                const open = expandedScopeKinds.has(group.kind);
+                const showAll = fullScopeKinds.has(group.kind);
+                const visibleRows = open ? group.rows.slice(0, showAll ? group.rows.length : SCOPE_GROUP_ROW_LIMIT) : [];
+                const hiddenCount = group.rows.length - visibleRows.length;
+                return (
+                  <Collapsible
+                    key={group.kind}
+                    open={open}
+                    onOpenChange={(next) => toggleScopeKind(group.kind, next)}
+                    className="overflow-hidden rounded-lg border"
+                  >
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                        <span className="font-medium">{SCOPE_KIND_LABELS[group.kind]}</span>
+                        <Badge variant="secondary" className="h-5 px-1.5 font-normal tabular-nums">
+                          {group.rows.length}
+                        </Badge>
+                        {group.pendingCount > 0 && (
+                          <span className="ml-auto shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-600 text-xs dark:text-amber-400">
+                            {t("Pending")} {group.pendingCount}
+                          </span>
+                        )}
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="flex flex-col gap-0.5 border-t p-1.5">
+                        {visibleRows.map((row) => (
+                          <ScopeRowItem
+                            key={row.id}
+                            row={row}
+                            taskId={taskId}
+                            showKind={false}
+                            grouped
+                            approvingScopeId={approvingScopeId}
+                            onApprove={(r) => void approveScope(r)}
+                            onRemove={(r) => void removeScope(r)}
+                          />
+                        ))}
+                        {hiddenCount > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="mt-0.5 h-7 self-center px-2 text-muted-foreground text-xs"
+                            onClick={() => showAllScopeRows(group.kind)}
+                          >
+                            {t("Show more (+{count})", { count: hiddenCount })}
+                          </Button>
+                        )}
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                );
+              })}
+            </div>
+          )}
+          {scope.length > 0 && !scopeGrouped && (
+            <div className="flex flex-col gap-1.5">
+              {scope.map((row) => (
+                <ScopeRowItem
+                  key={row.id}
+                  row={row}
+                  taskId={taskId}
+                  showKind
+                  approvingScopeId={approvingScopeId}
+                  onApprove={(r) => void approveScope(r)}
+                  onRemove={(r) => void removeScope(r)}
+                />
+              ))}
+            </div>
           )}
         </CardContent>
       </Card>
