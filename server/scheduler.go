@@ -118,9 +118,10 @@ func (sc *Scheduler) step() {
 	if err != nil {
 		return
 	}
-	if len(triggers) == 0 {
-		return
-	}
+	// Do not short-circuit on zero enabled triggers: every fire* below advances
+	// its watermark (or fired set) even when no trigger wants the events, so a
+	// trigger enabled later only sees events that happen after it went live
+	// instead of replaying the whole backlog accumulated while none existed.
 	sc.fireIntervals(triggers)
 	sc.fireFindings(triggers)
 	sc.fireGoals(triggers)
