@@ -355,12 +355,18 @@ func (s *Server) FingerprintTarget(ctx context.Context, t *Task, goalURL string)
 // dial is also resolved, validated and pinned against that policy first, even
 // when the target gate is off. The fingerprint always runs with the task's
 // scope on its context; a scope lost on the way fails the dial closed.
-func fingerprintTransport(policy *sandbox.EgressPolicy) *http.Transport {
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		base = &http.Transport{}
+// fingerprintBaseTransport is the template fingerprintTransport clones. It is
+// a variable so tests can model an environment proxy without replacing the
+// process-wide http.DefaultTransport that unrelated goroutines also use.
+var fingerprintBaseTransport = func() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return base
 	}
-	tr := base.Clone()
+	return &http.Transport{}
+}
+
+func fingerprintTransport(policy *sandbox.EgressPolicy) *http.Transport {
+	tr := fingerprintBaseTransport().Clone()
 	tr.Proxy = nil
 	dial := intercept.PinnedDialer("target_fingerprint", true)
 	if policy != nil {

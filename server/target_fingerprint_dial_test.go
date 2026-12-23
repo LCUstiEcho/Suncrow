@@ -41,9 +41,13 @@ func fingerprintGate(t *testing.T) (g *gateServer, task *Task, res *countingReso
 	}
 	decide(t, g, id, "allowed")
 
-	failDefaultTransportDials(t)
 	envProxy, _ := url.Parse("http://env-proxy.invalid:3128")
-	http.DefaultTransport.(*http.Transport).Proxy = http.ProxyURL(envProxy)
+	base := fingerprintBaseTransport().Clone()
+	base.Proxy = http.ProxyURL(envProxy)
+	base.DialContext = failDials(t, "a client cloned from the fingerprint base transport")
+	origBase := fingerprintBaseTransport
+	fingerprintBaseTransport = func() *http.Transport { return base }
+	t.Cleanup(func() { fingerprintBaseTransport = origBase })
 	return g, task, res, dialer, goal, port, h.Load
 }
 
