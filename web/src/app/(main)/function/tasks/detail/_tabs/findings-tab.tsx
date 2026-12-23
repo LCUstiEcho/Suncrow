@@ -10,9 +10,11 @@ import { toast } from "sonner";
 import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { StatusBadge } from "@/components/status-badge";
 import { StatusSelectItem } from "@/components/status-select-item";
+import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectTrigger } from "@/components/ui/select";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
@@ -154,6 +156,7 @@ function Row({
 
 export function FindingsTab({ taskId }: { taskId: string }) {
   const [findings, setFindings] = React.useState<Finding[]>([]);
+  const listRef = React.useRef<HTMLDivElement>(null);
   const [sortPreference, setSortPreference] = useStoredSortPreference(
     FINDING_SORT_PREFERENCE_KEY,
     FINDING_SORT_FIELDS,
@@ -201,6 +204,8 @@ export function FindingsTab({ taskId }: { taskId: string }) {
       if (compared !== 0) return sortPreference.direction === "asc" ? compared : -compared;
       return b.id.localeCompare(a.id, undefined, { numeric: true });
     });
+  const pagination = useClientPagination(items, `${taskId}:${sortPreference.direction}`);
+  const scrollListToTop = () => listRef.current?.scrollTo({ top: 0 });
 
   return (
     <Card className="flex max-h-full min-h-0 flex-col gap-0 py-0">
@@ -229,8 +234,8 @@ export function FindingsTab({ taskId }: { taskId: string }) {
           )}
         </button>
       </div>
-      <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain px-0">
-        {items.map((f) => (
+      <CardContent ref={listRef} className="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain px-0">
+        {pagination.pageItems.map((f) => (
           <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
         ))}
         {items.length === 0 && (
@@ -239,6 +244,21 @@ export function FindingsTab({ taskId }: { taskId: string }) {
           </p>
         )}
       </CardContent>
+      {items.length > 0 && (
+        <TablePagination
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={pagination.total}
+          onPageChange={(nextPage) => {
+            pagination.setPage(nextPage);
+            scrollListToTop();
+          }}
+          onPageSizeChange={(nextPageSize) => {
+            pagination.onPageSizeChange(nextPageSize);
+            scrollListToTop();
+          }}
+        />
+      )}
     </Card>
   );
 }
