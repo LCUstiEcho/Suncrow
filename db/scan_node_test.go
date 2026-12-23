@@ -201,8 +201,25 @@ func TestScanNodeInstanceSupersedeAndStaleResult(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.NodeWorkHeartbeat(local.ID, oldInstance, item.ID); !errors.Is(err, ErrScanNodeSuperseded) {
-		t.Fatalf("old heartbeat err = %v, want ErrScanNodeSuperseded", err)
+	requeued, err := store.GetScanWorkItem(item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requeued.State != scan.WorkItemStatusPending || requeued.LeaseNodeID != nil || requeued.LeaseInstanceID != "" {
+		t.Fatalf("work item after supersede = %+v, want pending with the old lease cleared", requeued)
+	}
+	if requeued.Attempt != item.Attempt {
+		t.Fatalf("requeue changed attempt: %d -> %d", item.Attempt, requeued.Attempt)
+	}
+	var lostRuns int
+	if err := d.QueryRow(`SELECT count(*) FROM scan_runs WHERE work_item_id=$1 AND status='lost'`, item.ID).Scan(&lostRuns); err != nil {
+		t.Fatal(err)
+	}
+	if lostRuns != 1 {
+		t.Fatalf("lost runs after supersede = %d, want 1", lostRuns)
+	}
+	if _, err := store.NodeWorkHeartbeat(local.ID, oldInstance, item.ID); !errors.Is(err, ErrScanLeaseStale) {
+		t.Fatalf("old heartbeat err = %v, want ErrScanLeaseStale once the supersede released its lease", err)
 	}
 	_, err = store.CompleteScanWorkForNode(local.ID, scan.ScanResultBatch{
 		WorkItemID: item.ID, LeaseEpoch: item.LeaseEpoch, NodeInstanceID: oldInstance,
@@ -226,6 +243,16 @@ func TestScanNodeInstanceSupersedeAndStaleResult(t *testing.T) {
 	}
 	if !superseded || !rejected {
 		t.Fatalf("node events missing supersede/rejection: %+v", events)
+	}
+	if _, err := d.Exec(`UPDATE scan_work_items SET not_before=now()-interval '1 second' WHERE id=$1`, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := store.ClaimScanWork(local, newInstance, 1)
+	if err != nil || len(retry) != 1 || retry[0].WorkItem.ID != item.ID {
+		t.Fatalf("replacement instance should claim the requeued item: %v %+v", err, retry)
+	}
+	if retry[0].WorkItem.Attempt != item.Attempt+1 {
+		t.Fatalf("requeued attempt = %d, want %d", retry[0].WorkItem.Attempt, item.Attempt+1)
 	}
 }
 

@@ -4382,6 +4382,8 @@
   "Open installer": "Open installer",
   "Upgrade available": "Upgrade available",
   "Follows the control-plane version": "Follows the control-plane version",
+  "Waiting for the deploy to rebuild this node": "Waiting for the deploy to rebuild this node",
+  "Work requeued": "Work requeued",
   "Up to date": "Up to date",
   "Version not reported": "Version not reported",
   "Upgrade to {version}": "Upgrade to {version}",

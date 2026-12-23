@@ -8,6 +8,9 @@
   - Rebuilds and restarts an installed scan node, whether running or stopped.
   - On hosts under 4 GiB RAM, stops the panel/node during the build.
   - Recreates the scan node and verifies its heartbeat and build version.
+  - Recreates the scan node as soon as the panel is healthy, ahead of the
+    Sliver and C2 provider checks, so the built-in node tracks the new build
+    immediately and a slow or failed later wait cannot leave it on the old one.
   - Verifies /api/health returns HTTP 200 before and after the node starts.
 .EXAMPLE
   ./scripts/deploy-kali.ps1
@@ -367,6 +370,9 @@ if ! wait_panel; then
   exit 1
 fi
 echo "panel health OK (http://${panel_host}:${panel_port}/api/health)"
+if [ "$scan_node" -eq 1 ]; then
+  start_scan_node || exit 1
+fi
 if ! wait_sliver_server; then
   echo "bundled Sliver server did not become healthy" >&2
   exit 1
@@ -379,9 +385,6 @@ if [ "$(docker compose ps --format '{{.Service}} {{.State}}' 2>/dev/null | awk '
   exit 1
 fi
 echo "sliver-adapter running"
-if [ "$scan_node" -eq 1 ]; then
-  start_scan_node || exit 1
-fi
 '@
 $remoteDeploy = $remoteDeploy.Replace("`r`n", "`n")
 $remoteScript = "/tmp/suncrow-deploy-$([guid]::NewGuid().ToString('N')).sh"

@@ -397,6 +397,15 @@ defaults). The node drains active leases, then starts a short-lived helper
 container that recreates its own container from the same mounts/env with the
 new image. The built-in local node is upgraded by `./update.sh` (or the Kali
 deploy script) and rejects the remote path with `local_node_managed_by_deploy`.
+The deploy helpers recreate the built-in node as soon as the panel is healthy,
+before the slower bundled-service checks, so it tracks the new build instead of
+lagging behind the panel. Every deploy recreates the node container, which
+replaces its instance id; the first heartbeat from the replacement instance
+returns work still leased to the replaced instance to the pending pool (2 s
+backoff, attempt count preserved) and marks its runs lost, so the new instance
+can claim the work immediately instead of waiting out the 90-second lease TTL
+while the orphaned leases block its capacity. Results from the replaced
+instance are still rejected by instance id and lease epoch.
 
 Remote upgrades are automatic by default. On each health pass the scan
 scheduler compares the node build with the panel build; when they differ it

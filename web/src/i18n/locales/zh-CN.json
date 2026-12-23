@@ -4685,6 +4685,8 @@
   "Selected": "已选中",
   "Upgrade available": "可升级",
   "Follows the control-plane version": "跟随控制面版本",
+  "Waiting for the deploy to rebuild this node": "等待部署脚本重建此节点",
+  "Work requeued": "作业已重新排队",
   "Up to date": "已是最新",
   "Version not reported": "未上报版本",
   "Upgrade to {version}": "升级到 {version}",

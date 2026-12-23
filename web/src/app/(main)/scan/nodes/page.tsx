@@ -1080,7 +1080,7 @@ function NodeCard({
           : loadState === "full"
             ? t("Full load")
             : t("Working");
-  const drift = node.kind === "remote" && !!health?.version_drift;
+  const drift = !!health?.version_drift;
   const automaticCommand = node.last_command?.requested_by === "system:auto-upgrade";
   const offline = node.status === "offline";
   const localNote = t(
@@ -1166,7 +1166,11 @@ function NodeCard({
                     {health?.expected_version}
                   </Badge>
                   <span className="text-[10px] text-amber-700 dark:text-amber-400">
-                    {autoUpgradeReady ? t("Auto-upgrade when idle") : t("Upgrade available")}
+                    {node.kind === "local"
+                      ? t("Waiting for the deploy to rebuild this node")
+                      : autoUpgradeReady
+                        ? t("Auto-upgrade when idle")
+                        : t("Upgrade available")}
                   </span>
                 </>
               ) : node.kind === "local" ? (
@@ -2267,6 +2271,12 @@ function eventMeta(event: string): { label: string; icon: React.ReactNode; tone:
       return {
         label: t("Lease expired"),
         icon: <ClockIcon className="size-3.5" />,
+        tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
+      };
+    case "work_requeued":
+      return {
+        label: t("Work requeued"),
+        icon: <RotateCcwIcon className="size-3.5" />,
         tone: cn(base, "bg-amber-500/10 text-amber-600 dark:text-amber-400"),
       };
     case "stale_result_rejected":

@@ -619,6 +619,9 @@ WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrO
 			strings.TrimSpace(req.LastError), nodeID, controlPlaneURL, reportedConcurrency); err != nil {
 			return nil, err
 		}
+		if err := requeueSupersededInstanceWork(tx, nodeID, strings.TrimSpace(req.InstanceID)); err != nil {
+			return nil, err
+		}
 		if err := insertNodeEvent(tx, nodeID, "instance_superseded", "a new process instance replaced the old one"); err != nil {
 			return nil, err
 		}
@@ -646,6 +649,92 @@ WHERE id=$7`, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabi
 		return nil, err
 	}
 	return s.GetScanNode(nodeID)
+}
+
+// requeueSupersededInstanceWork returns work held by a previous process
+// instance to the pending pool as soon as its replacement reports in. Every
+// deploy recreates the built-in scan node and kills the engine containers it
+// was running; without this the orphaned items stay leased to the dead
+// instance until the 90 second lease TTL expires (plus the retry backoff), and
+// while they are still counted as active they consume the new instance's
+// capacity and stop it from claiming fresh work. The old instance stays fenced
+// by its instance id and lease epoch, so a late result is still rejected.
+func requeueSupersededInstanceWork(tx *sql.Tx, nodeID int64, instanceID string) error {
+	rows, err := tx.Query(`
+SELECT w.id, w.job_id, w.attempt, w.max_attempts, j.status
+FROM scan_work_items w
+JOIN scan_jobs j ON j.id=w.job_id
+WHERE w.lease_node_id=$1
+  AND w.state IN ('leased','running')
+  AND w.lease_instance_id <> ''
+  AND w.lease_instance_id <> $2
+ORDER BY w.id
+FOR UPDATE OF w`, nodeID, instanceID)
+	if err != nil {
+		return err
+	}
+	type orphaned struct {
+		id, jobID            int64
+		attempt, maxAttempts int
+		jobStatus            string
+	}
+	var items []orphaned
+	for rows.Next() {
+		var item orphaned
+		if err := rows.Scan(&item.id, &item.jobID, &item.attempt, &item.maxAttempts, &item.jobStatus); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range items {
+		if _, err := tx.Exec(`
+UPDATE scan_runs SET status='lost', lost_at=now(), finished_at=now(), error='node instance replaced'
+WHERE work_item_id=$1 AND status='running'`, item.id); err != nil {
+			return err
+		}
+		var err error
+		switch {
+		case item.jobStatus == scan.JobStatusCancelled || item.jobStatus == scan.JobStatusCancelling:
+			_, err = tx.Exec(`
+UPDATE scan_work_items
+SET state='cancelled', lease_epoch=lease_epoch+1, lease_node_id=NULL,
+    lease_instance_id='', lease_expires_at=NULL, updated_at=now()
+WHERE id=$1`, item.id)
+		case item.attempt < item.maxAttempts:
+			_, err = tx.Exec(`
+UPDATE scan_work_items
+SET state='pending', lease_epoch=lease_epoch+1, lease_node_id=NULL,
+    lease_instance_id='', lease_expires_at=NULL, not_before=now()+interval '2 seconds',
+    updated_at=now(), error='node instance replaced; retrying'
+WHERE id=$1`, item.id)
+		default:
+			_, err = tx.Exec(`
+UPDATE scan_work_items
+SET state='failed', lease_epoch=lease_epoch+1, lease_node_id=NULL,
+    lease_instance_id='', lease_expires_at=NULL, updated_at=now(),
+    error='node instance replaced after maximum attempts'
+WHERE id=$1`, item.id)
+		}
+		if err != nil {
+			return err
+		}
+		if err := advanceScanJob(tx, item.jobID, true); err != nil {
+			return err
+		}
+	}
+	if len(items) > 0 {
+		if err := insertNodeEvent(tx, nodeID, "work_requeued",
+			fmt.Sprintf("%d work item(s) returned to the queue after the instance was replaced", len(items))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func insertNodeEvent(tx *sql.Tx, nodeID int64, event, reason string) error {
