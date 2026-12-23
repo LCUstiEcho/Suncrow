@@ -598,7 +598,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   }
 
   return (
-    <Card className="overflow-hidden py-0">
+    <Card className="min-h-0 flex-1 overflow-hidden py-0">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <div className="relative w-full sm:w-64">
@@ -685,7 +685,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         </button>
       )}
 
-      <CardContent className="px-4 py-0">
+      <CardContent className="min-h-0 flex-1 overflow-y-auto px-4 py-0">
         {!loaded ? (
           <div className="flex flex-col gap-3 py-4">
             {[0, 1, 2, 3].map((i) => (
