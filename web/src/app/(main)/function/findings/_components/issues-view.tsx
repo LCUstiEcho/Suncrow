@@ -455,9 +455,9 @@ export function IssuesView({ company }: { company?: string }) {
             variant={ruleAutoAccept ? "secondary" : "outline"}
             onClick={() => void toggleRuleAutoAccept(!ruleAutoAccept)}
             disabled={ruleBusy}
-            title={t("Auto-accept rule suggestions")}
+            title={t("Auto-accept base rule suggestions")}
           >
-            {ruleAutoAccept ? t("Auto-accept rule suggestions: on") : t("Auto-accept rule suggestions: off")}
+            {ruleAutoAccept ? t("Auto-accept base rule suggestions: on") : t("Auto-accept base rule suggestions: off")}
           </Button>
           <Button size="sm" variant="outline" onClick={() => void runRuleScan()} disabled={ruleBusy}>
             {t("Scan now")}
@@ -490,7 +490,11 @@ export function IssuesView({ company }: { company?: string }) {
               <span className="font-medium text-sm">{t("Pending suggestions")}</span>
               <Badge variant="secondary">{suggestions.length}</Badge>
               <span className="text-muted-foreground text-xs">
-                {t("Suggestions are proposals from rules or AI and never change issues automatically.")}
+                {ruleAutoAccept
+                  ? t(
+                      "Only same-asset/same-vulnclass rule suggestions are applied automatically. AI and composite suggestions still need confirmation.",
+                    )
+                  : t("Suggestions are proposals from rules or AI and never change issues automatically.")}
               </span>
             </div>
             {suggestions.map((s) => (
@@ -499,7 +503,9 @@ export function IssuesView({ company }: { company?: string }) {
                 <Badge variant="outline">{relationKindLabel(s.relation_kind)}</Badge>
                 {s.proposed_severity && (
                   <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    {t("Suggested severity")}
+                    {s.relation_kind === "composite_escalation"
+                      ? t("Accepting confirms issue severity")
+                      : t("Suggested severity")}
                     {severityBadge(s.proposed_severity as Severity)}
                   </span>
                 )}
