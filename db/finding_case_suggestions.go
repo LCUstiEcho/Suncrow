@@ -35,9 +35,14 @@ type FindingCaseSuggestion struct {
 	CreatedAt         time.Time       `json:"created_at"`
 }
 
-func suggestionInputDigestTx(tx *sql.Tx, action string, findingID int64, others []int64, targetCaseID int64) (string, error) {
+func suggestionInputDigestTx(tx *sql.Tx, action, source, relationKind, proposedGroupKind, proposedSeverity string, findingID int64, others []int64, targetCaseID int64) (string, error) {
 	h := sha256.New()
-	fmt.Fprintf(h, "a:%s|f:%d|o:%v|t:%d\n", action, findingID, others, targetCaseID)
+	// Dedup identity includes the proposal semantics, not just the finding
+	// set: an AI row must never shadow a rule row (or vice versa), and a
+	// same-root proposal must not swallow a composite escalation with a
+	// different severity. Same source + same complete proposal still dedups.
+	fmt.Fprintf(h, "a:%s|s:%s|r:%s|g:%s|p:%s|f:%d|o:%v|t:%d\n",
+		action, source, relationKind, proposedGroupKind, proposedSeverity, findingID, others, targetCaseID)
 	ids := append([]int64{findingID}, others...)
 	for _, id := range ids {
 		var fp string
@@ -176,7 +181,8 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 	}
 	defer tx.Rollback() //nolint:errcheck
 	ids := append([]int64{findingID}, otherIDs...)
-	if _, err := loadCaseFindingBasicsTx(tx, ids); err != nil {
+	basics, err := loadCaseFindingBasicsTx(tx, ids)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkGlobalCaseBlocksTx(tx, ids); err != nil {
@@ -215,7 +221,30 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 			}
 		}
 	}
-	digest, err := suggestionInputDigestTx(tx, action, findingID, otherIDs, targetCaseID)
+	if action == SuggestionActionMerge && proposedSeverity != "" {
+		var severities []string
+		for _, b := range basics {
+			if !dismissesFindingDedup(strings.ToLower(strings.TrimSpace(b.Status))) {
+				severities = append(severities, b.Severity)
+			}
+		}
+		if targetCaseID > 0 {
+			states, err := loadCaseMemberStatesTx(tx, targetCaseID)
+			if err != nil {
+				return nil, err
+			}
+			for _, st := range states {
+				if !dismissesFindingDedup(strings.ToLower(strings.TrimSpace(st.Status))) {
+					severities = append(severities, st.Severity)
+				}
+			}
+		}
+		if derived := maxFindingSeverity(severities); ValidSeverity(derived) && severityRank(proposedSeverity) < severityRank(derived) {
+			return nil, fmt.Errorf("%w: proposed_severity %s cannot be lower than the derived maximum %s; propose at least %s or omit proposed_severity",
+				ErrFindingCaseInvalid, proposedSeverity, derived, derived)
+		}
+	}
+	digest, err := suggestionInputDigestTx(tx, action, source, relationKind, proposedGroupKind, proposedSeverity, findingID, otherIDs, targetCaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -370,18 +399,23 @@ WHERE id=$1 AND state='pending'`, id, actor, normalizeCaseText(opErr.Error(), fi
 }
 
 // confirmCompositeSuggestionSeverity turns a human-accepted composite
-// escalation suggestion into a confirmed combined severity. It never lowers
-// the derived maximum; an invalid proposal falls back to the derived value.
-// The returned note is appended to the suggestion decision reason when the
-// confirmation could not be applied.
+// escalation suggestion with an explicit proposed_severity into a confirmed
+// combined severity. An empty proposal leaves the case on derived_max (no
+// implicit severity decision). A proposal that is invalid or lower than the
+// merged case's derived maximum is not silently replaced: the merge still
+// completes, no confirmation is written, and the returned note is appended to
+// the suggestion decision reason so the operator can confirm manually.
 func (d *DB) confirmCompositeSuggestionSeverity(c *FindingCase, s *FindingCaseSuggestion, actor string) string {
-	derived := strings.ToLower(strings.TrimSpace(c.Severity))
 	confirmSev := strings.ToLower(strings.TrimSpace(s.ProposedSeverity))
-	if !ValidSeverity(confirmSev) || (ValidSeverity(derived) && severityRank(confirmSev) < severityRank(derived)) {
-		confirmSev = derived
+	if confirmSev == "" {
+		return ""
 	}
 	if !ValidSeverity(confirmSev) {
-		return ""
+		return fmt.Sprintf("; severity not confirmed: invalid proposed severity %q", s.ProposedSeverity)
+	}
+	derived := strings.ToLower(strings.TrimSpace(c.Severity))
+	if ValidSeverity(derived) && severityRank(confirmSev) < severityRank(derived) {
+		return fmt.Sprintf("; severity not confirmed: proposed %q is lower than derived %q; confirm manually if the higher value is correct", confirmSev, derived)
 	}
 	rationale := strings.TrimSpace(s.Rationale)
 	if rationale == "" {

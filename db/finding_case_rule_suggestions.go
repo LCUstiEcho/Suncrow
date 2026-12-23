@@ -188,7 +188,11 @@ LIMIT $1`, limit)
 		if sg.ID > maxIDBefore {
 			res.Created++
 		}
-		if autoAccept && sg.State == SuggestionStatePending {
+		// Auto-accept only the deterministic base rule row created by this
+		// pass. A pre-existing AI row (or any different proposal) must never
+		// be accepted without a human, even if it shares finding IDs.
+		if autoAccept && sg.State == SuggestionStatePending && sg.Source == "rule" &&
+			sg.RelationKind == CaseRelationSameRootCause && sg.ProposedGroupKind == CaseGroupSameRootCause {
 			if _, err := d.DecideFindingCaseSuggestion(sg.ID, true, "rule-auto", "auto-accepted rule suggestion"); err != nil {
 				_, _ = d.Exec(`UPDATE finding_case_suggestions SET state='expired', decided_by='rule-auto', decided_at=now(),
 decision_reason=$2 WHERE id=$1 AND state='pending'`, sg.ID, normalizeCaseText(err.Error(), findingCaseMaxNote))
