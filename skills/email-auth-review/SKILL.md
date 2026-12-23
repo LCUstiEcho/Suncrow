@@ -114,6 +114,7 @@ python skills/email-auth-review/scripts/check_email_dns.py --records ./exports -
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别结构。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 当前 16 条规则覆盖记录缺失、同一 owner 多条 SPF / DMARC、SPF `+all` / 查询超限 / `redirect` 与 `all` 冲突、DMARC 无效标签 / `p=none` / `pct<100` / `sp=none` / 缺 `rua`，以及 DKIM 空公钥与测试模式；`records` 中不同 owner 的 SPF / DMARC 不会误判为同域多条，nested TXT 字符串列表会按 RFC 方式拼接为分段记录。
 - 输入结构见脚本 docstring；输出只是**启发式候选**，必须结合 DNS 实际应答与邮件流人工确认；单元测试 `tests/test_check_email_dns.py` 在仓库夹具上离线实跑通过，**未对真实域名实跑**。
 
 ## References

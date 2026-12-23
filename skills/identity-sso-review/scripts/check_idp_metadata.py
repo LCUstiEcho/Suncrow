@@ -5,7 +5,9 @@ Accepts local files:
 
 * SAML 2.0 metadata XML (``EntityDescriptor`` / ``SPSSODescriptor`` / ``IDPSSODescriptor``);
 * OIDC discovery JSON (``issuer`` / ``id_token_signing_alg_values_supported`` / ...);
-* OAuth/OIDC client exports (``redirect_uris`` or ``redirectUris``; list or nested objects).
+* OAuth/OIDC client exports (``redirect_uris`` or ``redirectUris``; scalar or list, nested objects);
+  scalar grant / response type values and space-delimited response types such as ``code token`` are
+  normalised before checking for implicit flows.
 
 It never contacts an IdP, never validates a signature and never modifies the input.
 
@@ -113,9 +115,19 @@ def _walk_json(node: object, pointer: str = ""):
 def _redirect_uris(node: dict) -> list[str] | None:
     for key in ("redirect_uris", "redirectUris"):
         value = node.get(key)
+        if isinstance(value, str):
+            return [value]
         if isinstance(value, list):
             return [str(item) for item in value]
     return None
+
+
+def _string_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
 
 
 def analyse_json(data: object, where: str) -> tuple[list[Finding], bool]:
@@ -131,7 +143,7 @@ def analyse_json(data: object, where: str) -> tuple[list[Finding], bool]:
             if "none" in lowered:
                 findings.append(Finding("SSO-OIDC-ALG-NONE", "high", source, f"algorithms: {alg_values}"))
             if "code_challenge_methods_supported" in node:
-                challenges = [str(item).upper() for item in node.get("code_challenge_methods_supported") or []]
+                challenges = [item.upper() for item in _string_list(node.get("code_challenge_methods_supported"))]
                 if "S256" not in challenges:
                     findings.append(Finding("SSO-OIDC-NO-PKCE", "medium", source, f"code_challenge_methods_supported={challenges}"))
             else:
@@ -149,9 +161,10 @@ def analyse_json(data: object, where: str) -> tuple[list[Finding], bool]:
                     continue
                 if parts.scheme.lower() == "http" and (parts.hostname or "").lower() not in LOOPBACK_HOSTS:
                     findings.append(Finding("SSO-OAUTH-PLAINTEXT-REDIRECT", "medium", source, f"redirect uri {uri!r}"))
-            grant_types = [str(item).lower() for item in node.get("grant_types") or []]
-            response_types = [str(item).lower() for item in node.get("response_types") or []]
-            if "implicit" in grant_types or any(item in IMPLICIT_RESPONSE_TYPES for item in response_types):
+            grant_types = [item.strip().lower() for item in _string_list(node.get("grant_types"))]
+            response_types = [item.strip().lower() for item in _string_list(node.get("response_types"))]
+            response_tokens = {token for item in response_types for token in item.split()}
+            if "implicit" in grant_types or bool(response_tokens & IMPLICIT_RESPONSE_TYPES):
                 findings.append(Finding("SSO-OAUTH-IMPLICIT", "high", source, "implicit grant / token response type enabled"))
     return findings, recognised
 

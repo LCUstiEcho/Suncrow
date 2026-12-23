@@ -90,6 +90,7 @@ python skills/identity-sso-review/scripts/check_idp_metadata.py --input ./export
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别结构。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- OAuth/OIDC 字段兼容单字符串与数组；`code_challenge_methods_supported: "S256"` 不会误报，`response_types: ["code token"]` 等空格分隔组合会按 token 组件识别隐式流。
 - 输出只是**启发式候选**，必须结合实际 IdP / SP 配置人工确认；单元测试 `tests/test_check_idp_metadata.py` 在仓库夹具上离线实跑通过，**未在真实 IdP 实跑**。
 
 ## References

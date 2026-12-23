@@ -29,7 +29,7 @@ FAIL_THRESHOLDS = {"none": None, "info": 3, "low": 2, "medium": 1, "high": 0}
 SUFFIXES = {".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte", ".java", ".kt", ".swift", ".m", ".mm", ".cs", ".dart", ".py", ".rb", ".php", ".html", ".xml", ".json", ".yaml", ".yml"}
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "Pods"}
 SECRET_KEY_RE = re.compile(r"(?i)(token|jwt|session|secret|password|passwd|api[_-]?key|credential|authorization|cookie)")
-STORAGE_API_RE = re.compile(r"(?i)(localStorage\.setItem|sessionStorage\.setItem|AsyncStorage\.setItem|putString\s*\(|UserDefaults\.standard\.set|forKey\s*:|SharedPreferences)")
+STORAGE_API_RE = re.compile(r"(?i)(localStorage\.setItem|sessionStorage\.setItem|AsyncStorage\.setItem|putString\s*\(|UserDefaults\.standard\.set|forKey\s*:)")
 LOG_API_RE = re.compile(r"(?i)(console\.log|console\.info|console\.debug|NSLog\s*\(|Log\.[divew]\s*\(|println\s*\(|print\s*\(|println!|logger\.\w+\s*\(|System\.out\.println)")
 INSECURE_STORAGE_RE = re.compile(r"(kSecAttrAccessibleAlways(?:ThisDeviceOnly)?|MODE_WORLD_READABLE|MODE_WORLD_WRITEABLE)")
 WEBVIEW_DEBUG_RE = re.compile(r"(?i)(setWebContentsDebuggingEnabled\s*\(\s*true|\.openDevTools\s*\(|webView\.debug\s*=\s*true)")
