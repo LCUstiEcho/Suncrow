@@ -2601,6 +2601,7 @@
   "traffic capture": "trafik kaydı",
   "Traffic capture": "Trafik kaydı",
   "Traffic capture is disabled": "Trafik kaydı devre dışı",
+  "Traffic evidence": "Trafik kanıtı",
   "Traffic evidence {count}": "Trafik kanıtı {count}",
   "Traffic evidence #{id}": "Trafik kanıtı #{id}",
   "Traffic evidence has changed; the detailed report is pending an update.": "Trafik kanıtı değişti; ayrıntılı raporun güncellenmesi bekleniyor.",

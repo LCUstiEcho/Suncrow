@@ -2661,6 +2661,7 @@
   "traffic capture": "流量捕获",
   "Traffic capture": "流量捕获",
   "Traffic capture is disabled": "流量捕获已禁用",
+  "Traffic evidence": "流量证据",
   "Traffic evidence {count}": "流量证据 {count}",
   "Traffic evidence #{id}": "流量证据 #{id}",
   "Traffic evidence has changed; the detailed report is pending an update.": "流量证据已变更，详细报告待更新。",

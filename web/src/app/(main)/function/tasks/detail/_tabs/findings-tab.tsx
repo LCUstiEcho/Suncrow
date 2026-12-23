@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { AssetRefBadges } from "@/components/asset-ref-badges";
@@ -12,8 +12,11 @@ import { StatusBadge } from "@/components/status-badge";
 import { StatusSelectItem } from "@/components/status-select-item";
 import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectTrigger } from "@/components/ui/select";
+import { SortableHead } from "@/components/ui/sortable-head";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -46,31 +49,70 @@ const FINDING_STATUSES: FindingStatus[] = [
   "risk_accepted",
 ];
 
+// Hidden cells do not occupy table columns. Keep the expandable evidence row's
+// span in sync so opening a row cannot create empty columns.
+const FINDING_WIDE_COLUMN_QUERY = "(min-width: 96rem)";
+function subscribeFindingColumns(onChange: () => void) {
+  const query = window.matchMedia(FINDING_WIDE_COLUMN_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+function visibleFindingColumnCount() {
+  return 7 + Number(window.matchMedia(FINDING_WIDE_COLUMN_QUERY).matches);
+}
+function serverFindingColumnCount() {
+  return 8;
+}
+
 function Row({
   f,
   contextTaskId,
   onStatus,
+  columnCount,
 }: {
   f: Finding;
   contextTaskId: string;
   onStatus: (f: Finding, next: FindingStatus) => void;
+  columnCount: number;
 }) {
   const [open, setOpen] = React.useState(false);
+  const panelId = React.useId();
+  const label = findingLabel(f);
+  const hasAssets = (f.assets?.length ?? 0) > 0 || (f.asset_refs?.some((ref) => ref.plane !== "external") ?? false);
+  let detailsHref: string | null = null;
+  if (f.finding_id) {
+    const returnTo = encodeURIComponent(`/function/tasks/detail?id=${contextTaskId}&tab=findings`);
+    detailsHref = f.inherited
+      ? `/function/findings/detail?id=${f.finding_id}&context_task=${contextTaskId}&from_task=${contextTaskId}&return_to=${returnTo}`
+      : `/function/findings/detail?id=${f.finding_id}&from_task=${contextTaskId}&return_to=${returnTo}`;
+  }
   return (
-    <div className="border-b last:border-b-0">
-      <div className="flex w-full items-center gap-3 px-4 py-3 text-sm hover:bg-accent/40">
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-        >
-          <ChevronRightIcon
-            className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-          />
+    <>
+      <TableRow className="cursor-pointer" onClick={() => setOpen((o) => !o)}>
+        <TableCell className="w-10 px-1 py-3">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={open ? t('Collapse "{name}"', { name: label }) : t('Expand "{name}"', { name: label })}
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpen((o) => !o);
+            }}
+          >
+            <ChevronRightIcon className={cn("size-4 transition-transform", open && "rotate-90")} />
+          </Button>
+        </TableCell>
+        <TableCell className="w-28 py-3">
           <StatusBadge domain="severity" value={f.severity} dot />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium">{findingLabel(f)}</span>
+        </TableCell>
+        <TableCell className="py-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 max-w-full truncate font-medium" title={label}>
+                {label}
+              </span>
               {f.duplicate_of && f.finding_id && (
                 <Badge variant="secondary" className="shrink-0">
                   {t("Duplicate of #{id}", { id: f.duplicate_of })}
@@ -82,75 +124,94 @@ function Row({
                 </Badge>
               )}
             </div>
-            <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
+            <span className="truncate text-xs text-muted-foreground" title={f.summary}>
+              {f.summary}
+            </span>
           </div>
-        </button>
-        <Badge variant="outline">{t("Traffic evidence {count}", { count: f.traffic_count ?? 0 })}</Badge>
-        {(f.assets?.length ?? 0) > 0 || f.asset_refs?.some((ref) => ref.plane !== "external") ? (
-          <div className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
-            {f.assets?.slice(0, 2).map((a) => (
-              <code
-                key={a.id}
-                className="max-w-[10rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                title={`${a.type} · ${a.label}`}
-              >
-                {a.label}
-              </code>
-            ))}
-            {f.assets && f.assets.length > 2 && (
-              <span className="text-xs text-muted-foreground">+{f.assets.length - 2}</span>
-            )}
-            <AssetRefBadges refs={f.asset_refs} max={2} />
-          </div>
-        ) : null}
-        {f.finding_id && !f.inherited ? (
-          <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
-            <SelectTrigger
-              size="sm"
-              className="h-7 w-fit shrink-0 justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
-            >
-              <StatusBadge domain="finding" value={f.status} dot />
-            </SelectTrigger>
-            <SelectContent position="popper" align="end" className="min-w-[8rem]">
-              <SelectGroup>
-                {FINDING_STATUSES.map((st) => (
-                  <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
-                    {statusMeta("finding", st).label}
-                  </StatusSelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        ) : (
-          <StatusBadge domain="finding" value={f.status} dot />
-        )}
-        <span className="hidden shrink-0 text-xs text-muted-foreground md:block">
-          {new Date(f.ts).toLocaleString(intlLocale)}
-        </span>
-        {f.finding_id && (
-          <Link
-            href={
-              f.inherited
-                ? `/function/findings/detail?id=${f.finding_id}&context_task=${contextTaskId}&from_task=${contextTaskId}&return_to=${encodeURIComponent(`/function/tasks/detail?id=${contextTaskId}&tab=findings`)}`
-                : `/function/findings/detail?id=${f.finding_id}&from_task=${contextTaskId}&return_to=${encodeURIComponent(`/function/tasks/detail?id=${contextTaskId}&tab=findings`)}`
-            }
-            className="text-muted-foreground hover:text-primary inline-flex shrink-0 items-center gap-0.5 text-xs"
-            title={t("View vulnerability details")}
+        </TableCell>
+        <TableCell className="w-32 py-3">
+          <Badge
+            variant="outline"
+            className="h-auto min-w-0 max-w-full whitespace-normal py-0.5 text-left tabular-nums leading-snug"
           >
-            {t("Details")}
-            <ArrowUpRightIcon className="size-3" />
-          </Link>
-        )}
-      </div>
+            {t("Traffic evidence {count}", { count: f.traffic_count ?? 0 })}
+          </Badge>
+        </TableCell>
+        <TableCell className="hidden w-72 py-3 2xl:table-cell">
+          {hasAssets ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {f.assets?.slice(0, 2).map((a) => (
+                <code
+                  key={a.id}
+                  className="max-w-[10rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                  title={`${a.type} · ${a.label}`}
+                >
+                  {a.label}
+                </code>
+              ))}
+              {f.assets && f.assets.length > 2 && (
+                <span className="text-xs text-muted-foreground">+{f.assets.length - 2}</span>
+              )}
+              <AssetRefBadges refs={f.asset_refs} max={2} />
+            </div>
+          ) : (
+            <span className="text-muted-foreground text-xs">—</span>
+          )}
+        </TableCell>
+        <TableCell className="w-32 py-3" onClick={(event) => event.stopPropagation()}>
+          {f.finding_id && !f.inherited ? (
+            <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
+              <SelectTrigger
+                size="sm"
+                className="h-7 w-fit shrink-0 justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+              >
+                <StatusBadge domain="finding" value={f.status} dot />
+              </SelectTrigger>
+              <SelectContent position="popper" align="end" className="min-w-[8rem]">
+                <SelectGroup>
+                  {FINDING_STATUSES.map((st) => (
+                    <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
+                      {statusMeta("finding", st).label}
+                    </StatusSelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : (
+            <StatusBadge domain="finding" value={f.status} dot />
+          )}
+        </TableCell>
+        <TableCell className="w-44 py-3 text-muted-foreground text-xs tabular-nums">
+          {new Date(f.ts).toLocaleString(intlLocale)}
+        </TableCell>
+        <TableCell className="w-24 py-3 text-right" onClick={(event) => event.stopPropagation()}>
+          {detailsHref ? (
+            <Link
+              href={detailsHref}
+              className="text-muted-foreground hover:text-primary inline-flex shrink-0 items-center gap-0.5 text-xs"
+              title={t("View vulnerability details")}
+            >
+              {t("Details")}
+              <ArrowUpRightIcon className="size-3" />
+            </Link>
+          ) : (
+            <span className="text-muted-foreground text-xs">—</span>
+          )}
+        </TableCell>
+      </TableRow>
       {open && (
-        <div className="bg-muted/30 px-4 pb-4 pl-11">
-          <div className="mb-1 text-xs font-medium text-muted-foreground">{t("Evidence / PoC")}</div>
-          <pre className="overflow-auto rounded-md border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
-            {f.evidence}
-          </pre>
-        </div>
+        <TableRow className="hover:bg-transparent has-aria-expanded:bg-transparent">
+          <TableCell colSpan={columnCount} className="whitespace-normal bg-muted/30 px-4 pb-4 pt-0">
+            <div id={panelId} className="pl-7">
+              <div className="mb-1 text-xs font-medium text-muted-foreground">{t("Evidence / PoC")}</div>
+              <pre className="overflow-auto rounded-md border bg-background p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {f.evidence}
+              </pre>
+            </div>
+          </TableCell>
+        </TableRow>
       )}
-    </div>
+    </>
   );
 }
 
@@ -205,45 +266,63 @@ export function FindingsTab({ taskId }: { taskId: string }) {
       return b.id.localeCompare(a.id, undefined, { numeric: true });
     });
   const pagination = useClientPagination(items, `${taskId}:${sortPreference.direction}`);
+  const columnCount = React.useSyncExternalStore(
+    subscribeFindingColumns,
+    visibleFindingColumnCount,
+    serverFindingColumnCount,
+  );
   const scrollListToTop = () => listRef.current?.scrollTo({ top: 0 });
 
   return (
-    <Card className="flex max-h-full min-h-0 flex-col gap-0 py-0">
-      <div className="flex shrink-0 items-center border-b px-4 py-2 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1">{t("Vulnerabilities")}</span>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 outline-none focus-visible:underline"
-          aria-label={
-            sortPreference.direction === "asc"
-              ? t("Discovery time currently ascending, click to toggle sort direction")
-              : t("Discovery time currently descending, click to toggle sort direction")
-          }
-          onClick={() =>
-            setSortPreference((current) => ({
-              field: "time",
-              direction: current.direction === "asc" ? "desc" : "asc",
-            }))
-          }
-        >
-          <span>{t("Discovery time")}</span>
-          {sortPreference.direction === "asc" ? (
-            <ArrowUpIcon className="size-3.5" />
-          ) : (
-            <ArrowDownIcon className="size-3.5" />
-          )}
-        </button>
+    <Card className="flex max-h-full min-h-0 flex-col gap-0 overflow-hidden py-0">
+      <div
+        ref={listRef}
+        className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible"
+      >
+        <Table className="min-w-[900px] table-fixed" aria-label={t("Vulnerabilities")}>
+          <TableHeader className="sticky top-0 z-10 bg-card">
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-10 px-1">
+                <span className="sr-only">{t("Expand details")}</span>
+              </TableHead>
+              <TableHead className="w-28 whitespace-normal">{t("Severity")}</TableHead>
+              <TableHead>{t("Vulnerability")}</TableHead>
+              <TableHead className="w-32 whitespace-normal">{t("Traffic evidence")}</TableHead>
+              <TableHead className="hidden w-72 whitespace-normal 2xl:table-cell">{t("Affected assets")}</TableHead>
+              <TableHead className="w-32">{t("Status")}</TableHead>
+              <SortableHead
+                field="time"
+                label={t("Discovery time")}
+                activeField={sortPreference.field}
+                direction={sortPreference.direction}
+                onSort={() =>
+                  setSortPreference((current) => ({
+                    field: "time",
+                    direction: current.direction === "asc" ? "desc" : "asc",
+                  }))
+                }
+                className="w-44 whitespace-normal"
+              />
+              <TableHead className="w-24 text-right">{t("Details")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {pagination.pageItems.map((f) => (
+              <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} columnCount={columnCount} />
+            ))}
+            {items.length === 0 && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell
+                  colSpan={columnCount}
+                  className="whitespace-normal px-4 py-12 text-center text-muted-foreground text-sm"
+                >
+                  {t("No confirmed findings yet for this task or its directly linked tasks.")}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
       </div>
-      <CardContent ref={listRef} className="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain px-0">
-        {pagination.pageItems.map((f) => (
-          <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
-        ))}
-        {items.length === 0 && (
-          <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-            {t("No confirmed findings yet for this task or its directly linked tasks.")}
-          </p>
-        )}
-      </CardContent>
       {items.length > 0 && (
         <TablePagination
           page={pagination.page}

@@ -2601,6 +2601,7 @@
   "traffic capture": "ghi lưu lượng",
   "Traffic capture": "Ghi lưu lượng",
   "Traffic capture is disabled": "Ghi lưu lượng đã tắt",
+  "Traffic evidence": "Bằng chứng lưu lượng",
   "Traffic evidence {count}": "Bằng chứng lưu lượng {count}",
   "Traffic evidence #{id}": "Bằng chứng lưu lượng #{id}",
   "Traffic evidence has changed; the detailed report is pending an update.": "Bằng chứng lưu lượng đã thay đổi; báo cáo chi tiết đang chờ cập nhật.",

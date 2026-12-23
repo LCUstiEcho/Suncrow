@@ -2601,6 +2601,7 @@
   "traffic capture": "captura de tráfego",
   "Traffic capture": "Captura de tráfego",
   "Traffic capture is disabled": "A captura de tráfego está desativada",
+  "Traffic evidence": "Evidência de tráfego",
   "Traffic evidence {count}": "Evidência de tráfego {count}",
   "Traffic evidence #{id}": "Evidência de tráfego #{id}",
   "Traffic evidence has changed; the detailed report is pending an update.": "A evidência de tráfego mudou; o relatório detalhado está aguardando atualização.",
