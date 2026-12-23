@@ -66,6 +66,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [prompt, setPrompt] = React.useState("");
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
   const [skillVisible, setSkillVisible] = React.useState<string[]>([]);
+  const [visSaving, setVisSaving] = React.useState(false);
+  const [toolsSaving, setToolsSaving] = React.useState(false);
   const [preview, setPreview] = React.useState("");
   const [maxTurns, setMaxTurns] = React.useState("0");
   const [runSecs, setRunSecs] = React.useState("600");
@@ -232,10 +234,12 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   // applyVis optimistically updates, persists, and toasts success/failure. On
   // failure it reverts to the prior selection so the UI never lies about state.
   async function applyVis(nextMcp: number[], nextSkill: string[], okMsg: string) {
+    if (visSaving) return;
     const prevMcp = mcpVisible;
     const prevSkill = skillVisible;
     setMcpVisible(nextMcp);
     setSkillVisible(nextSkill);
+    setVisSaving(true);
     try {
       await api.setAgentVisibility(agentKey, nextMcp, nextSkill);
       toast.success(okMsg);
@@ -244,6 +248,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       setMcpVisible(prevMcp);
       setSkillVisible(prevSkill);
       toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setVisSaving(false);
     }
   }
   function toggleMcp(id: number) {
@@ -263,28 +269,74 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       on ? t('Revoked Skill "{name}" visibility', { name }) : t('Granted Skill "{name}" visibility', { name }),
     );
   }
-  async function toggleTool(tool: Tool) {
-    const on = tool.agents.includes(agentKey);
-    const nextAgents = on ? tool.agents.filter((k) => k !== agentKey) : [...tool.agents, agentKey];
+  const allMcpSelected = mcp.length > 0 && mcp.every((m) => mcpVisible.includes(m.id));
+  const allSkillsSelected = skills.length > 0 && skills.every((s) => skillVisible.includes(s.name));
+  const eligibleTools = tools.filter((tool) => !(TRAFFIC_TOOL_KEYS.has(tool.key) && !captureOn));
+  const allToolsSelected = eligibleTools.length > 0 && eligibleTools.every((x) => x.agents.includes(agentKey));
+  function toggleAllMcp() {
+    if (mcp.length === 0) return;
+    void applyVis(
+      allMcpSelected ? [] : mcp.map((m) => m.id),
+      skillVisible,
+      t("Saved"),
+    );
+  }
+  function toggleAllSkills() {
+    if (skills.length === 0) return;
+    void applyVis(mcpVisible, allSkillsSelected ? [] : skills.map((s) => s.name), t("Saved"));
+  }
+  // persistToolBindings saves only the tools that changed. Each tool keeps its
+  // full agents list so other agents' bindings are never touched.
+  async function persistToolBindings(updates: Tool[], okMsg: string) {
+    const prevTools = tools;
+    const byKey = new Map(updates.map((u) => [u.key, u]));
     // optimistic update
-    setTools((ts) => ts.map((x) => (x.key === tool.key ? { ...x, agents: nextAgents } : x)));
+    setTools((ts) => ts.map((x) => byKey.get(x.key) ?? x));
+    setToolsSaving(true);
     try {
-      await api.saveTool(tool.key, {
-        description: tool.description,
-        schema: tool.schema,
-        agents: nextAgents,
-        enabled: tool.enabled,
-      });
-      toast.success(on ? t('Unbound tool "{key}"', { key: tool.key }) : t('Bound tool "{key}"', { key: tool.key }));
+      await Promise.all(
+        updates.map((tool) =>
+          api.saveTool(tool.key, {
+            description: tool.description,
+            schema: tool.schema,
+            agents: tool.agents,
+            enabled: tool.enabled,
+          }),
+        ),
+      );
+      toast.success(okMsg);
       onSaved?.(); // refresh the list so the card's tool count stays in sync
     } catch (e) {
       toast.error(t("Failed to save tool bindings: {error}", { error: (e as Error).message }));
+      setTools(prevTools);
       reload();
       api
         .tools()
         .then(setTools)
         .catch((error) => console.error("Failed to reload tools after saving bindings:", error));
+    } finally {
+      setToolsSaving(false);
     }
+  }
+  function toggleTool(tool: Tool) {
+    if (toolsSaving || (TRAFFIC_TOOL_KEYS.has(tool.key) && !captureOn)) return;
+    const on = tool.agents.includes(agentKey);
+    const nextAgents = on ? tool.agents.filter((k) => k !== agentKey) : [...tool.agents, agentKey];
+    void persistToolBindings(
+      [{ ...tool, agents: nextAgents }],
+      on ? t('Unbound tool "{key}"', { key: tool.key }) : t('Bound tool "{key}"', { key: tool.key }),
+    );
+  }
+  function toggleAllTools() {
+    if (toolsSaving || eligibleTools.length === 0) return;
+    const updates = eligibleTools
+      .filter((tool) => tool.agents.includes(agentKey) === allToolsSelected)
+      .map((tool) => ({
+        ...tool,
+        agents: allToolsSelected ? tool.agents.filter((k) => k !== agentKey) : [...tool.agents, agentKey],
+      }));
+    if (updates.length === 0) return;
+    void persistToolBindings(updates, t("Saved"));
   }
 
   if (loaded && !detail) {
@@ -783,13 +835,21 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
       {/* MCP visibility */}
       <TabsContent value="mcp" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the MCP servers visible to this Agent.")}</p>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-muted-foreground text-xs">{t("Check the MCP servers visible to this Agent.")}</p>
+          {mcp.length > 0 && (
+            <Button size="xs" variant="outline" onClick={toggleAllMcp} disabled={visSaving}>
+              {allMcpSelected ? t("Clear selection") : t("Select all")}
+            </Button>
+          )}
+        </div>
         <div className="grid gap-2">
           {mcp.map((m) => (
             <div key={m.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
               <Checkbox
                 aria-label={m.name}
                 checked={mcpVisible.includes(m.id)}
+                disabled={visSaving}
                 onCheckedChange={() => toggleMcp(m.id)}
               />
               {m.name}
@@ -802,13 +862,21 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
       {/* Skill visibility */}
       <TabsContent value="skill" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the Skills visible to this Agent.")}</p>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-muted-foreground text-xs">{t("Check the Skills visible to this Agent.")}</p>
+          {skills.length > 0 && (
+            <Button size="xs" variant="outline" onClick={toggleAllSkills} disabled={visSaving}>
+              {allSkillsSelected ? t("Clear selection") : t("Select all")}
+            </Button>
+          )}
+        </div>
         <div className="grid gap-2">
           {skills.map((s) => (
             <div key={s.name} className="flex items-center gap-2 rounded-md border p-2 text-sm">
               <Checkbox
                 aria-label={s.name}
                 checked={skillVisible.includes(s.name)}
+                disabled={visSaving}
                 onCheckedChange={() => toggleSkill(s.name)}
               />
               <span className="font-mono text-xs">{s.name}</span>
@@ -821,7 +889,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
       {/* Tools bindings */}
       <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the built-in tools bound to this Agent.")}</p>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-muted-foreground text-xs">{t("Check the built-in tools bound to this Agent.")}</p>
+          {eligibleTools.length > 0 && (
+            <Button size="xs" variant="outline" onClick={toggleAllTools} disabled={toolsSaving}>
+              {allToolsSelected ? t("Clear selection") : t("Select all")}
+            </Button>
+          )}
+        </div>
         <div className="grid gap-2">
           {tools.map((tool) => {
             const isTraffic = TRAFFIC_TOOL_KEYS.has(tool.key);
@@ -834,7 +909,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 <Checkbox
                   aria-label={tool.key}
                   checked={tool.agents.includes(agentKey)}
-                  disabled={gated}
+                  disabled={gated || toolsSaving}
                   onCheckedChange={() => toggleTool(tool)}
                 />
                 <span className="font-mono text-xs">{tool.key}</span>
