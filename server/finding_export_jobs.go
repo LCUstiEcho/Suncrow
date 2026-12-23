@@ -170,6 +170,42 @@ func (s *Server) acknowledgeExportJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": updated, "unread": unread})
 }
 
+// DELETE /api/export-jobs/{id}
+func (s *Server) deleteExportJob(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, err := exportJobID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	owner := exportJobOwner(r)
+	if err := s.m.pg.ExportJobs().DeleteForOwner(r.Context(), id, owner); err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	unread, _ := s.m.pg.ExportJobs().UnreadCount(r.Context(), owner)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": 1, "unread": unread})
+}
+
+// POST /api/export-jobs/cleanup
+func (s *Server) clearFinishedExportJobs(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	owner := exportJobOwner(r)
+	deleted, err := s.m.pg.ExportJobs().DeleteFinishedForOwner(r.Context(), owner)
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	unread, _ := s.m.pg.ExportJobs().UnreadCount(r.Context(), owner)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "unread": unread})
+}
+
 // GET /api/export-jobs/{id}
 func (s *Server) getExportJob(w http.ResponseWriter, r *http.Request) {
 	if s.m.pg == nil {

@@ -1,4 +1,12 @@
 {
+  "Delete export record": "Excluir exportação",
+  "Delete export record?": "Excluir esta exportação?",
+  "The record and generated file will be removed. This cannot be undone.": "O registro e o arquivo gerado serão removidos. Esta ação não pode ser desfeita.",
+  "Clear finished": "Limpar concluídas",
+  "Clear finished exports?": "Limpar exportações concluídas?",
+  "All finished export records and generated files will be removed. This cannot be undone.": "Todas as exportações concluídas e seus arquivos gerados serão removidos. Esta ação não pode ser desfeita.",
+  "Export record deleted": "Exportação excluída",
+  "Finished exports cleared": "Exportações concluídas limpas",
   "No exports in this view": "Nenhuma exportação nesta visualização",
   "Try another status filter.": "Tente outro filtro de status.",
   "Exports started from assets, companies or findings will appear here with their progress and download links.": "As exportações iniciadas em ativos, empresas ou vulnerabilidades aparecerão aqui com o progresso e os links de download.",

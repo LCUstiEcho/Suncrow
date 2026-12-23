@@ -18,6 +18,8 @@ type ExportJobsContextValue = {
   refresh: () => Promise<void>;
   acknowledge: (ids?: number[]) => Promise<void>;
   download: (id: number) => Promise<void>;
+  remove: (id: number) => Promise<void>;
+  clearFinished: () => Promise<void>;
 };
 
 const ExportJobsContext = React.createContext<ExportJobsContextValue | null>(null);
@@ -27,21 +29,19 @@ export function ExportJobsProvider({ children }: { readonly children: React.Reac
   const [unread, setUnread] = React.useState(0);
   const [loading, setLoading] = React.useState(true);
   const alive = React.useRef(true);
-  const inFlight = React.useRef(false);
+  const requestSeq = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
+    const seq = ++requestSeq.current;
     try {
       const result = await api.exportJobs(30);
-      if (!alive.current) return;
+      if (!alive.current || seq !== requestSeq.current) return;
       setJobs(Array.isArray(result.items) ? result.items : []);
       setUnread(result.unread ?? 0);
     } catch {
       // Keep the last known list during transient polling failures.
     } finally {
-      inFlight.current = false;
-      if (alive.current) setLoading(false);
+      if (alive.current && seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
@@ -85,9 +85,26 @@ export function ExportJobsProvider({ children }: { readonly children: React.Reac
     await api.downloadExportJob(id);
   }, []);
 
+  const remove = React.useCallback(
+    async (id: number) => {
+      const result = await api.deleteExportJob(id);
+      setJobs((current) => current.filter((job) => job.id !== id));
+      setUnread(result.unread ?? 0);
+      await refresh();
+    },
+    [refresh],
+  );
+
+  const clearFinished = React.useCallback(async () => {
+    const result = await api.clearFinishedExportJobs();
+    setJobs((current) => current.filter((job) => job.status === "queued" || job.status === "running"));
+    setUnread(result.unread ?? 0);
+    await refresh();
+  }, [refresh]);
+
   const value = React.useMemo(
-    () => ({ jobs, unread, loading, refresh, acknowledge, download }),
-    [jobs, unread, loading, refresh, acknowledge, download],
+    () => ({ jobs, unread, loading, refresh, acknowledge, download, remove, clearFinished }),
+    [jobs, unread, loading, refresh, acknowledge, download, remove, clearFinished],
   );
 
   return <ExportJobsContext.Provider value={value}>{children}</ExportJobsContext.Provider>;

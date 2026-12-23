@@ -1,4 +1,12 @@
 {
+  "Delete export record": "删除导出记录",
+  "Delete export record?": "删除这条导出记录？",
+  "The record and generated file will be removed. This cannot be undone.": "记录和生成的导出文件会被一并删除，且无法恢复。",
+  "Clear finished": "清理已完成",
+  "Clear finished exports?": "清理已完成的导出记录？",
+  "All finished export records and generated files will be removed. This cannot be undone.": "所有已完成的导出记录和生成的文件都会被删除，且无法恢复。",
+  "Export record deleted": "导出记录已删除",
+  "Finished exports cleared": "已清理完成的导出记录",
   "No exports in this view": "当前筛选下没有导出记录",
   "Try another status filter.": "可以切换到其他状态查看。",
   "Exports started from assets, companies or findings will appear here with their progress and download links.": "从资产、企业或漏洞页面发起的导出会显示在这里，可查看进度、下载结果。",

@@ -35,6 +35,35 @@ func (s *Server) companyExportContext(companyID int64) (db.AssetOwnerScope, bool
 	return scope, true, nil
 }
 
+// companyExportSheet describes one per-type table inside the company export.
+// Every plane is split by asset type so a single sheet never mixes domains,
+// IPs, services and endpoints with a shared, mostly-empty column layout.
+type companyExportSheet struct {
+	Plane string
+	Kind  string
+	Sheet string
+	CSV   string
+}
+
+var companyExportSheetLayout = func() []companyExportSheet {
+	out := make([]companyExportSheet, 0, 16)
+	for _, sheet := range assetXLSXSheets {
+		out = append(out, companyExportSheet{
+			Plane: db.AssetPlaneExternal, Kind: sheet.Type,
+			Sheet: "external_" + sheet.Type, CSV: "assets-external-" + sheet.Type + ".csv",
+		})
+	}
+	for _, plane := range []string{db.AssetPlaneIntranet, db.AssetPlaneCloud} {
+		for _, kind := range db.AssetPlaneKinds(plane) {
+			out = append(out, companyExportSheet{
+				Plane: plane, Kind: kind,
+				Sheet: plane + "_" + kind, CSV: "assets-" + plane + "-" + kind + ".csv",
+			})
+		}
+	}
+	return out
+}()
+
 func (s *Server) writeExternalCompanyCSV(
 	ctx context.Context,
 	writer *csv.Writer,
@@ -77,22 +106,26 @@ func (s *Server) buildCompanyAssetsExport(
 	if progress == nil {
 		progress = noopExportProgress
 	}
-	externalTotal, err := as.CountByCompany(companyID, "", db.AssetListFilter{})
-	if err != nil {
-		return nil, "", "", meta, err
-	}
-	planeTotals := map[string]int{}
-	grandTotal := externalTotal
-	if hasScope {
-		for _, plane := range []string{db.AssetPlaneIntranet, db.AssetPlaneCloud} {
-			exp, err := planes.BeginAssetPlaneExportContext(ctx, db.AssetPlaneFilter{Plane: plane, Owner: scope}, assetExportPageSize)
-			if err != nil {
-				return nil, "", "", meta, err
+	sheetTotals := make(map[string]int, len(companyExportSheetLayout))
+	grandTotal := 0
+	for _, spec := range companyExportSheetLayout {
+		total := 0
+		if spec.Plane == db.AssetPlaneExternal {
+			total, err = as.CountByCompany(companyID, spec.Kind, db.AssetListFilter{})
+		} else if hasScope {
+			exp, expErr := planes.BeginAssetPlaneExportContext(ctx,
+				db.AssetPlaneFilter{Plane: spec.Plane, Owner: scope, Type: spec.Kind}, assetExportPageSize)
+			if expErr != nil {
+				return nil, "", "", meta, expErr
 			}
-			planeTotals[plane] = exp.Total()
-			grandTotal += exp.Total()
+			total = exp.Total()
 			_ = exp.Close()
 		}
+		if err != nil {
+			return nil, "", "", meta, err
+		}
+		sheetTotals[spec.Sheet] = total
+		grandTotal += total
 	}
 	meta.FieldSchema = assetExportFieldSchema
 	meta.TotalCount = grandTotal
@@ -104,8 +137,8 @@ func (s *Server) buildCompanyAssetsExport(
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
 		writtenAll := 0
-		for _, spec := range companyExportPlanes {
-			entry, err := zw.Create(spec.CSVName)
+		for _, spec := range companyExportSheetLayout {
+			entry, err := zw.Create(spec.CSV)
 			if err != nil {
 				return nil, "", "", meta, err
 			}
@@ -116,9 +149,12 @@ func (s *Server) buildCompanyAssetsExport(
 			}
 			var written int
 			if spec.Plane == db.AssetPlaneExternal {
-				written, err = s.writeExternalCompanyCSV(ctx, csv.NewWriter(entry), as, companyID, remaining, progress, writtenAll, grandTotal)
+				query := assetListQuery{companyID: companyID, typ: spec.Kind, sort: db.DefaultAssetSort()}
+				_, written, err = s.writeExternalAssetsCSV(ctx, csv.NewWriter(entry), as, query, remaining, func(done, _ int) error {
+					return progress(writtenAll+done, grandTotal)
+				}, nil)
 			} else if hasScope {
-				written, err = s.writePlaneCSVRows(ctx, planes, db.AssetPlaneFilter{Plane: spec.Plane, Owner: scope}, "", csv.NewWriter(entry), remaining, progress, writtenAll, grandTotal)
+				written, err = s.writePlaneCSVRows(ctx, planes, db.AssetPlaneFilter{Plane: spec.Plane, Owner: scope}, spec.Kind, csv.NewWriter(entry), remaining, progress, writtenAll, grandTotal)
 			} else {
 				cw := csv.NewWriter(entry)
 				err = writeCSVHeader(cw, planeExportColumns())
@@ -131,7 +167,7 @@ func (s *Server) buildCompanyAssetsExport(
 				return nil, "", "", meta, err
 			}
 			writtenAll += written
-			meta.Planes[spec.Plane] = written
+			meta.Planes[spec.Plane] += written
 		}
 		if err := zw.Close(); err != nil {
 			return nil, "", "", meta, err
@@ -279,7 +315,12 @@ func (s *Server) buildCompanyAssetsExport(
 		_ = summary.SetRow("A3", []any{excelize.Cell{Value: "Field schema", StyleID: labelStyle}, assetExportFieldSchema})
 		_ = summary.SetRow("A4", []any{excelize.Cell{Value: "Total assets", StyleID: labelStyle}, grandTotal})
 		summaryRow := 6
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{"Plane", "Assets"})
+		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
+			excelize.Cell{Value: "Plane", StyleID: headerStyle},
+			excelize.Cell{Value: "Asset type", StyleID: headerStyle},
+			excelize.Cell{Value: "Sheet", StyleID: headerStyle},
+			excelize.Cell{Value: "Assets", StyleID: headerStyle},
+		})
 		summaryRow++
 		written := 0
 		limit := assetExportXLSXMaxRows
@@ -288,21 +329,26 @@ func (s *Server) buildCompanyAssetsExport(
 		for i, column := range planeColumns {
 			planeHeader[i] = excelize.Cell{Value: column.Name, StyleID: headerStyle}
 		}
-		for _, spec := range companyExportPlanes {
-			if _, err := f.NewSheet(spec.Plane); err != nil {
+		for _, spec := range companyExportSheetLayout {
+			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
+				spec.Plane, spec.Kind, spec.Sheet, sheetTotals[spec.Sheet],
+			})
+			summaryRow++
+			if _, err := f.NewSheet(spec.Sheet); err != nil {
 				return nil, "", "", meta, err
 			}
-			sw, err := f.NewStreamWriter(spec.Plane)
+			sw, err := f.NewStreamWriter(spec.Sheet)
 			if err != nil {
 				return nil, "", "", meta, err
 			}
-			var sheetAreaStart = written
+			sheetWritten := 0
 			rowNumber := 2
+			var lastColName string
 			if spec.Plane == db.AssetPlaneExternal {
 				if err := sw.SetRow("A1", externalXLSXHeader(headerStyle)); err != nil {
 					return nil, "", "", meta, err
 				}
-				query := assetListQuery{companyID: companyID, sort: db.DefaultAssetSort()}
+				query := assetListQuery{companyID: companyID, typ: spec.Kind, sort: db.DefaultAssetSort()}
 				page, total, err := queryAssetList(as, query, assetExportPageSize, 0)
 				if err != nil {
 					return nil, "", "", meta, err
@@ -331,6 +377,7 @@ func (s *Server) buildCompanyAssetsExport(
 						}
 						rowNumber++
 						written++
+						sheetWritten++
 					}
 					if written >= limit || offset+assetExportPageSize >= total {
 						break
@@ -343,12 +390,14 @@ func (s *Server) buildCompanyAssetsExport(
 						return nil, "", "", meta, err
 					}
 				}
+				lastColName, _ = excelize.ColumnNumberToName(len(externalAssetExportColumnsV2))
 			} else {
 				if err := sw.SetRow("A1", planeHeader); err != nil {
 					return nil, "", "", meta, err
 				}
 				if hasScope {
-					exp, err := planes.BeginAssetPlaneExportContext(ctx, db.AssetPlaneFilter{Plane: spec.Plane, Owner: scope}, assetExportPageSize)
+					exp, err := planes.BeginAssetPlaneExportContext(ctx,
+						db.AssetPlaneFilter{Plane: spec.Plane, Owner: scope, Type: spec.Kind}, assetExportPageSize)
 					if err != nil {
 						return nil, "", "", meta, err
 					}
@@ -381,6 +430,7 @@ func (s *Server) buildCompanyAssetsExport(
 							}
 							rowNumber++
 							written++
+							sheetWritten++
 						}
 						if err := progress(written, grandTotal); err != nil {
 							_ = exp.Close()
@@ -389,30 +439,22 @@ func (s *Server) buildCompanyAssetsExport(
 					}
 					_ = exp.Close()
 				}
+				lastColName, _ = excelize.ColumnNumberToName(len(planeColumns))
 			}
-			meta.Planes[spec.Plane] = written - sheetAreaStart
-			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{spec.Plane, written - sheetAreaStart})
-			summaryRow++
+			meta.Planes[spec.Plane] += sheetWritten
 			_ = sw.SetPanes(&excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"})
 			if err := sw.Flush(); err != nil {
 				return nil, "", "", meta, err
 			}
-			if spec.Plane == db.AssetPlaneExternal {
-				lastCol, _ := excelize.ColumnNumberToName(len(externalAssetExportColumnsV2))
-				end := rowNumber - 1
-				if end < 1 {
-					end = 1
-				}
-				_ = f.AutoFilter(spec.Plane, fmt.Sprintf("A1:%s%d", lastCol, end), nil)
-			} else {
-				lastCol, _ := excelize.ColumnNumberToName(len(planeColumns))
-				end := rowNumber - 1
-				if end < 1 {
-					end = 1
-				}
-				_ = f.AutoFilter(spec.Plane, fmt.Sprintf("A1:%s%d", lastCol, end), nil)
+			end := rowNumber - 1
+			if end < 1 {
+				end = 1
 			}
+			_ = f.AutoFilter(spec.Sheet, fmt.Sprintf("A1:%s%d", lastColName, end), nil)
 		}
+		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow+1), []any{
+			excelize.Cell{Value: "Total", StyleID: labelStyle}, "", "", grandTotal,
+		})
 		if err := summary.Flush(); err != nil {
 			return nil, "", "", meta, err
 		}

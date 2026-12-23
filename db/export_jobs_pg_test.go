@@ -121,3 +121,82 @@ func TestExportJobClaimCancelAndOwnership(t *testing.T) {
 		t.Fatalf("idempotent cancel = %+v / %v", again, err)
 	}
 }
+
+func TestExportJobDeleteAndCleanup(t *testing.T) {
+	d, err := Open(scratchDSN(t, "export_jobs_delete"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	ctx := context.Background()
+	store := d.ExportJobs()
+	alice := ExportJobOwner{Name: "alice"}
+	bob := ExportJobOwner{Name: "bob"}
+
+	finish := func(status string) *ExportJob {
+		t.Helper()
+		job, createErr := store.CreateForOwner(ctx, "assets", "csv", []byte(`{"plane":"external"}`), alice)
+		if createErr != nil {
+			t.Fatalf("create %s job: %v", status, createErr)
+		}
+		switch status {
+		case "succeeded":
+			if err := store.MarkRunning(ctx, job.ID, 5, "building"); err != nil {
+				t.Fatalf("mark running: %v", err)
+			}
+			if _, err := store.Succeed(ctx, job.ID, "assets.csv", "text/csv", []byte("ok")); err != nil {
+				t.Fatalf("succeed: %v", err)
+			}
+		case "failed":
+			if err := store.Fail(ctx, job.ID, "synthetic"); err != nil {
+				t.Fatalf("fail: %v", err)
+			}
+		case "cancelled":
+			if _, err := store.CancelForOwner(ctx, job.ID, alice); err != nil {
+				t.Fatalf("cancel: %v", err)
+			}
+		}
+		return job
+	}
+
+	succeeded := finish("succeeded")
+	failed := finish("failed")
+	cancelled := finish("cancelled")
+	active := finish("queued")
+	bobJob, err := store.CreateForOwner(ctx, "assets", "csv", []byte(`{"plane":"external"}`), bob)
+	if err != nil {
+		t.Fatalf("create bob job: %v", err)
+	}
+	if err := store.Fail(ctx, bobJob.ID, "bob failure"); err != nil {
+		t.Fatalf("fail bob job: %v", err)
+	}
+
+	if err := store.DeleteForOwner(ctx, succeeded.ID, bob); !errors.Is(err, ErrExportJobNotFound) {
+		t.Fatalf("other owner delete error = %v, want not found", err)
+	}
+	if err := store.DeleteForOwner(ctx, active.ID, alice); !errors.Is(err, ErrExportJobInvalidState) {
+		t.Fatalf("active delete error = %v, want invalid state", err)
+	}
+	if err := store.DeleteForOwner(ctx, succeeded.ID, alice); err != nil {
+		t.Fatalf("delete succeeded job: %v", err)
+	}
+	if _, err := store.GetForOwner(ctx, succeeded.ID, alice, false); !errors.Is(err, ErrExportJobNotFound) {
+		t.Fatalf("deleted job still present: %v", err)
+	}
+
+	deleted, err := store.DeleteFinishedForOwner(ctx, alice)
+	if err != nil || deleted != 2 {
+		t.Fatalf("delete finished = %d / %v, want 2", deleted, err)
+	}
+	for _, id := range []int64{failed.ID, cancelled.ID} {
+		if _, err := store.GetForOwner(ctx, id, alice, false); !errors.Is(err, ErrExportJobNotFound) {
+			t.Fatalf("finished job %d still present: %v", id, err)
+		}
+	}
+	if _, err := store.GetForOwner(ctx, active.ID, alice, false); err != nil {
+		t.Fatalf("active job was removed by cleanup: %v", err)
+	}
+	if _, err := store.GetForOwner(ctx, bobJob.ID, bob, false); err != nil {
+		t.Fatalf("other owner job was removed by cleanup: %v", err)
+	}
+}

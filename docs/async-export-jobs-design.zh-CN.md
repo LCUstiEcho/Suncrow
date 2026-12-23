@@ -15,6 +15,8 @@
 - 前端共享状态：`web/src/providers/export-jobs-provider.tsx`；铃铛合并安全提醒与导出任务，`/profile#exports` 提供记录、进度、取消、重试和下载。
 - 首批四个导出入口全部改为异步提交，漏洞发现导出不再按 500 行分流同步下载。
 - 企业整包导出补充 JSON：单个 `suncrow-company-<id>-assets-<stamp>.json`，顶层含 `field_schema / company_id / company_name / generated_at / planes`，`planes` 按 `external / intranet / cloud` 分组并复用 `asset_export_v2` 完整记录；同步接口、异步任务、企业卡片与企业详情入口一致支持。
+- 企业整包导出的 XLSX / CSV 按「平面 + 资产类型」拆分为每类一张 sheet / 一个 CSV（共 16 类：外网 6、内网 6、云 4），`Summary` 列出各类数量与总计；不再把外网所有类型挤在同一张表。JSON 仍按三平面分组。
+- 导出记录支持删除单条已完成记录与批量清理已完成记录（`DELETE /api/export-jobs/{id}`、`POST /api/export-jobs/cleanup`）；运行中的任务需先取消。右上角铃铛只展示进行中任务与未确认的完成 / 失败提醒，全部标为已读或单条清除后对应提醒消失。
 
 与纯设计稿的细微实现差异：worker 使用两条独立 goroutine 车道各自串行认领（合计最多 2 个并发槽位）；取消通过每秒轮询任务状态并取消生成上下文，进度回调同时作为分页边界兜底；取消/失败后的重试按原 `kind / format / params` 新建任务行。
 
@@ -28,7 +30,7 @@
 4. **一套状态与结果元数据**：`meta` 记录 `total_count / exported_count / truncated` 等结果事实，替代仅靠响应头 `X-Suncrow-Truncated` 的同步语义。
 5. **一个前端 Provider**：`ExportJobsProvider` 挂在主布局，右上角铃铛和「账户设置 → 导出记录」共享同一份任务列表与轮询，不重复请求。
 6. **一个铃铛**：不新增第二个铃铛。现有安全提醒铃铛升级为「通知」，分区展示「安全提醒」和「导出任务」，未读角标 = 安全提醒数 + 未确认的导出完成/失败数；已读状态后端持久化（`acknowledged_at`）。
-7. **一个记录页**：`/profile` 新增「导出记录」卡片，支持状态筛选、进度条与阶段、取消、重试、下载，7 天保留期提示。
+7. **一个记录页**：`/profile` 新增「导出记录」卡片，支持状态筛选、进度条与阶段、取消、重试、下载、删除单条已完成记录与批量清理已完成记录，7 天保留期提示。
 8. **统一的 CSV / 打包约定（按 tab 决定形状）**：**单 tab / 单类型 → 单个 `.csv`；整个企业 / 多个 tab → 每个 tab 一个 `.csv`，全部合并进一个 `.zip`**。判定与 XLSX 分表一致：有明确 `type` / `kind` → 单文件；无 `type` 的企业 / 跨类型导出 → 按类型分表打包。资产页「整个企业」与平面「全部类型」的 CSV 从单个扁平文件改为 ZIP；企业整包 CSV 本来就是 ZIP（每平面一个 CSV），保持不变。详见 2.3。
 9. **统一的文件名规范**：`suncrow-<对象>-<范围>-<tab>-<UTC yyyyMMdd-HHmmss>.<ext>`，纯 ASCII、小写、连字符；多 tab 的 CSV 用 `.zip`，单 tab 用 `.csv`；企业导出文件名带企业数字 id、不带企业名。详见 2.4。
 10. **统一的字段契约**：CSV / XLSX / JSON 从同一条完整资产记录投影，不再各自维护字段清单。常用字段单独成列，数组 / 对象以 JSON 单元格保留，平面资产未被展开的 `attrs` 放入完整兜底列；数据库和接口新增字段时由覆盖测试阻止静默漏导。详见 2.5。
@@ -47,7 +49,7 @@
 ### 2.1 目标
 
 - 用户点击「导出」后请求很快返回，弹窗立即关闭，不阻塞页面；导出在后台执行。
-- 导出完成或失败时右上角铃铛有未读提醒；打开铃铛可以直接下载，或跳到导出记录。
+- 导出完成或失败时右上角铃铛有未读提醒；打开铃铛可以直接下载、单条清除或全部标为已读。已确认或已删除的提醒不再展示，进行中的任务仍保留在铃铛里。
 - 账户设置页能查询最近导出：类型、目标、范围、格式、状态、进度、阶段、时间、截断提示，可取消 / 重试 / 下载。
 - 所有任务接口做归属校验：用户只能看到、下载、取消、重试自己的任务。
 - 任务在进程重启后不会悬空：`queued` 由 worker 自动认领；`running` 中断后自动重新排队一次，再次中断才失败。
@@ -81,7 +83,7 @@
 | 资产页外网主弹窗 | 整个企业 / overview / families（全部 6 类资产，或 `types` 子集） | 每类型一个 sheet + Summary（现状） | **改为 `.zip`**：每个类型一个 CSV（`assets-external-<type>.csv`，顺序与 xlsx sheet 一致；空类型也生成仅表头 CSV） | 单个 `.json`（不变） |
 | 内网 / 云平面面板 | 单个类型 tab（含筛选） | 单 sheet | 单个 `.csv`（现状不变） | 单个 `.json`（不变） |
 | 内网 / 云平面面板 | 全部类型（`type` 为空 / `all` / `overview`） | 每类型一个 sheet + Summary（现状） | **改为 `.zip`**：每个 kind 一个 CSV（`assets-<plane>-<kind>.csv`，顺序同 `AssetPlaneKinds`） | 单个 `.json`（不变） |
-| 企业卡片 / 详情「整包导出」 | 三平面（external + intranet + cloud） | 三张 sheet（external / intranet / cloud，不变） | `.zip`：`assets-external.csv` / `assets-intranet.csv` / `assets-cloud.csv`（**维持现状**：每个 CSV 是该平面全部类型，`kind` 列区分） | 不提供 |
+| 企业卡片 / 详情「整包导出」 | 三平面（external + intranet + cloud） | `Summary` + 每平面按资产类型拆分的 16 张 sheet（如 `external_subdomain`、`intranet_host`、`cloud_aad_tenant`） | `.zip`：按平面与类型拆分的 16 个 CSV（如 `assets-external-subdomain.csv`、`assets-intranet-host.csv`、`assets-cloud-aad_tenant.csv`） | 单个 `.json`，按三平面分组 |
 
 - 行数上限按整次导出累计计算（xlsx 100000；csv/json 200000），与是否打包无关；`meta.total_count / exported_count / truncated / planes` 口径不变。
 - 同步接口 `GET /api/assets/export?format=csv`（无 `type` 的企业 / 跨类型查询）与 `GET /api/asset-planes/{plane}/items/export?format=csv`（无 `type` 或全部类型）同步改为返回 ZIP，与异步一致；带单类型 `type` 的请求仍返回单个 CSV（向后兼容）。
@@ -110,7 +112,7 @@ ZIP 内条目命名（均为 UTF-8 BOM CSV）：
 | --- | --- |
 | 外网整个企业 `suncrow-assets-company-12-….zip` | `assets-external-root_domain.csv`、`assets-external-ip.csv`、`assets-external-subdomain.csv`、`assets-external-app.csv`、`assets-external-service.csv`、`assets-external-endpoint.csv`（只含 `types` 选中的子集；每类一个；空类只有表头） |
 | 内网 / 云全部类型 | `assets-intranet-host.csv`、`assets-intranet-ad_domain.csv`、`assets-intranet-identity.csv`、`assets-intranet-service.csv`、`assets-intranet-app.csv`、`assets-intranet-endpoint.csv`；云为 `assets-cloud-aad_tenant.csv`、`assets-cloud-identity_principal.csv`、`assets-cloud-app_sp.csv`、`assets-cloud-device.csv`（顺序同 `AssetPlaneKinds`） |
-| 企业整包 `suncrow-company-12-assets-….zip` | `assets-external.csv`、`assets-intranet.csv`、`assets-cloud.csv`（维持现状：每个平面一个 CSV，`kind` 列区分类型） |
+| 企业整包 `suncrow-company-12-assets-….zip` | `assets-external-root_domain.csv` … `assets-cloud-device.csv`（按平面与资产类型拆分的 16 个 CSV，与 XLSX sheet 一一对应；空类型仅表头） |
 
 - 命名语义：`suncrow-<对象>-<范围>-<tab>-<时间>`，一眼能看出「哪个系统、哪类资产、哪个范围 / tab、什么时候」；企业整包是跨平面对象，用 `suncrow-company-<id>-assets-…`。
 - 下载接口以任务 `filename` 列为准（在 `Succeed` 时一次性生成并保存），前端不再从 URL 猜测文件名。
@@ -441,8 +443,8 @@ RETURNING id, kind, format, params, owner_user_id, created_by, attempts;
   `company_name` 为提交时快照，用于铃铛 / 记录展示；`company_id` 用于执行时重新确认企业仍存在。
 - 响应：`202` + 任务对象（`kind = "company_assets"`）。
 - runner：`runCompanyAssetsExportJob` → 复用重构后的企业导出 builder（8.2），输出：
-  - `xlsx`：external / intranet / cloud 三表，`Content-Type = application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名 `suncrow-company-<id>-assets-<stamp>.xlsx`。
-  - `csv`：`Content-Type = application/zip`，文件名 `suncrow-company-<id>-assets-<stamp>.zip`；ZIP 内三个条目 `assets-external.csv` / `assets-intranet.csv` / `assets-cloud.csv`，各自 UTF-8 BOM + 表头，内容按 2.5 从完整规范记录投影（不得继续只输出 23 / 58 列）；200000 行上限按三平面累计；空平面仍生成仅表头的 CSV（与 XLSX 空 sheet 对应）。**容器形态与现状一致（维持 ZIP），字段、builder、进度、错误处理和文件名一并升级。**
+- `xlsx`：`Summary` + 每平面按资产类型拆分的 16 张 sheet，`Content-Type = application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名 `suncrow-company-<id>-assets-<stamp>.xlsx`。
+- `csv`：`Content-Type = application/zip`，文件名 `suncrow-company-<id>-assets-<stamp>.zip`；ZIP 内按平面与资产类型拆分的 16 个条目（如 `assets-external-subdomain.csv`、`assets-intranet-host.csv`、`assets-cloud-aad_tenant.csv`），各自 UTF-8 BOM + 表头，内容按 2.5 从完整规范记录投影；200000 行上限按所有类型累计；空类型仍生成仅表头的 CSV（与 XLSX 空 sheet 对应）。
 - `meta`：`total_count`（三平面之和）、`exported_count`、`truncated`（xlsx 上限 100000，csv / zip 上限 200000）、`planes`（各平面实际导出行数）、`field_schema = "asset_export_v2"`。
 
 ### 7.2 新增：`POST /api/export-jobs/assets`

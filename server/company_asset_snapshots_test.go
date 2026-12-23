@@ -165,7 +165,7 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 		return rec
 	}
 
-	// Default format is xlsx with three plane sheets named external / intranet / cloud.
+	// Default format is xlsx with one sheet per plane and asset type.
 	rec := call(path, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("xlsx status=%d body=%s", rec.Code, rec.Body.String())
@@ -183,25 +183,47 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	}
 	defer book.Close()
 	sheets := book.GetSheetList()
-	if len(sheets) != 4 || sheets[0] != "Summary" || sheets[1] != "external" || sheets[2] != "intranet" || sheets[3] != "cloud" {
-		t.Fatalf("xlsx sheets = %v, want [Summary external intranet cloud]", sheets)
+	wantSheets := []string{
+		"Summary",
+		"external_root_domain", "external_ip", "external_subdomain",
+		"external_app", "external_service", "external_endpoint",
+		"intranet_host", "intranet_ad_domain", "intranet_identity",
+		"intranet_service", "intranet_app", "intranet_endpoint",
+		"cloud_aad_tenant", "cloud_identity_principal", "cloud_app_sp", "cloud_device",
 	}
-	rows, err := book.GetRows("external")
+	if strings.Join(sheets, ",") != strings.Join(wantSheets, ",") {
+		t.Fatalf("xlsx sheets = %v, want %v", sheets, wantSheets)
+	}
+	rows, err := book.GetRows("external_subdomain")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 2 || rows[0][0] != "id" || !strings.Contains(strings.Join(rows[1], ","), "export."+marker+".test") {
-		t.Fatalf("external sheet rows = %v", rows)
+		t.Fatalf("external_subdomain sheet rows = %v", rows)
 	}
-	intranetRows, err := book.GetRows("intranet")
+	rootRows, err := book.GetRows("external_root_domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rootRows) != 1 || rootRows[0][0] != "id" {
+		t.Fatalf("external_root_domain rows = %v, want header only", rootRows)
+	}
+	intranetRows, err := book.GetRows("intranet_host")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(intranetRows) != 1 || intranetRows[0][0] != "ref_id" {
-		t.Fatalf("intranet sheet rows = %v, want header only", intranetRows)
+		t.Fatalf("intranet_host rows = %v, want header only", intranetRows)
+	}
+	cloudRows, err := book.GetRows("cloud_aad_tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cloudRows) != 1 || cloudRows[0][0] != "ref_id" {
+		t.Fatalf("cloud_aad_tenant rows = %v, want header only", cloudRows)
 	}
 
-	// format=csv returns a zip with one UTF-8 BOM CSV per plane.
+	// format=csv returns a zip with one UTF-8 BOM CSV per plane and asset type.
 	rec = call(path, "?format=csv")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("zip status=%d body=%s", rec.Code, rec.Body.String())
@@ -231,7 +253,14 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 		}
 		contents[file.Name] = raw
 	}
-	wantNames := []string{"assets-external.csv", "assets-intranet.csv", "assets-cloud.csv"}
+	wantNames := []string{
+		"assets-external-root_domain.csv", "assets-external-ip.csv", "assets-external-subdomain.csv",
+		"assets-external-app.csv", "assets-external-service.csv", "assets-external-endpoint.csv",
+		"assets-intranet-host.csv", "assets-intranet-ad_domain.csv", "assets-intranet-identity.csv",
+		"assets-intranet-service.csv", "assets-intranet-app.csv", "assets-intranet-endpoint.csv",
+		"assets-cloud-aad_tenant.csv", "assets-cloud-identity_principal.csv",
+		"assets-cloud-app_sp.csv", "assets-cloud-device.csv",
+	}
 	if strings.Join(names, ",") != strings.Join(wantNames, ",") {
 		t.Fatalf("zip entries = %v, want %v", names, wantNames)
 	}
@@ -241,9 +270,13 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 			t.Fatalf("%s missing UTF-8 BOM", name)
 		}
 	}
-	externalCSV := string(contents["assets-external.csv"])
-	if !strings.HasPrefix(externalCSV[3:], "id,type,company_id") || !strings.Contains(externalCSV, "export."+marker+".test") {
-		t.Fatalf("external csv content = %q", externalCSV)
+	subdomainCSV := string(contents["assets-external-subdomain.csv"])
+	if !strings.HasPrefix(subdomainCSV[3:], "id,type,company_id") || !strings.Contains(subdomainCSV, "export."+marker+".test") {
+		t.Fatalf("external subdomain csv content = %q", subdomainCSV)
+	}
+	rootCSV := string(contents["assets-external-root_domain.csv"])
+	if !strings.HasPrefix(rootCSV[3:], "id,type,company_id") || strings.Contains(rootCSV, "export."+marker+".test") {
+		t.Fatalf("external root_domain csv content = %q", rootCSV)
 	}
 
 	// format=json returns one document grouped by plane, using the shared v2 schema.

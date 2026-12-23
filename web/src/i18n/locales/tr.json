@@ -1,4 +1,12 @@
 {
+  "Delete export record": "Export kaydını sil",
+  "Delete export record?": "Export kaydı silinsin mi?",
+  "The record and generated file will be removed. This cannot be undone.": "Kayıt ve oluşturulan dosya kaldırılacak. Bu işlem geri alınamaz.",
+  "Clear finished": "Tamamlananları temizle",
+  "Clear finished exports?": "Tamamlanan exportlar temizlensin mi?",
+  "All finished export records and generated files will be removed. This cannot be undone.": "Tamamlanan tüm export kayıtları ve oluşturulan dosyalar kaldırılacak. Bu işlem geri alınamaz.",
+  "Export record deleted": "Export kaydı silindi",
+  "Finished exports cleared": "Tamamlanan exportlar temizlendi",
   "No exports in this view": "Bu görünümde dışa aktarım yok",
   "Try another status filter.": "Başka bir durum filtresi deneyin.",
   "Exports started from assets, companies or findings will appear here with their progress and download links.": "Varlıklar, şirketler veya bulgulardan başlatılan dışa aktarımlar ilerlemeleri ve indirme bağlantılarıyla burada görünür.",

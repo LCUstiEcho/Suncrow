@@ -1,4 +1,12 @@
 {
+  "Delete export record": "Xóa bản ghi xuất",
+  "Delete export record?": "Xóa bản ghi xuất này?",
+  "The record and generated file will be removed. This cannot be undone.": "Bản ghi và tệp đã tạo sẽ bị xóa. Không thể hoàn tác.",
+  "Clear finished": "Xóa mục đã xong",
+  "Clear finished exports?": "Xóa các bản ghi xuất đã xong?",
+  "All finished export records and generated files will be removed. This cannot be undone.": "Tất cả bản ghi xuất đã xong và tệp đã tạo sẽ bị xóa. Không thể hoàn tác.",
+  "Export record deleted": "Đã xóa bản ghi xuất",
+  "Finished exports cleared": "Đã xóa các bản ghi xuất đã xong",
   "No exports in this view": "Không có bản ghi xuất nào trong chế độ xem này",
   "Try another status filter.": "Hãy thử bộ lọc trạng thái khác.",
   "Exports started from assets, companies or findings will appear here with their progress and download links.": "Các tác vụ xuất bắt đầu từ tài sản, doanh nghiệp hoặc lỗ hổng sẽ hiển thị tại đây cùng tiến độ và liên kết tải xuống.",

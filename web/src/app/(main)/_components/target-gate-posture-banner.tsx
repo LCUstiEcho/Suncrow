@@ -147,6 +147,13 @@ export function TargetGatePostureBell() {
   const alerts = useMemo(() => alertsForPosture(posture), [posture]);
   const visible = alerts.filter((alert) => !dismissed.includes(alert.key));
   const restorable = alerts.filter((alert) => dismissed.includes(alert.key)).length;
+  const visibleExports = exportJobs.filter(
+    (job) =>
+      job.status === "queued" ||
+      job.status === "running" ||
+      ((job.status === "succeeded" || job.status === "failed") && !job.acknowledged_at),
+  );
+  const exportAttention = Math.max(visibleExports.length, unreadExports);
 
   const badge = visible.length + unreadExports;
 
@@ -160,6 +167,7 @@ export function TargetGatePostureBell() {
     const next = [...new Set([...dismissed, ...alerts.map((alert) => alert.key)])];
     setDismissed(next);
     writeDismissedAlerts(next);
+    if (unreadExports > 0) void acknowledge();
   };
 
   const restoreCleared = () => {
@@ -199,16 +207,12 @@ export function TargetGatePostureBell() {
           <div className="min-w-0">
             <p className="font-medium text-xs">{t("Notifications")}</p>
             <p className="text-[10px] text-muted-foreground">
-              {visible.length > 0 || exportJobs.length > 0
-                ? t("{count} active", {
-                    count:
-                      visible.length +
-                      exportJobs.filter((job) => job.status === "queued" || job.status === "running").length,
-                  })
+              {visible.length > 0 || exportAttention > 0
+                ? t("{count} active", { count: visible.length + exportAttention })
                 : t("All clear")}
             </p>
           </div>
-          {visible.length > 0 && (
+          {(visible.length > 0 || unreadExports > 0) && (
             <Button
               variant="ghost"
               size="xs"
@@ -219,7 +223,7 @@ export function TargetGatePostureBell() {
             </Button>
           )}
         </div>
-        {exportJobs.length > 0 && (
+        {exportAttention > 0 && (
           <div className="border-b p-2.5">
             <div className="mb-1.5 flex items-center justify-between px-0.5">
               <p className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
@@ -232,7 +236,7 @@ export function TargetGatePostureBell() {
               )}
             </div>
             <div className="space-y-1">
-              {exportJobs.slice(0, 5).map((job) => {
+              {visibleExports.slice(0, 5).map((job) => {
                 const running = job.status === "queued" || job.status === "running";
                 const failed = job.status === "failed";
                 const params = (job.params ?? {}) as { display?: { company_name?: string }; company_name?: string };
@@ -253,9 +257,7 @@ export function TargetGatePostureBell() {
                           ? t("Exporting {percent}%", { percent: job.progress })
                           : failed
                             ? job.error || t("Export failed")
-                            : job.status === "cancelled"
-                              ? t("Export cancelled")
-                              : t("Export ready")}
+                            : t("Export ready")}
                       </p>
                     </div>
                     {job.status === "succeeded" && (
@@ -266,6 +268,16 @@ export function TargetGatePostureBell() {
                         onClick={() => void download(job.id)}
                       >
                         <DownloadIcon className="size-3.5" />
+                      </Button>
+                    )}
+                    {!running && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("Dismiss")}
+                        onClick={() => void acknowledge([job.id])}
+                      >
+                        <XIcon className="size-3.5" />
                       </Button>
                     )}
                   </div>

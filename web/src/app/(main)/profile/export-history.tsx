@@ -2,8 +2,19 @@
 
 import * as React from "react";
 
-import { DownloadIcon, InboxIcon, LoaderCircleIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { DownloadIcon, InboxIcon, LoaderCircleIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
+import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,9 +48,12 @@ function jobLabel(job: ExportJob) {
 }
 
 export function ExportHistory() {
-  const { jobs, loading, refresh, acknowledge, download } = useExportJobs();
+  const { jobs, loading, refresh, acknowledge, download, remove, clearFinished } = useExportJobs();
   const [filter, setFilter] = React.useState<"all" | "active" | "finished">("all");
   const [busy, setBusy] = React.useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<ExportJob | null>(null);
+  const [clearOpen, setClearOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
   const visible = jobs.filter((job) => {
     if (filter === "active") return job.status === "queued" || job.status === "running";
     if (filter === "finished")
@@ -66,6 +80,33 @@ export function ExportHistory() {
     }
   };
 
+  const deleteRecord = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await remove(deleteTarget.id);
+      toast.success(t("Export record deleted"));
+      setDeleteTarget(null);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const clearRecords = async () => {
+    setDeleting(true);
+    try {
+      await clearFinished();
+      toast.success(t("Finished exports cleared"));
+      setClearOpen(false);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Card id="exports" className="min-w-0 scroll-mt-24">
       <CardHeader>
@@ -82,24 +123,36 @@ export function ExportHistory() {
         </div>
         {jobs.length > 0 && (
           <CardAction>
-            <div className="flex items-center gap-0.5 rounded-lg bg-muted/55 p-0.5 ring-1 ring-border/70">
-              {(["all", "active", "finished"] as const).map((value) => (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex items-center gap-0.5 rounded-lg bg-muted/55 p-0.5 ring-1 ring-border/70">
+                {(["all", "active", "finished"] as const).map((value) => (
+                  <Button
+                    key={value}
+                    size="xs"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-md px-2.5 text-xs shadow-none",
+                      filter === value
+                        ? "bg-background text-foreground shadow-sm ring-1 ring-border/60 hover:bg-background"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => setFilter(value)}
+                  >
+                    {t(value === "all" ? "All" : value === "active" ? "In progress" : "Finished")}
+                    <span className="text-[10px] tabular-nums opacity-60">{counts[value]}</span>
+                  </Button>
+                ))}
+              </div>
+              {counts.finished > 0 && (
                 <Button
-                  key={value}
-                  size="xs"
+                  size="sm"
                   variant="ghost"
-                  className={cn(
-                    "h-7 gap-1.5 rounded-md px-2.5 text-xs shadow-none",
-                    filter === value
-                      ? "bg-background text-foreground shadow-sm ring-1 ring-border/60 hover:bg-background"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => setFilter(value)}
+                  className="h-8 gap-1.5 text-muted-foreground text-xs hover:text-destructive"
+                  onClick={() => setClearOpen(true)}
                 >
-                  {t(value === "all" ? "All" : value === "active" ? "In progress" : "Finished")}
-                  <span className="text-[10px] tabular-nums opacity-60">{counts[value]}</span>
+                  <Trash2Icon className="size-3.5" /> {t("Clear finished")}
                 </Button>
-              ))}
+              )}
             </div>
           </CardAction>
         )}
@@ -179,11 +232,55 @@ export function ExportHistory() {
                     <RefreshCwIcon className="size-3.5" /> {t("Retry")}
                   </Button>
                 )}
+                {!active && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-muted-foreground hover:text-destructive"
+                    disabled={deleting}
+                    aria-label={t("Delete export record")}
+                    onClick={() => setDeleteTarget(job)}
+                  >
+                    <Trash2Icon className="size-3.5" /> {t("Delete")}
+                  </Button>
+                )}
               </div>
             </div>
           );
         })}
       </CardContent>
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete export record?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("The record and generated file will be removed. This cannot be undone.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void deleteRecord()}>
+              {t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Clear finished exports?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("All finished export records and generated files will be removed. This cannot be undone.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void clearRecords()}>
+              {t("Clear finished")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }

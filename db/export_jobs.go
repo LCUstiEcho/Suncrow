@@ -232,6 +232,41 @@ WHERE `+where+` AND status IN ('succeeded','failed') AND acknowledged_at IS NULL
 	return res.RowsAffected()
 }
 
+// DeleteForOwner removes one finished export job owned by the owner. Active
+// jobs must be cancelled first so a worker never writes into a deleted row.
+func (s *ExportJobStore) DeleteForOwner(ctx context.Context, id int64, owner ExportJobOwner) error {
+	args := []any{id}
+	where := "id=$1 AND " + exportJobOwnerPredicate("", owner, &args)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM export_jobs
+WHERE `+where+` AND status IN ('succeeded','failed','cancelled')`, args...)
+	if err != nil {
+		return err
+	}
+	if affected, _ := res.RowsAffected(); affected > 0 {
+		return nil
+	}
+	job, err := s.GetForOwner(ctx, id, owner, false)
+	if err != nil {
+		return err
+	}
+	if job.Status == "queued" || job.Status == "running" {
+		return fmt.Errorf("%w: cancel the export before deleting it", ErrExportJobInvalidState)
+	}
+	return ErrExportJobNotFound
+}
+
+// DeleteFinishedForOwner removes every finished export job owned by the owner.
+func (s *ExportJobStore) DeleteFinishedForOwner(ctx context.Context, owner ExportJobOwner) (int64, error) {
+	args := []any{}
+	where := exportJobOwnerPredicate("", owner, &args)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM export_jobs
+WHERE `+where+` AND status IN ('succeeded','failed','cancelled')`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Claim atomically reserves one queued job for one worker lane.
 func (s *ExportJobStore) Claim(ctx context.Context, kinds []string) (*ExportJob, error) {
 	job := &ExportJob{}

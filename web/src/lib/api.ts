@@ -2172,6 +2172,8 @@ export const api = {
   }) => post<ExportJob>("/export-jobs/assets", body),
   acknowledgeExportJobs: (ids?: number[]) =>
     post<{ acknowledged: number; unread: number }>("/export-jobs/ack", ids ? { ids } : {}),
+  deleteExportJob: (id: number) => del<{ deleted: number; unread: number }>(`/export-jobs/${id}`),
+  clearFinishedExportJobs: () => post<{ deleted: number; unread: number }>("/export-jobs/cleanup", {}),
   cancelExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/cancel`, {}),
   retryExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/retry`, {}),
   downloadExportJob: async (id: number) => {
