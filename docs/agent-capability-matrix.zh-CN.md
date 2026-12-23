@@ -788,7 +788,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     建议：`mcp_status` 只返回调用 Agent 可见（直接可见或由可见 Skill 门控）的 server，或只绑定给 `auto`；
     错误文本统一脱敏（去掉 URL userinfo/query、截断并标注为不可信数据），不要把原始 `err.Error()` 直接
     返回给模型；同时补一条“worker 看不到未授权 MCP 名称/错误”的测试。
-21. **`ToolResolve` 在工具目录读取失败时 fail-open。**
+21. **【已修复】`ToolResolve` 在工具目录读取失败时 fail-open。**
     `server/assembly.go:318` 的 `SetToolResolve` 在 `pg.ListTools()` 出错时只记录日志，然后
     “passing through with code defaults”：`tools == nil` 才返回空列表，非空列表原样返回（`:322`–`:328`）。
     但调用方在 `AugmentTools` 里已经把 `hostTools()` 的全部工具（orchestration、platform、access、
@@ -804,7 +804,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     SDK 基础工具白名单并丢弃全部 host/domain 工具；补一条“非空 base + ListTools 失败 → 已禁用/未绑定
     工具不出现”的测试。与 §5.1/§5.9 的“代码固定能力”分开处理：不能关闭的能力可以保留，但不能顺带放行
     可被 DB 禁用的工具。
-22. **coverage 关闭时 `DropCoverageTools` 被 `ToolResolve` 的补注入抵消，prompt 也仍要求调用。**
+    - 修复：`ToolResolve` 在 `ListTools` 出错时只记录日志并返回空切片（非 nil，避免 Norma 回退自带默认
+      工具），不再把非空 base 原样放行；因此 platform、access、orchestration、finding-retest、自定义工具
+      与 domain 补注入在该轮全部不出现。`server/tools_resolve_failure_test.go` 新增非空 base 用例：
+      目录读取失败时已禁用/未绑定工具不出现，且 `auto` 的 nil base 仍不落入 Norma 默认工具。
+22. **【已修复】coverage 关闭时 `DropCoverageTools` 被 `ToolResolve` 的补注入抵消，prompt 也仍要求调用。**
     worker、planner、mainagent 都先按任务开关构造 per-task ToolSet：`SetCoverageEnabled(coverageOn(...))`
     后取 `DropCoverageTools(...)` 作为 base（`agent/worker.go:636`、`:652`，`agent/planner.go:633`、`:642`，
     `agent/mainagent.go:143`、`:152`），`DropCoverageTools` 会去掉 `record_coverage` 与
@@ -828,7 +832,17 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     任务型 ToolSet 已按开关去掉的工具；并让 prompt 中的 `record_coverage`/wordlist 段随开关条件渲染。
     验收：`coverage_enabled=false` 时 worker/planner/mainagent 的最终工具集既没有 `record_coverage` 也没有
     `list_untested_assets`，prompt 不再要求调用；开关开启时两者仍以 per-task 实例出现且可正常写入。
-23. **没有启用触发器时调度水位停更，后续启用会回放历史事件。**
+    - 修复：`agent/coverage.go` 新增 `WithCoverageEnabled` / `CoverageEnabledFromContext`；worker、planner、
+      mainagent 把本轮的 `coverageOn(...)` 结果随 `WithRunInfo` 一起写入 ctx，`AugmentTools` 在 `ToolResolve`
+      之后按该标记再次去掉 `coverageOnlyTools`（`dropCoverageOnlyTools`），因此 server 级 domain 补注入
+      不再把两个工具以 task-less stub 身份加回。工具列表顺序与其余工具不变。
+    - prompt：`coverage_enabled=false` 时 worker 的 `staticPart` 追加 `coverageOffWorkerNote`、planner 的
+      `sysBody` 追加 `coverageOffPlannerNote`，明确告知两个工具不可用、忽略正文中“必须 pass record_coverage”
+      的旧指引（DB 里已编辑的 prompt 也覆盖得到）；`coverageLedgerBlock` 原本就按 `coverageDisabled`
+      返回空。开关开启时 prompt 与工具集保持原样。
+    - 测试：`agent/coverage_context_test.go`（ToolResolve 重新注入两个工具时：coverage-off 被移除、
+      coverage-on 与未带标记的运行保持原样）；`go test ./agent` 全量通过。
+23. **【已修复】没有启用触发器时调度水位停更，后续启用会回放历史事件。**
     `Scheduler.step()` 在 `len(triggers) == 0` 时直接返回（`server/scheduler.go:116`、`:121`），不会调用
     `fireFindings`/`fireGoals`/`fireTaskCreates`/`fireToolCalls`/`fireTaskTimeouts`。但各 fire 函数的设计
     前提恰好相反：注释与实现都声明“即使没有匹配的触发器，也要推进水位，否则以后启用会回放全部历史积压”
@@ -844,6 +858,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     建议：`step()` 不要在 `len(triggers)==0` 时提前返回——让各 fire 函数以空切片照常运行以推进水位
     （或显式把水位推进到当前最大事件 id / 当前 findings、goals、tool calls、tasks 与 timeouts 集合），
     并补测试：零触发器期间产生事件 → 之后新建触发器，历史事件不入队，只有启用后的新事件触发。
+    - 修复：`Scheduler.step()` 去掉 `len(triggers)==0` 的提前返回，`fireIntervals` 与各 `fire*` 在空触发器
+      列表下照常运行并推进 finding / goal / tool-call / task-create / timeout 水位（各 `fire*` 本就以
+      “无匹配触发器也推进水位”为前提实现）。
+    - 测试：`server/scheduler_watermark_test.go` 覆盖“零触发器期间产生事件 → 之后新建/启用触发器，
+      历史事件不入队，只有启用后的新事件触发”。
 24. **`spawn_task` 在会话运行里丢失发起人，Auto 聊天创建的任务后续 access 动作全部被拒绝。**
     `toolSpawnTask` 的 `callerTaskID` 只取 `intercept.TargetScope.TaskID` 或 `agent.RunInfo.TaskID`
     （`server/orchestration.go:441`–`:444`），只有 `callerTaskID > 0` 时才从调用方任务回填
@@ -1182,15 +1201,13 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 20. **P2：收紧 `mcp_status` 的可见面与错误文本。** 只返回调用 Agent 可见的 MCP server，或仅把该工具绑定给
     `auto`；对 `LastConnectErr` 做脱敏与截断，并当作不可信数据处理，不让 worker/pentest 读到未授权 MCP 的
     名称、tool 数量与原始连接错误（§5.20）。
-21. **P2：`ToolResolve` 失败时改为 fail-closed。** `ListTools` 出错时不得把非空 base 原样放行；返回空列表
-    或仅保留不可关闭的 SDK 基础工具，确保 `enabled=false` / 未绑定的 platform、access、orchestration
-    与 domain 工具在该轮不会出现（§5.21）。
-22. **P2：修复 coverage 开关被 domain 补注入抵消。** `ToolResolve` 不得把 per-task base 按
-    `DropCoverageTools` 去掉的 `record_coverage` / `list_untested_assets` 用 task-less 实例补回来；prompt 中
-    的 `record_coverage` 指引随开关条件渲染（§5.22）。
-23. **P2：修复零触发器时水位停更。** `Scheduler.step()` 在 `len(triggers)==0` 时仍应推进 finding/goal/
-    tool-call/task-create/timeout 水位（或显式推进），使之后新建或重新启用触发器不会回放空窗期的历史
-    事件（§5.23）。
+21. **【已落地】P2：`ToolResolve` 失败时改为 fail-closed。** `ListTools` 出错时返回空切片（非 nil），
+    不再放行非空 base；`server/tools_resolve_failure_test.go` 覆盖非空 base 用例（§5.21）。
+22. **【已落地】P2：修复 coverage 开关被 domain 补注入抵消。** 运行上下文携带 `coverageOn(...)` 结果，
+    `AugmentTools` 在 `ToolResolve` 之后再次去掉 `coverageOnlyTools`；prompt 在开关关闭时追加说明
+    （`agent/coverage_context_test.go` 覆盖，§5.22）。
+23. **【已落地】P2：修复零触发器时水位停更。** `Scheduler.step()` 去掉零触发器提前返回，各 `fire*`
+    照常推进水位；`server/scheduler_watermark_test.go` 覆盖（§5.23）。
 24. **P1：补上 chat→`spawn_task` 的发起人归属。** 会话运行只有 `ConversationID`/`SessionID`，Auto 通过
     聊天创建的任务因此 `created_by_user_id=NULL`，worker 的 access 动作（C2/WebShell/文件写入）全部被
     fail-closed 拒绝。把 outbox 已有的消息 `ActorID` 作为 server-owned 运行属性传入 `spawn_task`，无 actor
