@@ -656,6 +656,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// are kept as usual.
 	base = append(base, defaultToolsExceptForTask(ctx, w.workDir, taskID, "MultiEdit", "Glob", "Grep")...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, TaskMode: tsx.TaskMode()})
+	ctx = WithCoverageEnabled(ctx, coverageEnabled)
 	gateTraffic := w.gateTraffic
 	ctx = WithGateConstantHooks(ctx, GateConstantHooks{
 		Traffic: gateTraffic,
@@ -695,6 +696,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		}
 	}
 	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	if !coverageEnabled {
+		staticPart += coverageOffWorkerNote
+	}
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution

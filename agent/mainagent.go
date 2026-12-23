@@ -140,7 +140,8 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		tsx.SetAssetStore(as, as.Companies())
 	}
 	tsx.SetTaskID(taskID)
-	tsx.SetCoverageEnabled(coverageOn(as, taskID))
+	coverageEnabled := coverageOn(as, taskID)
+	tsx.SetCoverageEnabled(coverageEnabled)
 	tsx.SetTaskMode(resolveTaskMode(as, taskID))
 	tsx.SetNotify(notify)         // generic wake-up (write ops without a dedicated callback go through it, debounced)
 	tsx.SetResumeTask(resume)     // set_goals adds a goal → pull a completed/paused task back to running
@@ -151,6 +152,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// When the asset coverage feature is off, drop add_task_scope/list_untested_assets (not in the prompt).
 	base := tsx.DropCoverageTools(tsx.MainAgentTools())
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), TaskMode: tsx.TaskMode()})
+	ctx = WithCoverageEnabled(ctx, coverageEnabled)
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
 	defer cleanup()
 	// the main run directory <workDir>/tasks/<taskID>/main, created up front.

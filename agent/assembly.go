@@ -93,6 +93,13 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	if resolve := ToolResolve(); resolve != nil && !triage {
 		out = resolve(ctx, agentKey, out)
 	}
+	// A task run with the asset-coverage feature off built its base with
+	// DropCoverageTools, but ToolResolve injects bound domain tools from the
+	// server-level registry and would bring record_coverage/list_untested_assets
+	// back as task-less stubs. Re-apply the run's flag to the final list.
+	if enabled, ok := CoverageEnabledFromContext(ctx); ok && !enabled {
+		out = dropCoverageOnlyTools(out)
+	}
 	// Tool RAG (off by default): lexical projection of the bound list; only removes.
 	if !triage {
 		out = applyToolRAG(ctx, agentKey, out, def.Deferred, bm25Score)
