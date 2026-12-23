@@ -101,6 +101,7 @@ RULES = {
     "WIFI-WPA3-TRANSITION": ("low", "WPA2/WPA3 transition mode keeps WPA2-Personal available"),
     "WIFI-HIDDEN-SSID": ("info", "hidden SSID is not an access control (hint only)"),
     "WIFI-UNKNOWN-SECURITY": ("info", "security value is not recognised; review the export manually"),
+    "WIFI-INCOMPLETE-POSTURE": ("info", "one or more core Wi-Fi posture fields are missing or unknown"),
     "BLE-LEGACY-PAIRING": ("medium", "BLE legacy pairing is allowed or observed"),
     "BLE-JUST-WORKS": ("low", "Just Works pairing has no MITM protection; review whether sensitive operations are exposed"),
     "BLE-DEFAULT-PIN": ("high", "a well-known default BLE PIN / passkey is configured"),
@@ -111,6 +112,7 @@ RULES = {
     "BLE-SENSITIVE-ADVERT": ("high", "broadcast advertising includes sensitive data"),
     "BLE-UNSIGNED-UPDATE": ("medium", "firmware update / OTA signing is not enabled"),
     "BLE-ROLLBACK-UNPROTECTED": ("low", "firmware rollback protection is not enabled"),
+    "BLE-INCOMPLETE-POSTURE": ("info", "one or more core BLE posture fields are missing or unknown"),
 }
 
 
@@ -177,6 +179,15 @@ def _presence(value: object | None) -> bool | None:
     return True
 
 
+def _is_unknown(value: object | None) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, (list, tuple, set, dict)):
+        return len(value) == 0
+    text = _normalise_text(value)
+    return not text or text in UNKNOWN_VALUES
+
+
 def _is_ble_record(record: dict) -> bool:
     normalised = {_norm_key(key) for key in record}
     record_type = _normalise_text(_pick(record, RECORD_TYPE_KEYS))
@@ -205,6 +216,9 @@ def analyse_wifi_record(record: dict, source: str) -> list[Finding]:
     has_wpa2 = "wpa2" in sec
     has_wpa3 = "wpa3" in sec or "sae" in sec
     has_wep = "wep" in sec
+    missing_fields: list[str] = []
+    if not sec or sec in UNKNOWN_VALUES:
+        missing_fields.append("security")
 
     if sec in UNKNOWN_VALUES:
         findings.append(Finding("WIFI-UNKNOWN-SECURITY", "info", where, f"security={security!r}"))
@@ -215,6 +229,8 @@ def analyse_wifi_record(record: dict, source: str) -> list[Finding]:
     elif not has_wpa and not has_wpa3:
         findings.append(Finding("WIFI-UNKNOWN-SECURITY", "info", where, f"security={security!r}"))
     else:
+        if has_wep:
+            findings.append(Finding("WIFI-WEP", "high", where, f"security={security!r}"))
         if has_wpa and not has_wpa2 and not has_wpa3:
             findings.append(Finding("WIFI-WPA-LEGACY", "medium", where, f"security={security!r}"))
         if has_wpa2 and has_wpa3:
@@ -232,8 +248,20 @@ def analyse_wifi_record(record: dict, source: str) -> list[Finding]:
         elif pmf_text in PMF_OPTIONAL:
             findings.append(Finding("WIFI-PMF-OPTIONAL", "low", where, f"pmf={pmf_value!r}"))
 
+        cipher_text = cipher.strip().lower()
+        if not cipher_text or cipher_text in UNKNOWN_VALUES:
+            missing_fields.append("cipher")
+        if _is_unknown(wps_value):
+            missing_fields.append("wps")
+        if (has_wpa2 or has_wpa3) and (not pmf_text or pmf_text in UNKNOWN_VALUES):
+            missing_fields.append("pmf")
+
     if _flag(hidden_value) is True or (not ssid and bool(bssid)):
         findings.append(Finding("WIFI-HIDDEN-SSID", "info", where, "ssid hidden / empty"))
+    if missing_fields:
+        findings.append(
+            Finding("WIFI-INCOMPLETE-POSTURE", "info", where, "missing/unknown: " + ", ".join(missing_fields))
+        )
     return findings
 
 
@@ -246,6 +274,10 @@ def analyse_ble_record(record: dict, source: str) -> list[Finding]:
     pairing_value = _pick(record, PAIRING_KEYS)
     pairing_text = _normalise_text(pairing_value)
     pairing_key = pairing_text.replace(" ", "_")
+    missing_fields: list[str] = []
+    if _presence(pairing_value) is None:
+        missing_fields.append("pairing")
+
     legacy_flag = _presence(_pick(record, LEGACY_PAIRING_KEYS))
     if legacy_flag is True or "legacy" in pairing_text:
         detail = f"pairing={pairing_value!r}" if pairing_value is not None else "legacy_pairing=true"
@@ -262,7 +294,10 @@ def analyse_ble_record(record: dict, source: str) -> list[Finding]:
             findings.append(Finding("BLE-STATIC-PIN", "medium", where, "fixed PIN / passkey configured"))
 
     gatt_auth_flag = _presence(_pick(record, GATT_AUTH_FLAG_KEYS))
-    gatt_auth_text = _normalise_text(_pick(record, GATT_AUTH_VALUE_KEYS))
+    gatt_auth_value = _pick(record, GATT_AUTH_VALUE_KEYS)
+    gatt_auth_text = _normalise_text(gatt_auth_value)
+    if gatt_auth_flag is None and _presence(gatt_auth_value) is None:
+        missing_fields.append("gatt_auth")
     auth_missing = gatt_auth_flag is False or gatt_auth_text in GATT_NO_AUTH_VALUES
     gatt_writable = _presence(_pick(record, GATT_WRITABLE_KEYS)) is True
     if auth_missing and gatt_writable:
@@ -272,6 +307,8 @@ def analyse_ble_record(record: dict, source: str) -> list[Finding]:
 
     privacy_flag = _presence(_pick(record, ADDRESS_PRIVACY_KEYS))
     privacy_text = _normalise_text(_pick(record, ADDRESS_PRIVACY_KEYS))
+    if privacy_flag is None:
+        missing_fields.append("address_privacy")
     if privacy_flag is False or privacy_text in {"static", "public", "disabled", "off", "none"}:
         findings.append(Finding("BLE-STATIC-ADDRESS", "medium", where, f"address_privacy={privacy_text or False!r}"))
 
@@ -280,13 +317,21 @@ def analyse_ble_record(record: dict, source: str) -> list[Finding]:
 
     update_signed = _presence(_pick(record, UPDATE_SIGNED_KEYS))
     update_text = _normalise_text(_pick(record, UPDATE_SIGNED_KEYS))
+    if update_signed is None:
+        missing_fields.append("update_signed")
     if update_signed is False or update_text in {"unsigned", "not signed", "none", "disabled", "off"}:
         findings.append(Finding("BLE-UNSIGNED-UPDATE", "medium", where, f"update_signed={update_text or False!r}"))
 
     rollback = _presence(_pick(record, ROLLBACK_KEYS))
     rollback_text = _normalise_text(_pick(record, ROLLBACK_KEYS))
+    if rollback is None:
+        missing_fields.append("rollback_protected")
     if rollback is False or rollback_text in {"disabled", "off", "none", "not protected", "unprotected"}:
         findings.append(Finding("BLE-ROLLBACK-UNPROTECTED", "low", where, f"rollback_protected={rollback_text or False!r}"))
+    if missing_fields:
+        findings.append(
+            Finding("BLE-INCOMPLETE-POSTURE", "info", where, "missing/unknown: " + ", ".join(missing_fields))
+        )
     return findings
 
 

@@ -85,7 +85,7 @@ ID 形如 `WIFI-*` / `BLE-*` 是本仓库自编的检查项编号，不是任何
 
 | 范围 | 常用字段 | 取值 / 含义 |
 |:---|:---|:---|
-| Wi-Fi | `ssid`、`bssid`、`security`、`cipher`、`wps`、`pmf`、`hidden` | 见 `WIFI-*`；Open / WEP / WPA / WPA2 / WPA3-SAE / Enterprise，PMF 用 required / optional / disabled |
+| Wi-Fi | `ssid`、`bssid`、`security`、`cipher`、`wps`、`pmf`、`hidden` | 见 `WIFI-*`；Open / WEP / WPA / WPA2 / WPA3-SAE / Enterprise，PMF 用 required / optional / disabled；WPA 族记录的核心字段缺失时输出 `WIFI-INCOMPLETE-POSTURE` |
 | BLE 标识 | `type`、`device`（或 `device_id` / `name`） | `type` 为 `ble`（或存在 BLE 专用字段）时按 BLE 记录分析 |
 | BLE 配对 | `pairing`、`legacy_pairing`、`default_pin` / `static_pin` | `pairing` 可写 `LE Secure Connections`、`Numeric Comparison`、`Just Works`、`Legacy Pairing`；固定 PIN 只用于判断配置姿态，不在报告中复述真实凭据 |
 | BLE GATT | `gatt_requires_auth`、`gatt_writable` | 布尔值或 writable characteristic 名称列表；未认证且可写时输出 `BLE-GATT-WRITE-UNAUTH` |
@@ -113,3 +113,7 @@ ID 形如 `WIFI-*` / `BLE-*` 是本仓库自编的检查项编号，不是任何
 ```
 
 `Just Works` 会输出待确认候选；是否构成风险取决于该连接保护的数据 / 操作。脚本不建立连接、不读取 GATT、不触发配对或 OTA。
+
+Wi-Fi 记录若缺少 `security`（或为 `unknown` / `n/a` / `?` / `-` / `null` / 空值），或 WPA / WPA2 / WPA3 网络缺少 `cipher`、`wps`（WPA2 / WPA3 还包括 `pmf`）中的任一项，脚本会输出 `info` 级 `WIFI-INCOMPLETE-POSTURE` 并列出缺失字段；显式写出的值（如 `wps: none`、`pmf: disabled`）视为已知，不报缺失。`security` 缺失时仍会保守地给出 `WIFI-OPEN` 高危候选，同时以完整性提示标明证据不完整。`WEP/WPA` 这类混合模式仍会输出 `WIFI-WEP`（高危）以及相应的 WPA 规则。
+
+BLE 记录若缺少 `pairing`、`gatt_auth`、`address_privacy`、`update_signed`、`rollback_protected` 中的任一项，或该项为 `unknown` / `n/a` / `?` / `-` / `null` / 空值，脚本会输出 `info` 级 `BLE-INCOMPLETE-POSTURE` 并列出缺失字段。这是为了在导出物不完整时保留「未知」结论，避免零候选被误读为「安全」；需要把字段完整性也纳入门禁时使用 `--fail-on info`。缺失字段应补采 / 补查，而不是写成通过。

@@ -100,7 +100,9 @@ python skills/wireless-security-review/scripts/check_wireless_posture.py --scan 
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析 / 无记录。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
-- Wi-Fi 候选包括 `WIFI-OPEN`、`WIFI-WEP`、`WIFI-WPA-LEGACY`、`WIFI-TKIP`、`WIFI-WPS`、`WIFI-PMF-DISABLED`、`WIFI-PMF-OPTIONAL`、`WIFI-WPA3-TRANSITION`、`WIFI-HIDDEN-SSID`、`WIFI-UNKNOWN-SECURITY`；BLE 候选包括 `BLE-LEGACY-PAIRING`、`BLE-JUST-WORKS`、`BLE-DEFAULT-PIN`、`BLE-STATIC-PIN`、`BLE-GATT-WRITE-UNAUTH`、`BLE-GATT-UNAUTH`、`BLE-STATIC-ADDRESS`、`BLE-SENSITIVE-ADVERT`、`BLE-UNSIGNED-UPDATE`、`BLE-ROLLBACK-UNPROTECTED`。
+- Wi-Fi 候选包括 `WIFI-OPEN`、`WIFI-WEP`（纯 WEP 与 WEP/WPA 混合模式都会命中）、`WIFI-WPA-LEGACY`、`WIFI-TKIP`、`WIFI-WPS`、`WIFI-PMF-DISABLED`、`WIFI-PMF-OPTIONAL`、`WIFI-WPA3-TRANSITION`、`WIFI-HIDDEN-SSID`、`WIFI-UNKNOWN-SECURITY`、`WIFI-INCOMPLETE-POSTURE`；BLE 候选包括 `BLE-LEGACY-PAIRING`、`BLE-JUST-WORKS`、`BLE-DEFAULT-PIN`、`BLE-STATIC-PIN`、`BLE-GATT-WRITE-UNAUTH`、`BLE-GATT-UNAUTH`、`BLE-STATIC-ADDRESS`、`BLE-SENSITIVE-ADVERT`、`BLE-UNSIGNED-UPDATE`、`BLE-ROLLBACK-UNPROTECTED`、`BLE-INCOMPLETE-POSTURE`。
+- Wi-Fi 记录的 `security` 如果缺失或为 `unknown` / `n/a` 等未知值，WPA 族网络（WPA / WPA2 / WPA3）的 `cipher`、`wps`（WPA2 / WPA3 还包括 `pmf`）如果缺失或未知，脚本会输出 `info` 级 `WIFI-INCOMPLETE-POSTURE` 并列出缺失字段；显式写出的值（如 `wps: none`、`pmf: disabled`、`pmf: not capable`）视为已知，不算缺失。`security` 缺失仍会保守地给出 `WIFI-OPEN` 高危候选（证据里写明 `security=''`），完整性提示与之并存。
+- BLE 记录的 `pairing`、`gatt_auth`、`address_privacy`、`update_signed`、`rollback_protected` 如果缺失或为 `unknown` / `n/a` / 空值，脚本会输出 `info` 级 `BLE-INCOMPLETE-POSTURE` 并列出缺失字段——**字段未知不等于通过**；需要完整性门禁时用 `--fail-on info`。
 - 输出只是**启发式候选**（例如隐藏 SSID 只是提示，Just Works 是否构成风险取决于其保护的数据 / 操作），必须结合现场配置与授权范围人工确认；单元测试 `tests/test_check_wireless_posture.py` 在仓库夹具上离线实跑通过，**未在真实无线环境 / 真实 AP / 真实 BLE 设备上实跑**。
 
 ## References

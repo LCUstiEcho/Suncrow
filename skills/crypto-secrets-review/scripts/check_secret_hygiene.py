@@ -58,6 +58,7 @@ RULES = {
     "SECRETS-CONNSTRING": ("high", "database / broker URL with an inline password"),
     "SECRETS-GENERIC": ("medium", "quoted literal assigned to password / secret / token / api_key"),
     "SECRETS-ENV-UNIGNORED": ("medium", ".env file without a sibling .gitignore entry for .env"),
+    "SECRETS-READ-ERROR": ("info", "file could not be read as UTF-8; inspect it manually"),
 }
 
 

@@ -49,6 +49,7 @@ DANGEROUS_PERMISSIONS = {
 }
 
 RULES = {
+    "ANDROID-NO-APPLICATION": ("low", "manifest has no <application> element"),
     "ANDROID-DEBUGGABLE": ("high", "application has android:debuggable = true"),
     "ANDROID-ALLOW-BACKUP": ("medium", "application does not set android:allowBackup = false"),
     "ANDROID-CLEARTEXT": ("high", "application has android:usesCleartextTraffic = true"),
