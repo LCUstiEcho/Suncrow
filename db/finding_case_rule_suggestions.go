@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // FindingCaseRuleAutoAcceptSettingKey toggles automatic acceptance of
@@ -102,7 +101,10 @@ LIMIT $1`, limit)
 		return res, nil
 	}
 
-	started := time.Now()
+	var maxIDBefore int64
+	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM finding_case_suggestions`).Scan(&maxIDBefore); err != nil {
+		return nil, err
+	}
 	for _, c := range candidates {
 		ids := c.ids
 		if len(ids) > 6 {
@@ -181,7 +183,10 @@ LIMIT $1`, limit)
 			}
 			return nil, err
 		}
-		if sg.CreatedAt.After(started.Add(-time.Second)) {
+		// CreateFindingCaseSuggestion returns the existing row when the same
+		// input digest was already recorded (pending, rejected or expired);
+		// only rows inserted by this pass count as created.
+		if sg.ID > maxIDBefore {
 			res.Created++
 		}
 		if autoAccept && sg.State == SuggestionStatePending {

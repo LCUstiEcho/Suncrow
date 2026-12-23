@@ -42,8 +42,12 @@ func TestFindingCaseRuleSuggestionsLifecycle(t *testing.T) {
 		}
 	}
 
-	if _, err := d.RunFindingCaseRuleSuggestions(50); err != nil {
+	first, err := d.RunFindingCaseRuleSuggestions(50)
+	if err != nil {
 		t.Fatalf("rule pass: %v", err)
+	}
+	if first.Created == 0 {
+		t.Fatalf("first rule pass reported no created suggestions")
 	}
 	suggestions, err := d.ListFindingCaseSuggestions("pending", 200)
 	if err != nil {
@@ -68,8 +72,12 @@ func TestFindingCaseRuleSuggestionsLifecycle(t *testing.T) {
 
 	// Same digest again: no new row.
 	before := len(suggestions)
-	if _, err := d.RunFindingCaseRuleSuggestions(50); err != nil {
+	second, err := d.RunFindingCaseRuleSuggestions(50)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if second.Created != 0 {
+		t.Fatalf("second pass reported %d created suggestions for existing digests", second.Created)
 	}
 	suggestions, _ = d.ListFindingCaseSuggestions("pending", 200)
 	if len(suggestions) != before {
