@@ -66,6 +66,9 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	}
 	f, _ := pg.GetFinding(initial.FindingID)
 	task := s.m.ResolveTask(fmt.Sprint(*f.TaskID))
+	// The traffic evidence tools act for a task context: a task run's own TaskID
+	// (here: the planner run that reported the finding).
+	ownerCtx := agent.WithRunInfo(ctx, agent.RunInfo{TaskID: *f.TaskID})
 	refs := []db.TrafficRef{{TrafficID: "handoff-baseline", Role: "baseline", Note: "normal response"}, {TrafficID: "handoff-proof", Role: "proof", Note: "proves the finding"}, {TrafficID: "handoff-verification", Role: "verification", Note: "binary verification"}}
 	// Real cross-task Auto hint handler -> persisted graph -> Planner tool.
 	hintResult := workflowCall(t, ctx, s.toolAddHint(), map[string]any{"task_id": task.ID, "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
@@ -132,14 +135,14 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if !found {
 		t.Fatal("canonical IDs/count missing", list)
 	}
-	workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
+	workflowCall(t, ownerCtx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
 	wrong := workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": int64(900000000000000000)}, true)
 	if !strings.Contains(wrong, "standalone finding record ID") {
 		t.Fatal("ambiguous ID error", wrong)
 	}
 	input["finding_id"] = recorded.FindingID
 	// Duplicate append preserves metadata and version.
-	workflowCall(t, ctx, bind, input, false)
+	workflowCall(t, ownerCtx, bind, input, false)
 	after, err := pg.GetFindingTraffic(ctx, recorded.FindingID)
 	if err != nil || len(after.Bindings) != 3 || after.Version != recorded.Traffic.Version || after.Bindings[0].Note != refs[0].Note {
 		t.Fatal("duplicate changed evidence", after, err)
@@ -185,7 +188,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if notices != 3 {
 		t.Fatal("optional no-packet report failed")
 	}
-	workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
+	workflowCall(t, ownerCtx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
 	tools, def, closeTools := agent.AugmentTools(ctx, "planner", ts.PlannerTools())
 	defer closeTools()
 	if def.FindingGuidance != "" {
@@ -287,6 +290,9 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 		workflowTool(t, tools, name)
 	}
 	finding, _ := pg.GetFinding(f.FindingID)
+	// The reporter is a triggered chat run: its task attribution is the
+	// server-owned source task, not the model's arguments.
+	runCtx := agent.WithSourceTasks(ctx, []int64{*finding.TaskID})
 	detail := workflowCall(t, ctx, workflowTool(t, tools, "get_task_node_detail"), map[string]any{"task_id": fmt.Sprint(*finding.TaskID), "id": f.NodeID}, false)
 	if !strings.Contains(detail, `"finding_id"`) || !strings.Contains(detail, `"finding_node_id"`) {
 		t.Fatal("reporter lacks explicit ID mapping")
@@ -299,8 +305,8 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 		}
 	}
 	refs := []db.TrafficRef{{TrafficID: "reporter-baseline", Role: "baseline"}, {TrafficID: "reporter-proof", Role: "proof", Note: "confirmed from recorded response"}}
-	workflowCall(t, ctx, workflowTool(t, tools, "bind_finding_traffic"), map[string]any{"finding_id": f.FindingID, "traffic_refs": refs}, false)
-	list := workflowCall(t, ctx, workflowTool(t, tools, "get_finding_traffic"), map[string]any{"finding_id": f.FindingID}, false)
+	workflowCall(t, runCtx, workflowTool(t, tools, "bind_finding_traffic"), map[string]any{"finding_id": f.FindingID, "traffic_refs": refs}, false)
+	list := workflowCall(t, runCtx, workflowTool(t, tools, "get_finding_traffic"), map[string]any{"finding_id": f.FindingID}, false)
 	var summary struct {
 		Version int64 `json:"version"`
 	}
@@ -327,6 +333,6 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 			t.Fatal("auto-binding tool exposed while off", tool.Name())
 		}
 	}
-	workflowCall(t, ctx, workflowTool(t, off, "get_finding_traffic"), map[string]any{"finding_id": f.FindingID}, false)
+	workflowCall(t, runCtx, workflowTool(t, off, "get_finding_traffic"), map[string]any{"finding_id": f.FindingID}, false)
 	workflowTool(t, off, "update_finding_report")
 }

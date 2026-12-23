@@ -552,7 +552,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    新增“只默认绑定给某个角色”的工具时，必须核对 `seedOrchestrationTools`、`seedAutoDefaultBindings` 与
    各 `seedXxxBindings` 的叠加结果，必要时在 seed 之后显式覆盖绑定，并补一条默认绑定断言测试。
    见 `server/orchestration.go:677`、`:1280`。
-8. **流量证据读写的归属校验在 chat 运行下缺位。**
+8. **【已修复】流量证据读写的归属校验在 chat 运行下缺位。**
    `get_finding_traffic` 与 `bind_finding_traffic` 只调用 `agentFindingTrafficAccess`；该函数只在
    `RunInfo.TaskID > 0` 时校验 `findingProvenanceInTask`，`TaskID == 0` 直接放行
    （`server/finding_workflow.go:128`）。而 `reporter` 是触发式 chat 运行，任务归属放在 `SourceTasks`，
@@ -562,6 +562,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    `findingReportWritableByCaller` 做了正确的 fail-closed 校验。建议 `agentFindingTrafficAccess` 改为复用
    `findingCallerTaskIDs`，无任务上下文一律拒绝（手工 chat 如确需读证据，应走单独且有授权的入口）；
    新增的 `set_finding_severity` 不要复制这一缺口。
+   - 修复：`agentFindingTrafficAccess`（`server/finding_workflow.go`）改为与
+     `findingReportWritableByCaller` 同一套调用方身份：`findingCallerTaskIDs`（任务运行取 `RunInfo.TaskID`，
+     触发式 chat 取 server-owned `SourceTasks`），无任务上下文（手工 chat）读写都拒绝；所属任务可读写，
+     继承任务只读（写返回 “read-only”），其它任务返回 “cannot read this finding”。
+   - 测试：新增 `server/finding_traffic_access_test.go`（手工 chat 拒绝、所属任务与 triggered reporter
+     允许、其它任务/其它触发来源拒绝、继承只读）；既有 reporter 流程测试改为带 `SourceTasks` 的真实上下文。
 9. **【已修复】工具存在 ≠ required 模式下可执行：普通 chat 的 Bash/WebFetch 曾是“死工具”。**
    `SUNCROW_SANDBOX` 未设置时默认 `required`（`sandbox/types.go:207`）。普通 chat 只写
   `RunInfo{SessionID}`（`agent/chat.go:264`），`WithSandboxRunInfo` 的注入点只有 task 运行
@@ -1141,8 +1147,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    IntentID、sandbox scope、finding 归属），要么把 prompt 改成 chat 专用并只保留 chat 可用的工具；
    prompt 引用的每个工具必须在默认工具面和当前运行上下文里真实可用（§5.11），并确认 `run_seconds=0`
    是否本意（§5.12）。暂不二者时隐藏该入口。
-6. **P1：补齐 traffic 证据工具的归属校验。** `agentFindingTrafficAccess` 在 chat 运行（含 reporter）下
-   因 `RunInfo.TaskID=0` 跳过校验；改为复用 `findingCallerTaskIDs` 并 fail-closed，手工 chat 一律拒绝。
+6. **【已落地】P1：补齐 traffic 证据工具的归属校验。** `agentFindingTrafficAccess` 改为复用
+   `findingCallerTaskIDs` 并 fail-closed：手工 chat 一律拒绝，所属任务/触发来源可读写，继承只读（§5.8）。
 7. **P1：隔离 reporter 的任务读取范围。** 6 个任务读取工具不能只信参数 `task_id`；触发运行限定为
    `SourceTasks`，手工会话拒绝，Auto 的跨任务读取改为显式全局能力（§5.13）。
 8. **P1：统一 goals 的工具治理路径。** 让 DB 禁用、schema 覆盖和代码固定工具的行为一致。

@@ -242,7 +242,7 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 		t.Fatalf("missing attachments/links: %d %v", binaries, linked)
 	}
 	// Reports can use snapshots with capture stopped and original rows gone.
-	result, err := s.toolGetFindingTraffic().Call(context.Background(), json.RawMessage(fmt.Sprintf(`{"finding_id":"%d"}`, f.FindingID)), nil)
+	result, err := s.toolGetFindingTraffic().Call(agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: task.ID}), json.RawMessage(fmt.Sprintf(`{"finding_id":"%d"}`, f.FindingID)), nil)
 	if err != nil || !strings.Contains(result.Flatten(), "proof note") {
 		t.Fatal(result, err)
 	}

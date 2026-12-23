@@ -136,20 +136,35 @@ func (s *Server) agentFindingTrafficAccess(ctx context.Context, id int64, write 
 	if f == nil {
 		return fmt.Errorf("%w: finding_id=%d. Evidence tools use the standalone finding record ID; read it from the finding_id field of list_task_findings / get_task_node_detail; do not pass id / finding_node_id", db.ErrFindingNotFound, id)
 	}
-	if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
-		task := s.m.ResolveTask(strconv.FormatInt(ri.TaskID, 10))
+	// Same caller identity model as findingReportWritableByCaller: the task run's
+	// own TaskID, else the task(s) whose trigger started this chat run. A manual
+	// chat carries neither, so it fails closed instead of falling through.
+	ids := findingCallerTaskIDs(ctx)
+	if len(ids) == 0 {
+		return errors.New("finding traffic evidence requires a task context; manual chats cannot read or bind a finding's traffic")
+	}
+	inherited := false
+	for _, taskID := range ids {
+		task := s.m.ResolveTask(strconv.FormatInt(taskID, 10))
 		if task == nil {
-			return errors.New("task not found")
+			continue
 		}
-		_, inherited, allowed := findingProvenanceInTask(task, f.TaskID)
+		_, in, allowed := findingProvenanceInTask(task, f.TaskID)
 		if !allowed {
-			return errors.New("the current task cannot read this finding")
+			continue
 		}
-		if write && inherited {
+		if !in {
+			return nil // the finding belongs to this caller task
+		}
+		inherited = true
+	}
+	if inherited {
+		if write {
 			return errors.New("traffic evidence of an inherited finding is read-only; modify it in the source task")
 		}
+		return nil
 	}
-	return nil
+	return errors.New("the current task cannot read this finding")
 }
 
 // findingCallerTaskIDs returns the task ids the current tool call may act for:
