@@ -64,7 +64,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { initialOverviewTabState, overviewTabReducer } from "../_state/overview-tab.reducer";
+import { initialOverviewTabState, overviewTabReducer, type TaskCoverage } from "../_state/overview-tab.reducer";
 import {
   initialTaskInterceptRulesCardState,
   taskInterceptRulesCardReducer,
@@ -135,6 +135,10 @@ const SCOPE_SOURCE_LABELS: Record<TaskScopeRow["source"], string> = {
 const SCOPE_FLAT_ROW_LIMIT = 8;
 // Rows shown inside an expanded group before "Show more" reveals the rest.
 const SCOPE_GROUP_ROW_LIMIT = 8;
+// Coverage gaps stay expanded for short lists; longer ones start collapsed.
+const COVERAGE_GAPS_EXPANDED_LIMIT = 3;
+// Gap entries shown after expanding before "Show more" reveals the rest.
+const COVERAGE_GAPS_ROW_LIMIT = 10;
 
 function ScopeRowItem({
   row,
@@ -209,6 +213,34 @@ function ScopeRowItem({
         </Button>
       ) : (
         <span className="shrink-0 text-muted-foreground text-xs">{t("Inherited")}</span>
+      )}
+    </div>
+  );
+}
+
+function CoverageGapsList({ gaps }: { gaps: NonNullable<TaskCoverage["gaps"]> }) {
+  const [showAll, setShowAll] = React.useState(false);
+  const visibleGaps = showAll ? gaps : gaps.slice(0, COVERAGE_GAPS_ROW_LIMIT);
+  const hiddenCount = gaps.length - visibleGaps.length;
+  return (
+    <div className="flex flex-col gap-1">
+      <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground text-xs">
+        {visibleGaps.map((g) => (
+          <li key={`${g.kind}|${g.surface ?? ""}|${g.risk_area}`}>
+            {t(g.kind)} {g.surface ? `${g.surface} ` : ""}
+            {g.risk_area}
+          </li>
+        ))}
+      </ul>
+      {hiddenCount > 0 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 self-center px-2 text-muted-foreground text-xs"
+          onClick={() => setShowAll(true)}
+        >
+          {t("Show more (+{count})", { count: hiddenCount })}
+        </Button>
       )}
     </div>
   );
@@ -1034,18 +1066,28 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {coverage.completeness && !coverage.completeness.complete && (
               <p className="text-muted-foreground text-xs">{coverage.completeness.caveat}</p>
             )}
-            {coverage.gaps && (
-              <div className="text-xs">
-                <span className="font-medium">{t("Coverage gaps: {count}", { count: coverage.gaps.length })}</span>
-                <ul className="text-muted-foreground mt-1 list-disc pl-4">
-                  {coverage.gaps.map((g, i) => (
-                    <li key={i}>
-                      {t(g.kind)} {g.surface ? g.surface + " " : ""}
-                      {g.risk_area}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            {coverage.gaps && coverage.gaps.length > 0 && (
+              <Collapsible
+                defaultOpen={coverage.gaps.length <= COVERAGE_GAPS_EXPANDED_LIMIT}
+                className="rounded-lg border"
+              >
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                    <span className="font-medium">
+                      {t("Coverage gaps: {count}", { count: coverage.gaps.length })}
+                    </span>
+                  </button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="border-t p-3">
+                    <CoverageGapsList gaps={coverage.gaps} />
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </CardContent>
         </Card>
