@@ -203,8 +203,8 @@ export function FindingsTab({ taskId }: { taskId: string }) {
     });
 
   return (
-    <Card className="overflow-hidden py-0">
-      <CardContent className="px-0">
+    <Card className="min-h-0 flex-1 overflow-hidden py-0">
+      <CardContent className="min-h-0 flex-1 overflow-y-auto px-0">
         <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1">{t("Vulnerabilities")}</span>
           <button
