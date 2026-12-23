@@ -56,16 +56,17 @@ type AssetCollectionGap struct {
 }
 
 type AssetCollectionGapFilter struct {
-	OwnerScopeID  int64
-	AssetRefID    int64
-	Plane         string
-	Status        string
-	Reason        string
-	GapCode       string
-	Suggested     string
-	IncludeClosed bool
-	Limit         int
-	Offset        int
+	OwnerScopeID      int64
+	CompanyScopesOnly bool
+	AssetRefID        int64
+	Plane             string
+	Status            string
+	Reason            string
+	GapCode           string
+	Suggested         string
+	IncludeClosed     bool
+	Limit             int
+	Offset            int
 }
 
 type AssetCollectionGapPage struct {
@@ -613,6 +614,11 @@ WHERE status='snoozed' AND snoozed_until IS NOT NULL AND snoozed_until <= now()`
 	}
 	if filter.OwnerScopeID > 0 {
 		add(filter.OwnerScopeID, "g.owner_scope_id=$%d")
+	} else if filter.OwnerScopeID < 0 {
+		conds = append(conds, "FALSE")
+	}
+	if filter.CompanyScopesOnly {
+		conds = append(conds, "g.owner_scope_id IN (SELECT id FROM asset_owner_scopes WHERE kind='company')")
 	}
 	if filter.AssetRefID > 0 {
 		add(filter.AssetRefID, "g.asset_ref_id=$%d")

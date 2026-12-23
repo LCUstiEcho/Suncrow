@@ -87,8 +87,14 @@ func (s *Server) listAssetCollectionGaps(w http.ResponseWriter, r *http.Request)
 			writeAssetGapError(w, scopeErr)
 			return
 		} else {
+			if !authorizeAssetPlaneScope(s.requestPrincipal(r), scope) {
+				writeErr(w, http.StatusForbidden, "Forbidden")
+				return
+			}
 			filter.OwnerScopeID = scope.ID
 		}
+	} else if !authorizeAssetPlaneScope(s.requestPrincipal(r), db.AssetOwnerScope{Kind: "unassigned"}) {
+		filter.CompanyScopesOnly = true
 	}
 	if raw := strings.TrimSpace(r.URL.Query().Get("ref_id")); raw != "" {
 		refID, convErr := strconv.ParseInt(raw, 10, 64)
