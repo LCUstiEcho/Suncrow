@@ -49,6 +49,11 @@ VALUES('subdomain',$1,$2,$3,'{}')`, "api."+root, root, companyID); err != nil {
 VALUES('service',$1,$2,'http',$3,'{}')`, "https://api."+root+"/", "api."+root, companyID); err != nil {
 		t.Fatal(err)
 	}
+	// Another test or an aborted run may have left a row on the same address
+	// from the shared 203.0.113.0/24 test range; clear it before inserting.
+	if _, err := d.Exec(`DELETE FROM assets WHERE type='ip' AND ip=$1`, ip); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Exec(`INSERT INTO assets(type,ip,company_id,task_ids)
 VALUES('ip',$1,$2,'{}')`, ip, companyID); err != nil {
 		t.Fatal(err)
