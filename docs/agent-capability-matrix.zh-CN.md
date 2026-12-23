@@ -62,8 +62,8 @@
   远程 MCP 仍在面板进程连接并由远端 server 执行，任务 allow/deny scope 不会进入其网络请求。Agent chat、
   reporter 或 task 只要能看到一个已启用远程 MCP，就能调用其全部工具（§5.15）。这与 §5.9 的本地执行
   工具失败不是同一结论。
-- `update_custom_tool` 和 `update_mcp` 都没有安全的部分更新语义：模型省略的可选字段会被写成空值或默认值，
-  可能清空 Agent 绑定、schema，甚至 MCP 的 command/args/env/url 与 timeout（§5.14）。
+- **【已修复 §5.14】**`update_custom_tool` 和 `update_mcp` 原先没有安全的部分更新语义：模型省略的可选字段会被写成空值或默认值，
+  可能清空 Agent 绑定、schema，甚至 MCP 的 command/args/env/url 与 timeout。现在两者都只改调用方实际传入的字段。
 - Auto 默认持有的 `delete_assets_by_host` 是不可逆、跨任务的全局硬删除，却没有进入持久化/破坏性工具的
   强制审批集合；模型一次调用就可能删除整棵域名资产树（§5.17）。
 - Auto 能创建和修改 Skill/MCP，却没有把它们授权给 Agent 的平台工具；新资源创建后默认不可见，仍需人工
@@ -324,7 +324,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议无任务范围（§5.25）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
-| `auto` | 定位是平台管理员/全局编排，但默认集混入“必失败”和“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；默认含 `report_finding`、`update_finding_report`、3 个 access 等无任务上下文必失败项（§5.2）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批但无局部更新语义（§5.14）与授权闭环（§5.18）；`bind_finding_traffic` 被叠加绑定（§5.7） |
+| `auto` | 定位是平台管理员/全局编排，但默认集混入“必失败”和“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；默认含 `report_finding`、`update_finding_report`、3 个 access 等无任务上下文必失败项（§5.2）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18）；`bind_finding_traffic` 被叠加绑定（§5.7） |
 | `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 默认绑定中 `report_finding`/`list_findings`/凭据/`ask_operator`/A13 均需 Task/Intent 上下文；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑；prompt 引用未绑定/不可用工具（§5.9、§5.11）；`run_seconds=0`（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
@@ -693,7 +693,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     4. 增加“reporter 可读来源任务、拒绝邻近任务；Auto 仍可显式全局读；手工会话拒绝”的合同测试。
     此项与 §5.8 的 finding traffic 校验互补：即使补齐了 traffic 归属，若这 6 个任务读取工具不收紧，
     reporter 仍能跨任务取得 finding 与执行证据。
-14. **平台配置更新工具把“未提供字段”当成清空或默认值。**
+14. **【已修复】平台配置更新工具把“未提供字段”当成清空或默认值。**
     - `update_custom_tool` 的 schema 把 `description`、`schema`、`agents`、`deferred`、`enabled`
       都描述为可选，缺失时 `enabled` 还默认成 `true`（`server/platform_tools.go:185`、`:198`），但
       update 最终把 description/schema/agents/enabled/deferred 整行覆盖（`db/tools.go:181`）。Auto 若只想
@@ -709,6 +709,19 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     建议两个 update 都使用字段出现性（指针或 patch DTO）保留未提供字段，masked secret 未替换时保留旧值；
     只让显式 `null`/空数组执行清空，或另设要求完整对象的 replace 接口。分别补测试断言局部更新后未提供的
     description/schema、Agent 绑定、MCP 连接字段、凭据引用、timeout 与 enabled 均保持不变。
+    - 修复：`customToolToolInput` / `mcpToolInput` 的可选字段改成指针（`*string`/`*bool`/`*[]string`/`*int`）
+      区分“未提供”与显式空值；`json.RawMessage` 字段（`exec`/`schema`/`args`/`env`）用 `jsonProvided`
+      判断（缺失与 `null` 都不覆盖）。
+      `update_custom_tool` 以 `GetTool` 的旧行为底，只覆盖实际传入的 description/kind/exec/schema/agents/
+      deferred/enabled；`kind` 变为 `command`/`script`/`http` 时若未同时提供 `exec` 直接拒绝，避免把旧类型的
+      exec 静默沿用；`http` 的 schema 校验针对合并后的最终 schema。`agents: []` 解绑全部、`enabled:false`
+      只停用不改其它字段。
+      `update_mcp` 先 `ListMCP` 找到旧行（不存在则报错，不再返回成功），在其副本上只覆盖传入字段，
+      `timeout_seconds` 也进入 schema 且省略时保留旧值；传入的 `env` 先经既有 `unmaskMCPEnv`，占位符回传
+      保留原凭据（目的地变化时仍要求重新输入）。`create_custom_tool` / `create_mcp` 的默认值行为不变。
+    - 测试：`server/platform_partial_update_test.go`（`TestUpdateCustomToolKeepsOmittedFields`、
+      `TestUpdateMCPKeepsOmittedFields`）覆盖局部更新保留字段、显式 `agents:[]` 解绑、改 kind 缺 exec 拒绝、
+      MCP 省略字段/timeout 保留、masked env 保留凭据、未知 id 报错、create 仍要求 name/transport。
 15. **远程 HTTP/SSE MCP 的任务执行不受 `SUNCROW_SANDBOX=required` 的 egress policy 约束。**
     `required` 只跳过面板本地 stdio MCP；普通 HTTP/SSE server 由 `connectMCP` 在面板进程直接连接
     （`server/mcpdiscover.go:39`、`server/assembly.go:104`），工具调用把参数原样发给远端并执行
@@ -1192,8 +1205,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 11. **P1：给远程 MCP 增加任务执行边界。** `required` 下普通 HTTP/SSE MCP 仍由面板直接执行且不受任务
     egress 约束；区分受信任外部服务与任务执行面，后者必须绑定 task sandbox/proxy，无 `SandboxRunInfo`
     时拒绝，并保留 ScopeSentry 一类受信任外部服务的正常使用（§5.15）。
-12. **P1：修正配置工具的局部更新语义。** `update_custom_tool` 与 `update_mcp` 必须保留未提供字段；
-    更新 MCP 不能清空 command/args/env/url、凭据或把 timeout 重置为 120（§5.14）。
+12. **【已落地】P1：修正配置工具的局部更新语义。** `update_custom_tool` 与 `update_mcp` 现在只改调用方
+    实际传入的字段，未提供字段保留旧值（MCP 的 command/args/env/url、凭据、timeout 不再被重置），
+    未知 MCP id 报错；`server/platform_partial_update_test.go` 覆盖（§5.14）。
 13. **P1：让 Skill 附属文件在沙箱内可用。** 在 required 模式下把被加载 Skill 的 `scripts/`、`references/`、
     `wordlists/` 以只读方式暴露到 worker/retester 的运行目录（或提供受约束的读取工具），并把 `Base directory`
     改写为沙箱内路径；同时修正 prompt 中的 `/app/skills/...` 路径（§5.19）。
@@ -1377,7 +1391,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   出现在 worker 的 prompt 中。sandbox=off 的本地模式不回归。
 - **配置工具局部更新：** `update_custom_tool` 只为实际提供的可选字段赋值，不得清空 description、schema、
   agents、deferred 或意外改写 enabled；`update_mcp` 不得清空未提供的 command/args/env/url、已存凭据
-  引用、timeout、enabled 或 insecure，不存在的 id 必须报错。显式清空与完整替换要有独立语义和测试。
+  引用、timeout、enabled 或 insecure，不存在的 id 必须报错。显式 `agents:[]` / `args:[]` / `env:{}` /
+  `""` 表示清空，未提供与 `null` 均表示保留；暂无单独的完整 replace 接口。
 - **Agent 启停：** 如果保留 `enabled` 为停用开关，禁用后的 Agent 不能新建/继续普通会话、不能由 trigger
   入队或执行、不能作为 task role 被解析，错误应可读且不留下半启动 run；运行中停用的生效边界要有定义。
   如果暂不把它作为开关，文档/UI 不得暗示可以停用，或明确只有 retester 检查该字段。

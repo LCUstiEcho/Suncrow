@@ -171,15 +171,30 @@ func (s *Server) toolUpdateSkillFile() actool.CoreTool {
 
 // ---- custom tools ----
 
+// customToolToolInput is the shared input of create_custom_tool and
+// update_custom_tool. Pointer fields record whether the caller sent the key at
+// all: create falls back to the documented defaults, while update keeps the
+// stored value of every omitted field and only changes what was sent.
 type customToolToolInput struct {
 	Key         string          `json:"key"`
-	Description string          `json:"description"`
-	Kind        string          `json:"kind"`
+	Description *string         `json:"description"`
+	Kind        *string         `json:"kind"`
 	Exec        json.RawMessage `json:"exec"`
 	Schema      json.RawMessage `json:"schema"`
-	Agents      []string        `json:"agents"`
-	Deferred    bool            `json:"deferred"`
+	Agents      *[]string       `json:"agents"`
+	Deferred    *bool           `json:"deferred"`
 	Enabled     *bool           `json:"enabled"`
+}
+
+func validCustomToolKind(kind string) bool {
+	return kind == "shell" || kind == "command" || kind == "script" || kind == "http"
+}
+
+// jsonProvided reports whether a raw JSON field carries a value (absent and
+// explicit null both mean "not provided").
+func jsonProvided(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null"
 }
 
 func customToolSchema(keyDesc string) map[string]any {
@@ -195,15 +210,17 @@ func customToolSchema(keyDesc string) map[string]any {
 	}, "key", "kind")
 }
 
-func toDBTool(a customToolToolInput) *db.Tool {
-	enabled := true
-	if a.Enabled != nil {
-		enabled = *a.Enabled
-	}
-	return &db.Tool{
-		Key: a.Key, Description: a.Description, Schema: a.Schema, Agents: a.Agents,
-		Enabled: enabled, Kind: a.Kind, Exec: a.Exec, Deferred: a.Deferred,
-	}
+func customToolUpdateSchema() map[string]any {
+	return objSchema(map[string]any{
+		"key":         strParam("the key of the custom tool to modify"),
+		"description": strParam("new description shown to the model (omit to keep)"),
+		"kind":        strParam("new kind: shell | command | script (Python only) | http (omit to keep); shell = a bash environment declaration, the other three require exec"),
+		"exec":        map[string]any{"type": "object", "description": "new execution spec (omit to keep; required when changing kind to command/script/http): command→{command}; script→{code}; http→{method,url,headers,body,proxy,use_recording_proxy}"},
+		"schema":      map[string]any{"type": "object", "description": "new parameter JSON-Schema (omit to keep; required for http and must contain properties)"},
+		"agents":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "new agent keys to bind (omit to keep; [] unbinds every agent)"},
+		"deferred":    map[string]any{"type": "boolean", "description": "whether to defer (omit to keep; no effect for the shell kind)"},
+		"enabled":     map[string]any{"type": "boolean", "description": "whether enabled (omit to keep)"},
+	}, "key")
 }
 
 func (s *Server) toolCreateCustomTool() actool.CoreTool {
@@ -216,20 +233,37 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 			if !reToolKey.MatchString(a.Key) {
 				return actool.Errorf("key must start with a lowercase letter and contain only lowercase letters/digits/underscores"), nil
 			}
-			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
+			kind := ""
+			if a.Kind != nil {
+				kind = strings.TrimSpace(*a.Kind)
+			}
+			if !validCustomToolKind(kind) {
 				return actool.Errorf("kind must be shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
+			if kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http tools must provide a parameter JSON Schema (cannot be empty)"), nil
 			}
 			if exist, _ := s.m.pg.GetTool(a.Key); exist != nil {
 				return actool.Errorf("this key already exists: " + a.Key), nil
 			}
 			var err error
-			if a.Exec, err = unmaskToolExec("", nil, a.Kind, a.Exec); err != nil { // nothing stored: a placeholder is refused
+			if a.Exec, err = unmaskToolExec("", nil, kind, a.Exec); err != nil { // nothing stored: a placeholder is refused
 				return actool.Errorf(err.Error()), nil
 			}
-			if err := s.m.pg.CreateCustomTool(toDBTool(a)); err != nil {
+			t := &db.Tool{Key: a.Key, Schema: a.Schema, Enabled: true, Kind: kind, Exec: a.Exec}
+			if a.Description != nil {
+				t.Description = *a.Description
+			}
+			if a.Agents != nil {
+				t.Agents = *a.Agents
+			}
+			if a.Deferred != nil {
+				t.Deferred = *a.Deferred
+			}
+			if a.Enabled != nil {
+				t.Enabled = *a.Enabled
+			}
+			if err := s.m.pg.CreateCustomTool(t); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool created: " + a.Key), nil
@@ -237,26 +271,59 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 }
 
 func (s *Server) toolUpdateCustomTool() actool.CoreTool {
-	return wrTool("update_custom_tool", "Update an existing custom tool (by key).",
-		customToolSchema("the key of the custom tool to modify"),
+	return wrTool("update_custom_tool", "Update an existing custom tool (by key). Only the fields you pass are changed: omitted fields (description, kind, exec, schema, agents, deferred, enabled) keep their stored value. Pass agents:[] to unbind every agent.",
+		customToolUpdateSchema(),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a customToolToolInput
 			_ = json.Unmarshal(in, &a)
-			existing, _ := s.m.pg.GetTool(a.Key)
+			a.Key = strings.TrimSpace(a.Key)
+			existing, err := s.m.pg.GetTool(a.Key)
+			if err != nil {
+				return actool.Errorf("failed to read custom tool: " + err.Error()), nil
+			}
 			if existing == nil || existing.System {
 				return actool.Errorf("only custom tools can be modified: " + a.Key), nil
 			}
-			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
+			kind := existing.Kind
+			if a.Kind != nil {
+				kind = strings.TrimSpace(*a.Kind)
+			}
+			if !validCustomToolKind(kind) {
 				return actool.Errorf("kind must be shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
+			exec := existing.Exec
+			if jsonProvided(a.Exec) {
+				exec, err = unmaskToolExec(existing.Kind, existing.Exec, kind, a.Exec)
+				if err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+			} else if kind != existing.Kind && kind != "shell" {
+				return actool.Errorf(fmt.Sprintf("exec is required when changing kind from %s to %s", existing.Kind, kind)), nil
+			}
+			schema := existing.Schema
+			if jsonProvided(a.Schema) {
+				schema = a.Schema
+			}
+			if kind == "http" && !hasSchemaProps(schema) {
 				return actool.Errorf("http tools must provide a parameter JSON Schema (cannot be empty)"), nil
 			}
-			var err error
-			if a.Exec, err = unmaskToolExec(existing.Kind, existing.Exec, a.Kind, a.Exec); err != nil {
-				return actool.Errorf(err.Error()), nil
+			upd := &db.Tool{
+				Key: a.Key, Description: existing.Description, Schema: schema, Agents: existing.Agents,
+				Enabled: existing.Enabled, Kind: kind, Exec: exec, Deferred: existing.Deferred,
 			}
-			if err := s.m.pg.UpdateCustomTool(toDBTool(a)); err != nil {
+			if a.Description != nil {
+				upd.Description = *a.Description
+			}
+			if a.Agents != nil {
+				upd.Agents = *a.Agents
+			}
+			if a.Deferred != nil {
+				upd.Deferred = *a.Deferred
+			}
+			if a.Enabled != nil {
+				upd.Enabled = *a.Enabled
+			}
+			if err := s.m.pg.UpdateCustomTool(upd); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool updated: " + a.Key), nil
@@ -314,35 +381,56 @@ func enabledWord(b bool) string {
 
 // ---- MCP ----
 
+// mcpToolInput is the shared input of create_mcp and update_mcp. Pointer fields
+// tell "not provided" apart from an explicit empty value: create applies the
+// documented defaults, while update keeps the stored value of every omitted
+// field and only changes what was sent.
 type mcpToolInput struct {
-	ID        int64           `json:"id"`
-	Name      string          `json:"name"`
-	Transport string          `json:"transport"`
-	Command   string          `json:"command"`
-	Args      json.RawMessage `json:"args"`
-	Env       json.RawMessage `json:"env"`
-	URL       string          `json:"url"`
-	Enabled   *bool           `json:"enabled"`
-	Insecure  *bool           `json:"insecure"`
+	ID             int64           `json:"id"`
+	Name           *string         `json:"name"`
+	Transport      *string         `json:"transport"`
+	Command        *string         `json:"command"`
+	Args           json.RawMessage `json:"args"`
+	Env            json.RawMessage `json:"env"`
+	URL            *string         `json:"url"`
+	Enabled        *bool           `json:"enabled"`
+	Insecure       *bool           `json:"insecure"`
+	TimeoutSeconds *int            `json:"timeout_seconds"`
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func mcpSchema(withID bool) map[string]any {
 	props := map[string]any{
-		"name":      strParam("MCP server name"),
-		"transport": strParam("stdio | http / sse"),
-		"command":   strParam("launch command for stdio (e.g. npx)"),
-		"args":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "array of command arguments"},
-		"env":       map[string]any{"type": "object", "description": "environment variables {KEY:VALUE}"},
-		"url":       strParam("URL for http/sse"),
-		"enabled":   map[string]any{"type": "boolean", "description": "whether enabled (default true)"},
-		"insecure":  map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (set true for self-signed certificates, default false)"},
+		"name":            strParam("MCP server name"),
+		"transport":       strParam("stdio | http / sse"),
+		"command":         strParam("launch command for stdio (e.g. npx)"),
+		"args":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "array of command arguments"},
+		"env":             map[string]any{"type": "object", "description": "environment variables {KEY:VALUE}"},
+		"url":             strParam("URL for http/sse"),
+		"enabled":         map[string]any{"type": "boolean", "description": "whether enabled (default true)"},
+		"insecure":        map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (set true for self-signed certificates, default false)"},
+		"timeout_seconds": map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (default 120)"},
 	}
-	required := []string{"name", "transport"}
 	if withID {
 		props["id"] = map[string]any{"type": "integer", "description": "id of the MCP server to modify"}
-		required = []string{"id", "name", "transport"}
+		props["name"] = strParam("MCP server name (omit to keep)")
+		props["transport"] = strParam("stdio | http / sse (omit to keep)")
+		props["command"] = strParam("launch command for stdio (omit to keep; \"\" clears it)")
+		props["args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "array of command arguments (omit to keep; [] clears it)"}
+		props["env"] = map[string]any{"type": "object", "description": "environment variables {KEY:VALUE} (omit to keep; {} clears it; a masked value sent back unchanged keeps the stored secret)"}
+		props["url"] = strParam("URL for http/sse (omit to keep; \"\" clears it)")
+		props["enabled"] = map[string]any{"type": "boolean", "description": "whether enabled (omit to keep)"}
+		props["insecure"] = map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (omit to keep)"}
+		props["timeout_seconds"] = map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (omit to keep)"}
+		return objSchema(props, "id")
 	}
-	return objSchema(props, required...)
+	return objSchema(props, "name", "transport")
 }
 
 func (a mcpToolInput) toDB() *db.MCPServer {
@@ -354,9 +442,13 @@ func (a mcpToolInput) toDB() *db.MCPServer {
 	if a.Insecure != nil {
 		insecure = *a.Insecure
 	}
+	timeout := 0
+	if a.TimeoutSeconds != nil {
+		timeout = *a.TimeoutSeconds
+	}
 	return &db.MCPServer{
-		ID: a.ID, Name: a.Name, Transport: a.Transport, Command: a.Command,
-		Args: a.Args, Env: a.Env, URL: a.URL, Enabled: enabled, Insecure: insecure,
+		ID: a.ID, Name: derefStr(a.Name), Transport: derefStr(a.Transport), Command: derefStr(a.Command),
+		Args: a.Args, Env: a.Env, URL: derefStr(a.URL), Enabled: enabled, Insecure: insecure, TimeoutSeconds: timeout,
 	}
 }
 
@@ -367,22 +459,25 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 			var a mcpToolInput
 			_ = json.Unmarshal(in, &a)
 			a.ID = 0
-			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
+			m := a.toDB()
+			m.Name = strings.TrimSpace(m.Name)
+			m.Transport = strings.TrimSpace(m.Transport)
+			if m.Name == "" || m.Transport == "" {
 				return actool.Errorf("name / transport are required"), nil
 			}
-			if sandboxBlocksStdioMCP(a.toDB()) {
+			if sandboxBlocksStdioMCP(m) {
 				return actool.Errorf("stdio MCP servers are unavailable while SUNCROW_SANDBOX=required; use an HTTP/SSE MCP server or set SUNCROW_SANDBOX=off"), nil
 			}
-			id, err := s.m.pg.SaveMCP(a.toDB())
+			id, err := s.m.pg.SaveMCP(m)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text(fmt.Sprintf("mcp created: id=%d name=%s", id, a.Name)), nil
+			return actool.Text(fmt.Sprintf("mcp created: id=%d name=%s", id, m.Name)), nil
 		})
 }
 
 func (s *Server) toolUpdateMCP() actool.CoreTool {
-	return wrTool("update_mcp", "Update an existing MCP server (by id).",
+	return wrTool("update_mcp", "Update an existing MCP server (by id). Only the fields you pass are changed: omitted fields (name, transport, command, args, env, url, enabled, insecure, timeout_seconds) keep their stored value. A masked env value sent back unchanged keeps the stored secret; a changed destination (transport, command, args, url) requires re-entering it.",
 		mcpSchema(true),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a mcpToolInput
@@ -390,10 +485,58 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 			if a.ID == 0 {
 				return actool.Errorf("id is required"), nil
 			}
-			if sandboxBlocksStdioMCP(a.toDB()) {
+			all, err := s.m.pg.ListMCP()
+			if err != nil {
+				return actool.Errorf("failed to read MCP servers: " + err.Error()), nil
+			}
+			var existing *db.MCPServer
+			for _, m := range all {
+				if m.ID == a.ID {
+					existing = m
+					break
+				}
+			}
+			if existing == nil {
+				return actool.Errorf(fmt.Sprintf("mcp server not found: id=%d", a.ID)), nil
+			}
+			merged := *existing
+			if a.Name != nil {
+				merged.Name = strings.TrimSpace(*a.Name)
+			}
+			if a.Transport != nil {
+				merged.Transport = strings.TrimSpace(*a.Transport)
+			}
+			if a.Command != nil {
+				merged.Command = *a.Command
+			}
+			if a.URL != nil {
+				merged.URL = *a.URL
+			}
+			if a.Enabled != nil {
+				merged.Enabled = *a.Enabled
+			}
+			if a.Insecure != nil {
+				merged.Insecure = *a.Insecure
+			}
+			if a.TimeoutSeconds != nil {
+				merged.TimeoutSeconds = *a.TimeoutSeconds
+			}
+			if jsonProvided(a.Args) {
+				merged.Args = a.Args
+			}
+			if jsonProvided(a.Env) {
+				merged.Env = a.Env
+			}
+			if merged.Name == "" || merged.Transport == "" {
+				return actool.Errorf("name / transport must not be empty"), nil
+			}
+			if err := unmaskMCPEnv(s.m.pg, &merged); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if sandboxBlocksStdioMCP(&merged) {
 				return actool.Errorf("stdio MCP servers are unavailable while SUNCROW_SANDBOX=required; use an HTTP/SSE MCP server or set SUNCROW_SANDBOX=off"), nil
 			}
-			if _, err := s.m.pg.SaveMCP(a.toDB()); err != nil {
+			if _, err := s.m.pg.SaveMCP(&merged); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text(fmt.Sprintf("mcp updated: id=%d", a.ID)), nil
