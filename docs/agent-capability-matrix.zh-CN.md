@@ -110,9 +110,11 @@
   补注入的是启动期 task-less 全局实例：如给 worker 绑 `add_task_scope` 会永远报无任务上下文，绑
   `set_goals`/`set_constraints` 会得到可写任意 `task_id` 的委托包装，绑 `add_company_scope` 会直接写
   全局公司 scope（§5.26）。
-- **`add_company_scope` 默认绑定给任务级 planner/mainagent，但 handler 是全局公司 scope 写入。**
+- **【部分已修复】`add_company_scope` 默认绑定给任务级 planner/mainagent，但 handler 是全局公司 scope 写入。**
   它按公司名创建/合并公司并触发全局资产重归因，没有 taskID/task scope 校验、没有 operator 审批，只在
-  triage 中拒绝（§5.27）。这是“默认权限面”问题，和 §5.26 的“额外绑定注入 task-less 实例”不同。
+  triage 中拒绝。已把默认绑定收敛为仅 `auto`（新库 seed + 旧库一次性解绑迁移）；显式重新绑定任务级
+  Agent 时的审批/dry-run 仍未做（§5.27）。这是“默认权限面”问题，和 §5.26 的“额外绑定注入 task-less
+  实例”不同。
 - 逐 Agent 的 Skill/MCP/工具权限是否合理、目标默认分配见 §3.4；后端/UI 已有但 Agent 工具层缺失的能力、
   以及刻意保留给 operator 的能力见 §3.5。
 - `set_finding_severity` 已落地：standalone finding ID + 必填 `expected_severity` CAS + 必填 `reason`，
@@ -220,17 +222,18 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   `add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、
   `steer_work`、`report_finding`、`list_companies`、`list_assets`、`get_asset_context`、
   `ingest_asset_observations`、`get_asset_plane_overview`、`search_asset_plane`、`get_asset_plane_item`、
-  `add_company_scope`（全局公司 scope 写入，见 §5.27）、`add_task_scope`、`list_untested_assets`、`list_priority_entries`、
+  `add_task_scope`、`list_untested_assets`、`list_priority_entries`、
   `get_priority_explanation`、`record_priority_decision`、`create_scan_job`、`get_scan_status`、
-  `list_scan_results`、FC5。`goal_met` 在基础工具集中但默认不绑定给任何 Agent；资产覆盖关闭时移除
+  `list_scan_results`、FC5（`add_company_scope` 已移出默认集，见 §5.27）。`goal_met` 在基础工具集中但默认不绑定给任何 Agent；资产覆盖关闭时移除
   `list_untested_assets`，`add_task_scope` 保留。见 `agent/tools.go:3179`、`agent/toolcatalog.go:71`。
 - **`mainagent`**：无 S、`WebFetch` 或 interactive shell。默认是 `graph_overview`、`list_findings`、
   `list_facts`、`node_detail`、`expand_digest`、`get_worker_output`、`get_worker_trace`、
   `search_all_worker_traces`、`add_hint`、`add_intent`、`steer_work`、`set_goals`、`set_constraints`、
-  `insert_assets`、`add_company_scope`（全局公司 scope 写入，见 §5.27）、`list_assets`、`get_asset_context`、`ingest_asset_observations`、
+  `insert_assets`、`list_assets`、`get_asset_context`、`ingest_asset_observations`、
   `get_asset_plane_overview`、`search_asset_plane`、`get_asset_plane_item`、`create_scan_job`、
   `get_scan_status`、`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、
-  `list_untested_assets`、FC5、`get_finding_traffic`；capture 开启时另有 TA7。
+  `list_untested_assets`、FC5、`get_finding_traffic`；capture 开启时另有 TA7。`add_company_scope` 已移出默认集
+  （见 §5.27）。
   见 `agent/tools_insert.go:1046`。
 - **`worker`**：默认是 WorkerTools、`Read`、`Write`、`Edit`、`LS`、`Bash`、`Sleep`、`WebFetch`、
   `api-recon`、A13、`ask_operator`、`mcp_status`、`get_finding_traffic`；capture 开启时得到 TT4 + TA7。
@@ -318,8 +321,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | Agent | 评估结论 | 主要依据 |
 |---|---|---|
 | `goals` | 权限面最窄且符合职责；但绕过统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；但目录/解绑/禁用对 goals 不生效，catalog 未声明 `add_task_scope`（§5.3） |
-| `planner` | 规划工具基本匹配，但默认面偏宽（含执行类与全局写入） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 默认全局公司 scope 写入（§5.27）；FC5 建议无任务范围（§5.25）；Skill/MCP 默认无是合理的 |
-| `mainagent` | 人机编排工具基本匹配，但含全局写入与归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 默认全局写（§5.27）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口（§5.25）；默认无 Skill/MCP 合理 |
+| `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议无任务范围（§5.25）；Skill/MCP 默认无是合理的 |
+| `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 定位是平台管理员/全局编排，但默认集混入“必失败”和“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；默认含 `report_finding`、`update_finding_report`、3 个 access 等无任务上下文必失败项（§5.2）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批但无局部更新语义（§5.14）与授权闭环（§5.18）；`bind_finding_traffic` 被叠加绑定（§5.7） |
 | `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 默认绑定中 `report_finding`/`list_findings`/凭据/`ask_operator`/A13 均需 Task/Intent 上下文；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑；prompt 引用未绑定/不可用工具（§5.9、§5.11）；`run_seconds=0`（§5.12） |
@@ -954,7 +957,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       `add_task_scope` 时，要么工具不出现/明确不可用，要么调用作用于当前 taskID；绑定 `set_goals`
       时只改当前任务、不接受任意 `task_id`；`list_assets` 等读工具保留当前任务的 scope；
       planner/mainagent/worker 的“额外绑定”各有解析后工具语义测试；chat/auto 的既有 task-less 行为不回归。
-27. **`add_company_scope` 是全局公司 scope 写入，却默认绑定给任务级 planner/mainagent。**
+27. **【部分已修复】`add_company_scope` 是全局公司 scope 写入，却默认绑定给任务级 planner/mainagent。**
     - 现状：`PlannerTools()` 与 `MainAgentTools()` 都包含 `add_company_scope`
       （`agent/tools.go:3203`、`agent/tools_insert.go:1061`），两者在任务运行中构造 ToolSet 时都注入了
       `CompanyStore`（`agent/planner.go:629`、`agent/mainagent.go:140`）。handler
@@ -976,6 +979,16 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       planner/mainagent（覆盖率 scope，不强制）。验收：全新库 planner/mainagent 默认工具集不含
       `add_company_scope`；若显式绑定，调用须有审批/审计且不改变 `task_scope_egress`；Auto 的公司管理能力
       不回归，worker 仍默认不绑。
+    - 已修复（默认绑定）：`add_company_scope` 已从 `PlannerTools()`、`MainAgentTools()` 移除，
+      `BuiltinToolSeeds()` 对全新库只把 `auto` 写进 `agents`；`AllDomainTools()` 显式保留该工具，保证
+      base 为空的 `auto` 仍能由 `ToolResolve` 从域注册表注入，绑定被用户取消时也会随之消失。
+      `server/orchestration.go` 新增一次性迁移 `seedCompanyScopeUnbindV2`（flag `company_scope_rebind_v2`），
+      对旧库把 `planner`/`mainagent` 从该工具绑定中摘除，之后用户手动重新绑定不再被覆盖；`worker` 保持
+      不绑，`auto` 仍由 `seedAutoDefaultBindings` 绑定。`add_task_scope` 仍在 planner/mainagent 默认集中。
+      测试：`agent/toolcatalog_test.go` 的 `TestAddCompanyScopeDefaultBinding`（三角色默认集不含、注册表保留、
+      seed 只绑 `auto`）。
+    - 仍未做：显式重新绑定给任务级 Agent 时的 operator 审批 / dry-run 影响面 / 审计。当前显式绑定后
+      仍直接走 `approved=false` 的 `AddScope`（不扩大 `task_scope_egress`，但会立即改全局归因）。
 28. **【已修复】Suggestion 去重身份与规则自动接受边界。**
     - 原问题：去重只按 `action + finding_id + input_digest + target_case_id`，摘要不含 `source`、
       `relation_kind`、`proposed_group_kind`、`proposed_severity`；规则自动接受也没有再校验 `sg.Source`，可能
@@ -1222,10 +1235,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `add_company_scope` 则全局改公司 scope。任务运行应从当前 per-task ToolSet 构造被绑定工具（或按
     最终绑定统一构建 base）；无法在任务上下文构造的拒绝注入并标注不可用，全局 `task_id` 委托只留给
     Auto 的显式全局编排能力（§5.26）。
-27. **P1：把 `add_company_scope` 移出任务级 Agent 默认集。** planner/mainagent 默认持有全局公司
-    scope 写入：公司不存在会创建、规则会触发全局资产重归因，且不经 operator 审批；虽不扩大
-    `task_scope_egress`（`approved=false`），仍属于平台级配置写入。默认只保留给 `auto`；任务级角色
-    只保留 `add_task_scope`，如需上报归属线索走审批/审计流程（§5.27）。
+27. **【部分已落地】P1：把 `add_company_scope` 移出任务级 Agent 默认集。** 已从 `PlannerTools()` /
+    `MainAgentTools()` 移除，新库 seed 只绑 `auto`，旧库经 `seedCompanyScopeUnbindV2` 一次性摘除
+    planner/mainagent；`add_task_scope` 保留。**未落地：** 显式重新绑定给任务级 Agent 时的 operator
+    审批 / dry-run 影响面 / 审计（§5.27）。
 28. **【已落地】P1：修复 suggestion 去重身份与规则自动接受。** 去重摘要已纳入 `source`、`relation_kind`、
     `proposed_group_kind`、`proposed_severity`，自动接受前硬校验来源与基础关系类型，并补齐冲突测试（§5.28）。
 29. **P2：给规则候选增加公平游标和组内完整遍历。** 固定最近 50 组、每组只看前 6 条且无断点，会让老候选
@@ -1382,8 +1395,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   再新建或重新启用触发器时，这些历史事件不产生 `StartTriggeredRun`；只有启用之后产生的新事件触发。
   删除 reporter 后重建自定义触发器同样满足。
 - **公司 scope 写入边界：** 全新库的 planner/mainagent 默认工具集不含 `add_company_scope`；Auto 仍可
-  执行平台级公司 scope 管理，agent 规则仍为 `approved=false`、不得进入 `task_scope_egress`；若给任务级
-  Agent 显式绑定，调用需 operator 审批/审计并返回影响面。`add_task_scope` 在 planner/mainagent 保留。
+  执行平台级公司 scope 管理，agent 规则仍为 `approved=false`、不得进入 `task_scope_egress`；
+  `add_task_scope` 在 planner/mainagent 保留。（待补：给任务级 Agent 显式绑定时的 operator 审批 / 审计 /
+  影响面 dry-run。）
 - **批量授权（Agent 编辑页）：** MCP/Skill 全选只发一次 `setAgentVisibility`；Tools 全选保留每个工具原有
   `agents`（不影响其它 Agent 绑定）、失败回滚并重读、保存期间禁止重复点击；`traffic_capture=false` 时不得
   全选被门控的 `traffic_search`/`traffic_get`；`enabled=false` 工具是否参与全选需按 §3.4 的最终产品决策

@@ -3197,10 +3197,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// restricted to this task's operator-approved companies.
 		t.ingestAssetObservations(),
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
-		// add_company_scope: while planning, pull domains/IPs/CIDRs/ICP
-		// registrations/keywords into a company's asset scope (matching assets are
-		// auto-claimed).
-		t.addCompanyScope(),
+		// add_company_scope (a global company-scope write) is default-bound only to
+		// auto; the planner's scope tool is add_task_scope below.
 		// add_task_scope: deliberately pull a whole root domain / whole company / a
 		// subdomain / an IP into this task's test scope (the coverage denominator).
 		t.addTaskScope(),

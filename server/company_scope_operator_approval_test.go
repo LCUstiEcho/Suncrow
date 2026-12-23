@@ -76,10 +76,10 @@ func (f *companyEgressFixture) agentTool(role, name string, taskID int64, input 
 	if taskID > 0 {
 		ts.SetTaskID(taskID)
 	}
-	tools := ts.PlannerTools()
-	if role == "worker" {
-		tools = ts.WorkerTools()
-	}
+	// add_company_scope is a platform-level write now default-bound to auto only,
+	// so the task-level role sets no longer carry it; exercise the handlers via the
+	// union, which holds the same per-tool instances.
+	tools := ts.AllDomainTools()
 	raw, _ := json.Marshal(input)
 	for _, tool := range tools {
 		if tool.Name() != name {

@@ -1058,7 +1058,9 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// runtime, bounding the planner/workers' exploration.
 		t.setConstraints(),
 		// asset management (handlers guard nil store internally)
-		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.getAssetContext(),
+		// add_company_scope is a global company-scope write, not a task action: it is
+		// default-bound only to auto (platform management).
+		t.insertAssets(), t.listAssets(), t.getAssetContext(),
 		t.ingestAssetObservations(),
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// one-shot native scans from the human-facing chat; schedules remain
@@ -1081,6 +1083,12 @@ func (t *ToolSet) AllDomainTools() []actool.CoreTool {
 	seen := map[string]bool{}
 	var out []actool.CoreTool
 	all := append(append(t.MainAgentTools(), t.PlannerTools()...), t.WorkerTools()...)
+	// add_company_scope is a platform-level company scope write (it may create the
+	// company and re-attributes assets for every task), so no task role carries it
+	// in its per-role set any more: it is default-bound to auto only. It stays in
+	// the server registry so Auto — whose base is empty — still receives it when
+	// its tools row binds it.
+	all = append(all, t.addCompanyScope())
 	for _, tool := range all {
 		if !seen[tool.Name()] {
 			seen[tool.Name()] = true

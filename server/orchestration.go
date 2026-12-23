@@ -708,6 +708,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedPlannerListAssetsBinding()
 	s.seedAssetContextBindings()
 	s.seedCompanyScopeRebind()
+	s.seedCompanyScopeUnbindV2()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
 	s.seedWorkerReadbackRebind()   // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
 	s.seedTaskCredentialBindings() // save/list_task_credential onto worker + pentest (one-time, #3)
@@ -1190,6 +1191,27 @@ func (s *Server) seedCompanyScopeRebind() {
 	if err := s.m.pg.RemoveAgentFromTool("worker", "add_company_scope"); err != nil {
 		log.Printf("[worker] failed to unbind add_company_scope: %v", err)
 		return
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedCompanyScopeUnbindV2 takes add_company_scope off the task-level agents ONCE
+// on existing DBs (guarded by a settings flag): it is a global company-scope write
+// (may create the company and re-attributes assets for every task), so its default
+// binding is auto (platform management) only. Fresh DBs already get that from
+// BuiltinToolSeeds (the tool is in auto's set and no longer in PlannerTools /
+// MainAgentTools). One-shot + flag-guarded so a user who later re-binds planner or
+// mainagent is not overridden.
+func (s *Server) seedCompanyScopeUnbindV2() {
+	const flag = "company_scope_rebind_v2"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, agentKey := range []string{"planner", "mainagent"} {
+		if err := s.m.pg.RemoveAgentFromTool(agentKey, "add_company_scope"); err != nil {
+			log.Printf("[%s] failed to unbind add_company_scope: %v", agentKey, err)
+			return // flag not set; retried on next startup
+		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 }

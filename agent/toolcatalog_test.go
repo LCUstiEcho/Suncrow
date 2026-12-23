@@ -47,6 +47,48 @@ func TestBuiltinToolSeeds(t *testing.T) {
 	}
 }
 
+// TestAddCompanyScopeDefaultBinding: add_company_scope is a global company-scope
+// write (it may create the company and re-attributes assets for every task), so
+// the default binding is auto only. Task-level roles keep add_task_scope instead;
+// the server registry still carries the tool so Auto receives it when its row
+// binds it.
+func TestAddCompanyScopeDefaultBinding(t *testing.T) {
+	ts := NewToolSet(nil, "")
+	for _, tc := range []struct {
+		role  string
+		tools []actool.CoreTool
+	}{
+		{"planner", ts.PlannerTools()},
+		{"mainagent", ts.MainAgentTools()},
+		{"worker", ts.WorkerTools()},
+	} {
+		if toolNameSet(tc.tools)["add_company_scope"] {
+			t.Errorf("%s tool set must not include add_company_scope by default", tc.role)
+		}
+	}
+	for role, tools := range map[string][]actool.CoreTool{
+		"planner":   ts.PlannerTools(),
+		"mainagent": ts.MainAgentTools(),
+	} {
+		if !toolNameSet(tools)["add_task_scope"] {
+			t.Errorf("%s lost add_task_scope", role)
+		}
+	}
+	if !toolNameSet(ts.AllDomainTools())["add_company_scope"] {
+		t.Error("AllDomainTools must keep add_company_scope so Auto keeps receiving it")
+	}
+	for _, s := range BuiltinToolSeeds() {
+		if s.Key != "add_company_scope" {
+			continue
+		}
+		if len(s.Agents) != 1 || s.Agents[0] != "auto" {
+			t.Errorf("add_company_scope default agents = %v, want [auto]", s.Agents)
+		}
+		return
+	}
+	t.Fatal("add_company_scope not seeded")
+}
+
 // TestObjDropsBlankRequired: obj never emits a blank required name, and omits the
 // "required" key entirely when no real name is left.
 func TestObjDropsBlankRequired(t *testing.T) {
