@@ -598,9 +598,9 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   }
 
   return (
-    <Card className="overflow-hidden py-0">
+    <Card className="flex max-h-full min-h-0 flex-col gap-0 py-0">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <div className="relative w-full sm:w-64">
           <SearchIcon className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -678,14 +678,14 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         <button
           type="button"
           onClick={backToLive}
-          className="flex w-full items-center justify-center gap-1.5 border-b bg-primary/10 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
+          className="flex w-full shrink-0 items-center justify-center gap-1.5 border-b bg-primary/10 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
         >
           <ArrowUpToLineIcon className="size-3.5" />
           {t("{count} new broadcasts · Back to latest", { count: pending > 99 ? "99+" : pending })}
         </button>
       )}
 
-      <CardContent className="px-4 py-0">
+      <CardContent className="scrollbar-soft min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-0">
         {!loaded ? (
           <div className="flex flex-col gap-3 py-4">
             {[0, 1, 2, 3].map((i) => (
