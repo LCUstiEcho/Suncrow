@@ -776,68 +776,12 @@ func (d *DB) GetFindingCaseByID(caseID int64) (*FindingCase, error) {
 	if caseID <= 0 {
 		return nil, ErrFindingCaseNotFound
 	}
-	c := &FindingCase{}
-	var primary, splitFrom, restoredFrom sql.NullInt64
-	var firstSeen, lastSeen sql.NullTime
-	var confirmedAt, generatedAt sql.NullTime
-	var companyID sql.NullInt64
-	err := d.QueryRow(`SELECT id, COALESCE(task_id,0), title, summary, severity, report, report_version, state,
-       created_by, created_at, updated_at,
-       COALESCE(root_cause,''), primary_finding_id, COALESCE(group_kind,'legacy'), COALESCE(relation_summary,''),
-       COALESCE(severity_mode,'derived_max'), COALESCE(severity_confirmed_value,''), severity_confirmed_stale,
-       COALESCE(severity_rationale,''), COALESCE(severity_confirmed_by,''), severity_confirmed_at,
-       COALESCE(report_mode,'auto'), report_dirty, COALESCE(report_status,'none'), COALESCE(report_source_digest,''),
-       report_generated_at, COALESCE(report_generated_by,''), COALESCE(report_last_error,''),
-       COALESCE(version,1), COALESCE(member_count,0), COALESCE(effective_member_count,0),
-       COALESCE(asset_count,0), COALESCE(task_count,0), company_id,
-       first_seen_at, last_seen_at, split_from_case_id, restored_from_case_id
-FROM finding_cases WHERE id=$1`, caseID).Scan(&c.ID, &c.TaskID, &c.Title, &c.Summary, &c.Severity, &c.Report, &c.ReportVersion, &c.State,
-		&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
-		&c.RootCause, &primary, &c.GroupKind, &c.RelationSummary,
-		&c.SeverityMode, &c.SeverityConfirmedValue, &c.SeverityConfirmedStale,
-		&c.SeverityRationale, &c.SeverityConfirmedBy, &confirmedAt,
-		&c.ReportMode, &c.ReportDirty, &c.ReportStatus, &c.ReportSourceDigest,
-		&generatedAt, &c.ReportGeneratedBy, &c.ReportLastError,
-		&c.Version, &c.MemberCount, &c.EffectiveMemberCount,
-		&c.AssetCount, &c.TaskCount, &companyID,
-		&firstSeen, &lastSeen, &splitFrom, &restoredFrom)
+	c, err := scanFindingCaseRow(d.QueryRow(`SELECT `+findingCaseBaseColumns+` FROM finding_cases WHERE id=$1`, caseID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrFindingCaseNotFound
 	}
 	if err != nil {
 		return nil, err
-	}
-	if primary.Valid {
-		v := primary.Int64
-		c.PrimaryFindingID = &v
-	}
-	if splitFrom.Valid {
-		v := splitFrom.Int64
-		c.SplitFromCaseID = &v
-	}
-	if restoredFrom.Valid {
-		v := restoredFrom.Int64
-		c.RestoredFromCaseID = &v
-	}
-	if firstSeen.Valid {
-		v := firstSeen.Time
-		c.FirstSeenAt = &v
-	}
-	if lastSeen.Valid {
-		v := lastSeen.Time
-		c.LastSeenAt = &v
-	}
-	if confirmedAt.Valid {
-		v := confirmedAt.Time
-		c.SeverityConfirmedAt = &v
-	}
-	if generatedAt.Valid {
-		v := generatedAt.Time
-		c.ReportGeneratedAt = &v
-	}
-	if companyID.Valid {
-		v := companyID.Int64
-		c.CompanyID = &v
 	}
 	members, err := d.Query(`SELECT m.finding_id, COALESCE(f.vulnclass,''), COALESCE(f.name,''), COALESCE(f.severity,''),
        COALESCE(f.summary,''), COALESCE(f.status,'pending'), COALESCE(f.verification_status,''), m.added_by, m.added_at

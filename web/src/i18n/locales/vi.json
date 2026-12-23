@@ -6772,5 +6772,17 @@
   "Members and relations are released; findings are kept. This cannot be undone.": "Thành viên và quan hệ được giải phóng; phát hiện vẫn được giữ. Không thể hoàn tác.",
   "Pending suggestions": "Đề xuất đang chờ",
   "Suggestions are proposals from rules or AI and never change issues automatically.": "Đề xuất đến từ quy tắc hoặc AI và không bao giờ tự động thay đổi vấn đề.",
-  "Reject suggestion": "Từ chối đề xuất"
+  "Reject suggestion": "Từ chối đề xuất",
+  "Search issues": "Tìm vấn đề",
+  "All group kinds": "Tất cả loại nhóm",
+  "Report state": "Trạng thái báo cáo",
+  "Any report state": "Mọi trạng thái báo cáo",
+  "Sort": "Sắp xếp",
+  "By members": "Theo số thành viên",
+  "Select at least two members": "Chọn ít nhất hai thành viên",
+  "Leave at least one member in the issue": "Giữ lại ít nhất một thành viên trong vấn đề",
+  "Split into issue #{id}": "Đã tách thành vấn đề #{id}",
+  "Split selected": "Tách mục đã chọn",
+  "Split issue": "Tách vấn đề",
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Các thành viên được chọn chuyển sang vấn đề mới. Quan hệ bên trong được giữ nguyên."
 }

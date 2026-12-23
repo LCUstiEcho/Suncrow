@@ -2198,14 +2198,56 @@ export const api = {
       report?: string;
     },
   ) => patch<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report`, input),
-  listGlobalFindingCases: (params: { state?: string; limit?: number; offset?: number } = {}) => {
+  listGlobalFindingCases: (
+    params: {
+      state?: string;
+      company?: string;
+      severity?: string;
+      group_kind?: string;
+      report_state?: string;
+      q?: string;
+      sort?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
     const qs = new URLSearchParams();
     if (params.state) qs.set("state", params.state);
+    if (params.company) qs.set("company", params.company);
+    if (params.severity) qs.set("severity", params.severity);
+    if (params.group_kind) qs.set("group_kind", params.group_kind);
+    if (params.report_state) qs.set("report_state", params.report_state);
+    if (params.q) qs.set("q", params.q);
+    if (params.sort) qs.set("sort", params.sort);
     qs.set("limit", String(params.limit ?? 20));
     qs.set("offset", String(params.offset ?? 0));
     return get<FindingCaseGlobalList>(`/exploration/finding-cases?${qs.toString()}`);
   },
-  findingCaseGlobalStats: () => get<FindingCaseGlobalStats>("/exploration/finding-cases/stats"),
+  findingCaseGlobalStats: (
+    params: { company?: string; severity?: string; group_kind?: string; report_state?: string; q?: string } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.company) qs.set("company", params.company);
+    if (params.severity) qs.set("severity", params.severity);
+    if (params.group_kind) qs.set("group_kind", params.group_kind);
+    if (params.report_state) qs.set("report_state", params.report_state);
+    if (params.q) qs.set("q", params.q);
+    const query = qs.toString();
+    return get<FindingCaseGlobalStats>(`/exploration/finding-cases/stats${query ? `?${query}` : ""}`);
+  },
+  splitFindingCase: (
+    caseId: string,
+    input: {
+      finding_ids: number[];
+      relations: Array<{
+        finding_a: number;
+        finding_b: number;
+        relation_kind: string;
+        direction?: string;
+        rationale?: string;
+      }>;
+    },
+  ) => post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/split`, input),
   createGlobalFindingCase: (input: {
     title?: string;
     summary?: string;

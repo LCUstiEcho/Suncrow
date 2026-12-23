@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ChevronRightIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
@@ -13,6 +13,7 @@ import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { t } from "@/i18n";
@@ -84,9 +85,19 @@ function severityBadge(severity: Severity | "" | undefined) {
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
+const ISSUE_SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+const ISSUE_GROUP_KINDS = ["dedup", "same_root_cause", "composite", "mixed", "legacy"] as const;
+const ISSUE_REPORT_STATES = ["dirty", "pending", "ready", "failed", "none"] as const;
+const ISSUE_SORTS = ["recent", "severity", "members"] as const;
 
 export function IssuesView({ company }: { company?: string }) {
   const [state, setState] = React.useState<"active" | "dissolved" | "all">("active");
+  const [severity, setSeverity] = React.useState<"all" | Severity>("all");
+  const [groupKind, setGroupKind] = React.useState<"all" | (typeof ISSUE_GROUP_KINDS)[number]>("all");
+  const [reportState, setReportState] = React.useState<"all" | (typeof ISSUE_REPORT_STATES)[number]>("all");
+  const [sort, setSort] = React.useState<(typeof ISSUE_SORTS)[number]>("recent");
+  const [searchInput, setSearchInput] = React.useState("");
+  const [query, setQuery] = React.useState("");
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(20);
   const [items, setItems] = React.useState<FindingCase[]>([]);
@@ -103,16 +114,35 @@ export function IssuesView({ company }: { company?: string }) {
   const [decidingId, setDecidingId] = React.useState<number | null>(null);
 
   React.useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(searchInput.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const params: { state?: string; limit: number; offset: number } = {
+    const base: {
+      company?: string;
+      severity?: string;
+      group_kind?: string;
+      report_state?: string;
+      q?: string;
+    } = {};
+    if (company) base.company = company;
+    if (severity !== "all") base.severity = severity;
+    if (groupKind !== "all") base.group_kind = groupKind;
+    if (reportState !== "all") base.report_state = reportState;
+    if (query) base.q = query;
+    const params: typeof base & { state?: string; sort: string; limit: number; offset: number } = {
+      ...base,
+      sort,
       limit: pageSize,
       offset: (page - 1) * pageSize,
     };
     if (state !== "all") params.state = state;
     Promise.all([
       api.listGlobalFindingCases(params),
-      api.findingCaseGlobalStats(),
+      api.findingCaseGlobalStats(base),
       api.listFindingCaseSuggestions("pending").catch(() => []),
     ])
       .then(([list, st, suggestionRes]) => {
@@ -136,7 +166,7 @@ export function IssuesView({ company }: { company?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [state, page, pageSize, reloadKey]);
+  }, [state, severity, groupKind, reportState, sort, query, company, page, pageSize, reloadKey]);
 
   const toggleExpand = (id: number) => {
     if (expanded === id) {
@@ -180,6 +210,21 @@ export function IssuesView({ company }: { company?: string }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="w-full sm:w-64">
+          <InputGroupInput
+            type="search"
+            value={searchInput}
+            onChange={(e) => {
+              setSearchInput(e.target.value);
+              setPage(1);
+            }}
+            placeholder={t("Search issues")}
+            aria-label={t("Search issues")}
+          />
+          <InputGroupAddon>
+            <SearchIcon aria-hidden="true" />
+          </InputGroupAddon>
+        </InputGroup>
         <Select
           value={state}
           onValueChange={(v) => {
@@ -194,6 +239,83 @@ export function IssuesView({ company }: { company?: string }) {
             <SelectItem value="active">{t("Active")}</SelectItem>
             <SelectItem value="dissolved">{t("Dissolved")}</SelectItem>
             <SelectItem value="all">{t("All states")}</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={severity}
+          onValueChange={(v) => {
+            setSeverity(v as "all" | Severity);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label={t("Severity")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All severities")}</SelectItem>
+            {ISSUE_SEVERITIES.map((s) => (
+              <SelectItem key={s} value={s}>
+                {s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={groupKind}
+          onValueChange={(v) => {
+            setGroupKind(v as "all" | (typeof ISSUE_GROUP_KINDS)[number]);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-40" aria-label={t("Group kind")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All group kinds")}</SelectItem>
+            {ISSUE_GROUP_KINDS.map((k) => (
+              <SelectItem key={k} value={k}>
+                {groupKindLabel(k)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={reportState}
+          onValueChange={(v) => {
+            setReportState(v as "all" | (typeof ISSUE_REPORT_STATES)[number]);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-40" aria-label={t("Report state")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("Any report state")}</SelectItem>
+            {ISSUE_REPORT_STATES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {r === "dirty"
+                  ? t("Outdated")
+                  : r === "pending"
+                    ? t("Generating")
+                    : reportStatusLabel(r)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={sort}
+          onValueChange={(v) => {
+            setSort(v as (typeof ISSUE_SORTS)[number]);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label={t("Sort")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="recent">{t("Recently seen")}</SelectItem>
+            <SelectItem value="severity">{t("By severity")}</SelectItem>
+            <SelectItem value="members">{t("By members")}</SelectItem>
           </SelectContent>
         </Select>
         <span className="text-sm text-muted-foreground">

@@ -6772,5 +6772,17 @@
   "Members and relations are released; findings are kept. This cannot be undone.": "成员与关系会被释放，发现本身保留。此操作不可撤销。",
   "Pending suggestions": "待确认建议",
   "Suggestions are proposals from rules or AI and never change issues automatically.": "建议来自规则或 AI，不会自动改变问题。",
-  "Reject suggestion": "拒绝建议"
+  "Reject suggestion": "拒绝建议",
+  "Search issues": "搜索问题",
+  "All group kinds": "全部归并类型",
+  "Report state": "报告状态",
+  "Any report state": "任意报告状态",
+  "Sort": "排序",
+  "By members": "按成员数",
+  "Select at least two members": "至少选择两个成员",
+  "Leave at least one member in the issue": "至少保留一个成员在原问题中",
+  "Split into issue #{id}": "已拆分为问题 #{id}",
+  "Split selected": "拆分所选",
+  "Split issue": "拆分问题",
+  "Selected members move into a new issue. Relations inside the selection are kept.": "所选成员会移入一个新问题，成员之间的关系会保留。"
 }

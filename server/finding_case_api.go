@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -175,14 +176,8 @@ func (s *Server) listGlobalFindingCases(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	q := r.URL.Query()
-	limit := findingPaginationParam(q.Get("limit"), 50, 200)
-	offset := 0
-	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
-			offset = v
-		}
-	}
-	items, total, err := s.m.pg.ListFindingCasesGlobal(q.Get("state"), limit, offset)
+	filter := findingCaseListFilterFromQuery(q)
+	items, total, err := s.m.pg.ListFindingCasesGlobalFiltered(filter)
 	if err != nil {
 		writeFindingCaseError(w, err)
 		return
@@ -190,8 +185,8 @@ func (s *Server) listGlobalFindingCases(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":  items,
 		"total":  total,
-		"limit":  limit,
-		"offset": offset,
+		"limit":  filter.Limit,
+		"offset": filter.Offset,
 	})
 }
 
@@ -199,12 +194,37 @@ func (s *Server) globalFindingCaseStats(w http.ResponseWriter, r *http.Request) 
 	if !s.findingCasesReady(w) {
 		return
 	}
-	st, err := s.m.pg.FindingCaseGlobalStats()
+	st, err := s.m.pg.FindingCaseGlobalStatsFiltered(findingCaseListFilterFromQuery(r.URL.Query()))
 	if err != nil {
 		writeFindingCaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// findingCaseListFilterFromQuery parses the shared issue-list / stats filter.
+// Unknown enum values are passed through and simply match nothing.
+func findingCaseListFilterFromQuery(q url.Values) db.FindingCaseListFilter {
+	f := db.FindingCaseListFilter{
+		State:       q.Get("state"),
+		Severity:    q.Get("severity"),
+		GroupKind:   q.Get("group_kind"),
+		ReportState: q.Get("report_state"),
+		Query:       q.Get("q"),
+		Sort:        q.Get("sort"),
+		Limit:       findingPaginationParam(q.Get("limit"), 50, 200),
+	}
+	if raw := strings.TrimSpace(q.Get("company")); raw != "" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
+			f.CompanyID = v
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			f.Offset = v
+		}
+	}
+	return f
 }
 
 func (s *Server) createGlobalFindingCase(w http.ResponseWriter, r *http.Request) {

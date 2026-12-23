@@ -662,57 +662,7 @@ VALUES ($1,$2,$3,$3,COALESCE($4::jsonb,'{}'::jsonb),$5,$6,$7,$8) RETURNING id, c
 
 // ListFindingCasesGlobal lists issues newest-first with optional state filter.
 func (d *DB) ListFindingCasesGlobal(state string, limit, offset int) ([]*FindingCase, int, error) {
-	state = strings.ToLower(strings.TrimSpace(state))
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	where := ""
-	args := []any{}
-	if state != "" {
-		where = " WHERE state=$1"
-		args = append(args, state)
-	}
-	var total int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM finding_cases`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	args = append(args, limit, offset)
-	rows, err := d.Query(`SELECT id FROM finding_cases`+where+fmt.Sprintf(" ORDER BY COALESCE(last_seen_at, updated_at) DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
-	if err != nil {
-		return nil, 0, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, 0, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, 0, err
-	}
-	rows.Close()
-	out := make([]*FindingCase, 0, len(ids))
-	for _, id := range ids {
-		c, err := d.GetFindingCaseByID(id)
-		if err != nil {
-			if errors.Is(err, ErrFindingCaseNotFound) {
-				continue
-			}
-			return nil, 0, err
-		}
-		out = append(out, c)
-	}
-	return out, total, nil
+	return d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: state, Limit: limit, Offset: offset})
 }
 
 // FindingCaseGlobalStats summarizes issue counts. The legacy findings stats
@@ -727,48 +677,7 @@ type FindingCaseGlobalStats struct {
 }
 
 func (d *DB) FindingCaseGlobalStats() (*FindingCaseGlobalStats, error) {
-	st := &FindingCaseGlobalStats{BySeverity: map[string]int{}}
-	if err := d.QueryRow(`SELECT COUNT(*) FROM finding_cases WHERE state='active'`).Scan(&st.GroupedIssueCount); err != nil {
-		return nil, err
-	}
-	if err := d.QueryRow(`SELECT COUNT(*) FROM findings f
-WHERE f.duplicate_of IS NULL AND NOT EXISTS (SELECT 1 FROM finding_case_members m WHERE m.finding_id = f.id)`).Scan(&st.StandaloneIssueCount); err != nil {
-		return nil, err
-	}
-	st.IssueCount = st.GroupedIssueCount + st.StandaloneIssueCount
-	if err := d.QueryRow(`SELECT COUNT(*) FROM finding_case_members m JOIN finding_cases c ON c.id=m.case_id WHERE c.state='active'`).Scan(&st.ObservationCount); err != nil {
-		return nil, err
-	}
-	var standaloneObs int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM findings f
-WHERE f.duplicate_of IS NULL AND NOT EXISTS (SELECT 1 FROM finding_case_members m WHERE m.finding_id = f.id)`).Scan(&standaloneObs); err != nil {
-		return nil, err
-	}
-	st.ObservationCount += standaloneObs
-	var uniqueObs int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM findings f JOIN finding_case_members m ON m.finding_id=f.id
-JOIN finding_cases c ON c.id=m.case_id
-WHERE c.state='active' AND f.duplicate_of IS NULL`).Scan(&uniqueObs); err != nil {
-		return nil, err
-	}
-	st.UniqueObservationCount = uniqueObs + standaloneObs
-	rows, err := d.Query(`SELECT COALESCE(severity,''), COUNT(*) FROM finding_cases WHERE state='active' GROUP BY 1`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sev string
-		var n int
-		if err := rows.Scan(&sev, &n); err != nil {
-			return nil, err
-		}
-		if sev == "" {
-			sev = "unrated"
-		}
-		st.BySeverity[sev] += n
-	}
-	return st, rows.Err()
+	return d.FindingCaseGlobalStatsFiltered(FindingCaseListFilter{})
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,7 +1002,7 @@ WHERE state='active' AND (
     report_status='queued'
     OR (report_status='failed' AND report_retry_count < 3
         AND COALESCE(report_last_attempt_at, now() - interval '1 day') < now() - (power(2, report_retry_count) * interval '1 minute'))
-    OR (report_status='generating' AND COALESCE(report_generation_started_at, now() - interval '1 hour') < now() - ($2::int * interval '1 second'))
+    OR (report_status='generating' AND COALESCE(report_generation_started_at, now() - interval '1 hour') < now() - ($1::int * interval '1 second'))
 )
 ORDER BY updated_at
 FOR UPDATE SKIP LOCKED LIMIT 1`, leaseSeconds).Scan(&id)

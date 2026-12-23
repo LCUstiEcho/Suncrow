@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { HistoryIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,7 @@ function fmtTime(ts: string | undefined | null) {
 
 function IssueDetailInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const caseId = searchParams.get("id") ?? "";
   const [tab, setTab] = useQueryState("tab", "report", ["report", "overview", "members", "relations", "events"]);
   const [data, setData] = React.useState<FindingCase | null>(null);
@@ -81,6 +83,10 @@ function IssueDetailInner() {
     relation_kind: "same_root_cause",
     rationale: "",
   });
+  const [selectedMembers, setSelectedMembers] = React.useState<number[]>([]);
+  const [splitOpen, setSplitOpen] = React.useState(false);
+  const [splitKind, setSplitKind] = React.useState<(typeof MANUAL_RELATION_KINDS)[number]>("same_root_cause");
+  const [splitRationale, setSplitRationale] = React.useState("");
 
   const load = React.useCallback(
     async (silent = false) => {
@@ -297,6 +303,52 @@ function IssueDetailInner() {
       },
       t("Relation added"),
     );
+  };
+
+  const submitSplit = async () => {
+    if (selectedMembers.length < 2) {
+      toast.error(t("Select at least two members"));
+      return;
+    }
+    if (selectedMembers.length >= members.length) {
+      toast.error(t("Leave at least one member in the issue"));
+      return;
+    }
+    if (splitKind !== "same_root_cause" && !splitRationale.trim()) {
+      toast.error(t("A reason is required"));
+      return;
+    }
+    setBusy("split");
+    try {
+      const anchor = selectedMembers[0];
+      const existing = new Set(
+        relations
+          .filter((r) => r.relation_kind === splitKind)
+          .map((r) => `${Math.min(r.finding_a, r.finding_b)}-${Math.max(r.finding_a, r.finding_b)}`),
+      );
+      const relationsInput = selectedMembers
+        .slice(1)
+        .filter((id) => !existing.has(`${Math.min(anchor, id)}-${Math.max(anchor, id)}`))
+        .map((id) => ({
+          finding_a: anchor,
+          finding_b: id,
+          relation_kind: splitKind,
+          direction: "none",
+          rationale: splitRationale.trim(),
+        }));
+      const created = await api.splitFindingCase(caseId, {
+        finding_ids: selectedMembers,
+        relations: relationsInput,
+      });
+      toast.success(t("Split into issue #{id}", { id: created.id }));
+      setSplitOpen(false);
+      setSelectedMembers([]);
+      router.push(`/function/findings/issue?id=${created.id}`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
   };
 
   return (
@@ -666,11 +718,32 @@ function IssueDetailInner() {
         </TabsContent>
 
         <TabsContent value="members" className="mt-0">
+          {data.state === "active" && members.length > 2 && (
+            <div className="mb-2 flex items-center gap-2">
+              <span className="text-muted-foreground text-xs">
+                {t("{count} selected", { count: selectedMembers.length })}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto"
+                disabled={selectedMembers.length < 2 || busy !== ""}
+                onClick={() => {
+                  setSplitKind("same_root_cause");
+                  setSplitRationale("");
+                  setSplitOpen(true);
+                }}
+              >
+                {t("Split selected")}
+              </Button>
+            </div>
+          )}
           <Card className="gap-0 overflow-hidden py-0">
             <div className="scrollbar-soft overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-muted-foreground text-xs">
                   <tr>
+                    {data.state === "active" && members.length > 2 && <th className="w-8 px-3 py-2" />}
                     <th className="px-3 py-2 text-left font-medium">ID</th>
                     <th className="px-3 py-2 text-left font-medium">{t("Name")}</th>
                     <th className="px-3 py-2 text-left font-medium">{t("Severity")}</th>
@@ -682,6 +755,19 @@ function IssueDetailInner() {
                 <tbody className="divide-y">
                   {members.map((m) => (
                     <tr key={m.finding_id}>
+                      {data.state === "active" && members.length > 2 && (
+                        <td className="px-3 py-2">
+                          <Checkbox
+                            checked={selectedMembers.includes(m.finding_id)}
+                            onCheckedChange={(checked) =>
+                              setSelectedMembers((prev) =>
+                                checked ? [...prev, m.finding_id] : prev.filter((x) => x !== m.finding_id),
+                              )
+                            }
+                            aria-label={`#${m.finding_id}`}
+                          />
+                        </td>
+                      )}
                       <td className="px-3 py-2 tabular-nums">
                         <Link
                           href={`/function/findings/detail?id=${m.finding_id}`}
@@ -969,6 +1055,54 @@ function IssueDetailInner() {
             </Button>
             <Button onClick={() => void submitDetach()} disabled={busy !== "" || !detachReason.trim()}>
               {t("Remove")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={splitOpen} onOpenChange={setSplitOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("Split issue")}</DialogTitle>
+            <DialogDescription>
+              {t("Selected members move into a new issue. Relations inside the selection are kept.")}
+            </DialogDescription>
+          </DialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel>{t("Relation type")}</FieldLabel>
+              <Select value={splitKind} onValueChange={(v) => setSplitKind(v as typeof splitKind)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MANUAL_RELATION_KINDS.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {relationKindLabel(k)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="issue-split-rationale">
+                {splitKind === "same_root_cause" ? t("Rationale") : t("Rationale (required)")}
+              </FieldLabel>
+              <Textarea
+                id="issue-split-rationale"
+                value={splitRationale}
+                onChange={(e) => setSplitRationale(e.target.value)}
+                rows={3}
+                placeholder={t("Explain the evidence that links these findings")}
+              />
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSplitOpen(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button onClick={() => void submitSplit()} disabled={busy === "split" || selectedMembers.length < 2}>
+              {t("Split selected")}
             </Button>
           </DialogFooter>
         </DialogContent>

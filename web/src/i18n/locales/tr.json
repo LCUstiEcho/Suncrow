@@ -6772,5 +6772,17 @@
   "Members and relations are released; findings are kept. This cannot be undone.": "Üyeler ve ilişkiler serbest bırakılır; bulgular korunur. Bu işlem geri alınamaz.",
   "Pending suggestions": "Bekleyen öneriler",
   "Suggestions are proposals from rules or AI and never change issues automatically.": "Öneriler kural veya yapay zekâdan gelir ve sorunları otomatik değiştirmez.",
-  "Reject suggestion": "Öneriyi reddet"
+  "Reject suggestion": "Öneriyi reddet",
+  "Search issues": "Sorun ara",
+  "All group kinds": "Tüm grup türleri",
+  "Report state": "Rapor durumu",
+  "Any report state": "Herhangi bir rapor durumu",
+  "Sort": "Sırala",
+  "By members": "Üye sayısına göre",
+  "Select at least two members": "En az iki üye seçin",
+  "Leave at least one member in the issue": "Sorunda en az bir üye bırakın",
+  "Split into issue #{id}": "Sorun #{id} olarak ayrıldı",
+  "Split selected": "Seçilenleri ayır",
+  "Split issue": "Sorunu ayır",
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Seçilen üyeler yeni bir soruna taşınır. Seçim içindeki ilişkiler korunur."
 }

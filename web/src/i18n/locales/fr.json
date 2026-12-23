@@ -6772,5 +6772,17 @@
   "Members and relations are released; findings are kept. This cannot be undone.": "Les membres et relations sont libérés ; les findings sont conservés. Cette action est irréversible.",
   "Pending suggestions": "Suggestions en attente",
   "Suggestions are proposals from rules or AI and never change issues automatically.": "Les suggestions proviennent de règles ou de l'IA et ne modifient jamais automatiquement les problèmes.",
-  "Reject suggestion": "Rejeter la suggestion"
+  "Reject suggestion": "Rejeter la suggestion",
+  "Search issues": "Rechercher des problèmes",
+  "All group kinds": "Tous les types de regroupement",
+  "Report state": "État du rapport",
+  "Any report state": "Tout état de rapport",
+  "Sort": "Trier",
+  "By members": "Par nombre de membres",
+  "Select at least two members": "Sélectionnez au moins deux membres",
+  "Leave at least one member in the issue": "Laissez au moins un membre dans le problème",
+  "Split into issue #{id}": "Scindé en problème #{id}",
+  "Split selected": "Scinder la sélection",
+  "Split issue": "Scinder le problème",
+  "Selected members move into a new issue. Relations inside the selection are kept.": "Les membres sélectionnés passent dans un nouveau problème. Les relations internes sont conservées."
 }
