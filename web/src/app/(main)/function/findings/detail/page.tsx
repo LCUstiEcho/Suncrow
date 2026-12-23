@@ -301,11 +301,11 @@ function FindingDetailInner() {
   }
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-1 flex-col gap-4">
-      <PageHeader title={t("Findings")} description={t("Cross-task vulnerability overview")} />
+    <Tabs value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+      <PageHeader className="shrink-0" title={t("Findings")} description={t("Cross-task vulnerability overview")} />
 
-      {/* Finding-specific context and controls */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
+      {/* Finding-specific context and controls: pinned above the scrolling body */}
+      <header className="flex shrink-0 flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm lg:p-4">
         <div className="flex min-w-0 items-center gap-1.5">
           <BackLink compact fallback={backHref} label={t("Back to findings")} />
           <Separator
@@ -340,13 +340,13 @@ function FindingDetailInner() {
         </div>
       </header>
 
-      {/* Tab content */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      {/* Tab content: only the body below the header scrolls */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Overview: left (digest + evidence) / right (status panel) */}
         <TabsContent value="overview" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <div className="grid gap-4 lg:grid-cols-3">
-            {/* Left column */}
-            <div className="flex flex-col gap-4 lg:col-span-2">
+          <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto overscroll-contain lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+            {/* Left column: the only scrolling column on wide screens */}
+            <div className="scrollbar-soft flex flex-col gap-4 lg:col-span-2 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 [&>*]:shrink-0">
               <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">{t("Digest")}</CardTitle>
@@ -447,182 +447,184 @@ function FindingDetailInner() {
               </Card>
             </div>
 
-            {/* Right column: status panel */}
-            <Card className="h-fit lg:sticky lg:top-24">
-              <CardHeader>
-                <CardTitle className="text-sm">{t("Status")}</CardTitle>
-              </CardHeader>
-              <CardContent className="divide-y">
-                {/* Vulnerability ID */}
-                <FieldRow label={t("Vulnerability ID")}>
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    #{finding.id}
-                  </code>
-                </FieldRow>
+            {/* Right column: status panel stays put beside the scrolling digest */}
+            <div className="scrollbar-soft lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
+              <Card className="h-fit">
+                <CardHeader>
+                  <CardTitle className="text-sm">{t("Status")}</CardTitle>
+                </CardHeader>
+                <CardContent className="divide-y">
+                  {/* Vulnerability ID */}
+                  <FieldRow label={t("Vulnerability ID")}>
+                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                      #{finding.id}
+                    </code>
+                  </FieldRow>
 
-                {/* Severity */}
-                <FieldRow label={t("Severity")}>
-                  {finding.inherited ? (
-                    <StatusBadge domain="severity" value={finding.severity} dot />
-                  ) : (
-                    <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
-                      <SelectTrigger
-                        size="sm"
-                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
-                      >
-                        <StatusBadge domain="severity" value={finding.severity} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
-                        <SelectGroup>
-                          {SEVERITIES.map((sv) => (
-                            <StatusSelectItem key={sv} value={sv} tone={statusMeta("severity", sv).tone}>
-                              {statusMeta("severity", sv).label}
-                            </StatusSelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                {/* Triage status */}
-                <FieldRow label={t("Triage status")}>
-                  {finding.inherited ? (
-                    <StatusBadge domain="finding" value={finding.status} dot />
-                  ) : (
-                    <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
-                      <SelectTrigger
-                        size="sm"
-                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
-                      >
-                        <StatusBadge domain="finding" value={finding.status} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
-                        <SelectGroup>
-                          {FINDING_STATUSES.map((st) => (
-                            <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
-                              {statusMeta("finding", st).label}
-                            </StatusSelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                <FieldRow label={t("Report stage")}>
-                  {finding.inherited ? (
-                    <ReportStateBadge state={finding.report_state} />
-                  ) : (
-                    <Select
-                      value={finding.report_state ?? "none"}
-                      onValueChange={(v) => changeReportState(v as FindingReportState)}
-                    >
-                      <SelectTrigger
-                        size="sm"
-                        className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
-                      >
-                        <ReportStateBadge state={finding.report_state} />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end" className="min-w-[8rem]">
-                        <SelectGroup>
-                          {FINDING_REPORT_STATES.map((st) => (
-                            <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
-                              {REPORT_STATE_META[st].label}
-                            </StatusSelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
-
-                {/* Verification: automated outcome; the note explains any state other than verified */}
-                {finding.verification_status && (
-                  <FieldRow label={t("Verification")}>
-                    <VerificationBadge finding={finding} />
-                    {finding.verification_status !== "verified" && finding.verification_note?.trim() && (
-                      <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
-                        {finding.verification_note}
-                      </p>
+                  {/* Severity */}
+                  <FieldRow label={t("Severity")}>
+                    {finding.inherited ? (
+                      <StatusBadge domain="severity" value={finding.severity} dot />
+                    ) : (
+                      <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                        >
+                          <StatusBadge domain="severity" value={finding.severity} dot />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end" className="min-w-[8rem]">
+                          <SelectGroup>
+                            {SEVERITIES.map((sv) => (
+                              <StatusSelectItem key={sv} value={sv} tone={statusMeta("severity", sv).tone}>
+                                {statusMeta("severity", sv).label}
+                              </StatusSelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                     )}
                   </FieldRow>
-                )}
 
-                {/* Vulnerability type */}
-                <FieldRow label={t("Vulnerability type")}>
-                  {finding.vulnclass ? (
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{finding.vulnclass}</code>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
+                  {/* Triage status */}
+                  <FieldRow label={t("Triage status")}>
+                    {finding.inherited ? (
+                      <StatusBadge domain="finding" value={finding.status} dot />
+                    ) : (
+                      <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                        >
+                          <StatusBadge domain="finding" value={finding.status} dot />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end" className="min-w-[8rem]">
+                          <SelectGroup>
+                            {FINDING_STATUSES.map((st) => (
+                              <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
+                                {statusMeta("finding", st).label}
+                              </StatusSelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </FieldRow>
+
+                  <FieldRow label={t("Report stage")}>
+                    {finding.inherited ? (
+                      <ReportStateBadge state={finding.report_state} />
+                    ) : (
+                      <Select
+                        value={finding.report_state ?? "none"}
+                        onValueChange={(v) => changeReportState(v as FindingReportState)}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-fit justify-center border-none bg-transparent px-1 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
+                        >
+                          <ReportStateBadge state={finding.report_state} />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end" className="min-w-[8rem]">
+                          <SelectGroup>
+                            {FINDING_REPORT_STATES.map((st) => (
+                              <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
+                                {REPORT_STATE_META[st].label}
+                              </StatusSelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </FieldRow>
+
+                  {/* Verification: automated outcome; the note explains any state other than verified */}
+                  {finding.verification_status && (
+                    <FieldRow label={t("Verification")}>
+                      <VerificationBadge finding={finding} />
+                      {finding.verification_status !== "verified" && finding.verification_note?.trim() && (
+                        <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+                          {finding.verification_note}
+                        </p>
+                      )}
+                    </FieldRow>
                   )}
-                </FieldRow>
 
-                <FieldRow label={t("Finding case")}>
-                  {finding.finding_case_id ? (
-                    <Link href={`/function/findings/issue?id=${finding.finding_case_id}`}>
-                      <Badge variant="secondary">{t("Issue #{id}", { id: finding.finding_case_id })}</Badge>
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
+                  {/* Vulnerability type */}
+                  <FieldRow label={t("Vulnerability type")}>
+                    {finding.vulnclass ? (
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{finding.vulnclass}</code>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </FieldRow>
 
-                {/* Assets */}
-                <FieldRow label={t("Assets")}>
-                  {(finding.assets && finding.assets.length > 0) ||
-                  finding.asset_refs?.some((ref) => ref.plane !== "external") ? (
-                    <div className="flex min-w-0 flex-col items-end gap-1">
-                      {finding.assets && finding.assets.length > 0 ? (
-                        <div className="flex flex-wrap justify-end gap-1">
-                          {finding.assets.map((a) => (
-                            <code
-                              key={a.id}
-                              className={
-                                "max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs" +
-                                (a.archived_at ? " text-muted-foreground line-through" : "")
-                              }
-                              title={`${a.type} · ${a.label}${a.archived_at ? ` · ${t("Archived")}` : ""}`}
-                            >
-                              {a.label}
-                            </code>
-                          ))}
-                        </div>
-                      ) : null}
-                      <AssetRefBadges refs={finding.asset_refs} max={8} className="justify-end" />
-                    </div>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
+                  <FieldRow label={t("Finding case")}>
+                    {finding.finding_case_id ? (
+                      <Link href={`/function/findings/issue?id=${finding.finding_case_id}`}>
+                        <Badge variant="secondary">{t("Issue #{id}", { id: finding.finding_case_id })}</Badge>
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </FieldRow>
 
-                {/* Task */}
-                <FieldRow label={t("Task")}>
-                  {finding.task_id ? (
-                    <Link
-                      href={`/function/tasks/detail?id=${finding.task_id}&tab=findings&return_to=${encodeURIComponent(`/function/findings/detail?id=${id}`)}`}
-                      className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
-                      title={finding.task_description}
-                    >
-                      <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
-                      <ArrowUpRightIcon className="size-3 shrink-0" />
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">{t("— (task deleted)")}</span>
-                  )}
-                </FieldRow>
+                  {/* Assets */}
+                  <FieldRow label={t("Assets")}>
+                    {(finding.assets && finding.assets.length > 0) ||
+                    finding.asset_refs?.some((ref) => ref.plane !== "external") ? (
+                      <div className="flex min-w-0 flex-col items-end gap-1">
+                        {finding.assets && finding.assets.length > 0 ? (
+                          <div className="flex flex-wrap justify-end gap-1">
+                            {finding.assets.map((a) => (
+                              <code
+                                key={a.id}
+                                className={
+                                  "max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs" +
+                                  (a.archived_at ? " text-muted-foreground line-through" : "")
+                                }
+                                title={`${a.type} · ${a.label}${a.archived_at ? ` · ${t("Archived")}` : ""}`}
+                              >
+                                {a.label}
+                              </code>
+                            ))}
+                          </div>
+                        ) : null}
+                        <AssetRefBadges refs={finding.asset_refs} max={8} className="justify-end" />
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </FieldRow>
 
-                {/* Found at */}
-                <FieldRow label={t("Found at")}>
-                  <span className="tabular-nums">{fmtTime(finding.ts)}</span>
-                </FieldRow>
-              </CardContent>
-            </Card>
+                  {/* Task */}
+                  <FieldRow label={t("Task")}>
+                    {finding.task_id ? (
+                      <Link
+                        href={`/function/tasks/detail?id=${finding.task_id}&tab=findings&return_to=${encodeURIComponent(`/function/findings/detail?id=${id}`)}`}
+                        className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
+                        title={finding.task_description}
+                      >
+                        <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
+                        <ArrowUpRightIcon className="size-3 shrink-0" />
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">{t("— (task deleted)")}</span>
+                    )}
+                  </FieldRow>
+
+                  {/* Found at */}
+                  <FieldRow label={t("Found at")}>
+                    <span className="tabular-nums">{fmtTime(finding.ts)}</span>
+                  </FieldRow>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         </TabsContent>
 
         {/* Exploration graph: the attack chain traced back from the task's initial node to this finding's node */}
-        <TabsContent value="lineage" className="mt-0 flex min-h-0 flex-1 flex-col">
+        <TabsContent value="lineage" className="mt-0 flex min-h-0 flex-1 flex-col overflow-y-auto">
           <FindingLineageView findingId={finding.id} />
         </TabsContent>
       </div>
