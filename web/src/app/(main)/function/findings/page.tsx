@@ -1221,438 +1221,443 @@ export default function FindingsPage() {
       {view === "issues" ? (
         <IssuesView company={company} />
       ) : (
-      <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
-          {statCards.map((stat) => {
-            const StatIcon = stat.icon;
-            return (
-              <StatCard
-                key={stat.label}
-                label={stat.label}
-                value={stat.value}
-                tone={stat.tone}
-                icon={<StatIcon className="size-4" aria-hidden="true" />}
-                compact
-              />
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="w-full sm:w-72">
-            <InputGroupInput
-              type="search"
-              value={search}
-              onChange={(event) => dispatch({ type: "filterChanged", patch: { search: event.target.value } })}
-              placeholder={t("Search findings")}
-              aria-label={t("Search findings")}
-            />
-            <InputGroupAddon>
-              <SearchIcon aria-hidden="true" />
-            </InputGroupAddon>
-          </InputGroup>
-
-          <ToggleGroup
-            type="single"
-            value={severity}
-            onValueChange={(value) =>
-              value && dispatch({ type: "filterChanged", patch: { severity: value as "all" | Severity } })
-            }
-            variant="outline"
-            size="sm"
-            spacing={0}
-          >
-            {(
-              [
-                ["all", t("All")],
-                ["critical", t("Critical")],
-                ["high", t("High")],
-                ["medium", t("Medium")],
-                ["low", t("Low")],
-              ] as const
-            ).map(([val, label]) => (
-              <ToggleGroupItem key={val} value={val} aria-label={t("Filter by {label} severity", { label })}>
-                {label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-
-          <Select
-            value={status}
-            onValueChange={(v) => dispatch({ type: "filterChanged", patch: { status: v as "all" | FindingStatus } })}
-          >
-            <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
-              {activeFindingStatus ? (
-                <>
-                  <ToneDot tone={activeFindingStatus.tone} />
-                  <span className={cn("truncate", toneText[activeFindingStatus.tone])}>
-                    {activeFindingStatus.label}
-                  </span>
-                </>
-              ) : (
-                <span className="truncate text-muted-foreground">{t("All statuses")}</span>
-              )}
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all" className="justify-center pl-8 text-center">
-                {t("All statuses")}
-              </SelectItem>
-              {FINDING_STATUSES.map((st) => (
-                <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
-                  {statusMeta("finding", st).label}
-                </StatusSelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={reportState}
-            onValueChange={(v) =>
-              dispatch({ type: "filterChanged", patch: { reportState: v as "all" | FindingReportState } })
-            }
-          >
-            <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
-              {activeReportState ? (
-                <>
-                  <ToneDot tone={activeReportState.tone} />
-                  <span className={cn("truncate", toneText[activeReportState.tone])}>{activeReportState.label}</span>
-                </>
-              ) : (
-                <span className="truncate text-muted-foreground">{t("All report stages")}</span>
-              )}
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all" className="justify-center pl-8 text-center">
-                {t("All report stages")}
-              </SelectItem>
-              {FINDING_REPORT_STATES.map((st) => (
-                <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
-                  {REPORT_STATE_META[st].label}
-                </StatusSelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={verificationStatus}
-            onValueChange={(v) =>
-              dispatch({ type: "filterChanged", patch: { verificationStatus: v as "all" | VerificationStatus } })
-            }
-          >
-            <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
-              {activeVerification ? (
-                <>
-                  <ToneDot tone={activeVerification.tone} />
-                  <span className={cn("truncate", toneText[activeVerification.tone])}>{activeVerification.label}</span>
-                </>
-              ) : (
-                <span className="truncate text-muted-foreground">{t("All verification states")}</span>
-              )}
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all" className="justify-center pl-8 text-center">
-                {t("All verification states")}
-              </SelectItem>
-              {VERIFICATION_STATUSES.map((st) => (
-                <StatusSelectItem key={st} value={st} tone={VERIFICATION_META[st].tone}>
-                  {VERIFICATION_META[st].label}
-                </StatusSelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={vulnclass} onValueChange={(v) => dispatch({ type: "filterChanged", patch: { vulnclass: v } })}>
-            <SelectTrigger size="sm" className="w-40">
-              <SelectValue placeholder={t("Vulnerability type")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All types")}</SelectItem>
-              {stats.vulnclasses.map((vc) => (
-                <SelectItem key={vc} value={vc}>
-                  {vc}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={task} onValueChange={(v) => dispatch({ type: "filterChanged", patch: { task: v } })}>
-            <SelectTrigger size="sm" className="w-48">
-              <SelectValue placeholder={t("Task")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("All tasks")}</SelectItem>
-              <SelectItem value={UNASSIGNED_TASK}>{t("Unlinked / task deleted")}</SelectItem>
-              {(stats.tasks ?? []).map((option) => {
-                const id = String(option.id);
-                const label = option.name || option.description || t("Task #{id} (deleted)", { id });
-                return (
-                  <SelectItem key={id} value={id}>
-                    <span className="flex w-full items-center gap-2">
-                      <span className="max-w-[14rem] truncate" title={label}>
-                        {label}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
-                        <BugIcon className="size-3.5" aria-hidden="true" />
-                        {option.count}
-                      </span>
-                    </span>
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={sort}
-            onValueChange={(v) => dispatch({ type: "filterChanged", patch: { sort: v as "severity" | "time" } })}
-          >
-            <SelectTrigger size="sm" className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="severity">{t("By severity")}</SelectItem>
-              <SelectItem value="time">{t("By time")}</SelectItem>
-            </SelectContent>
-          </Select>
-
-          {hasActiveFilters && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <FilterXIcon className="size-3.5" />
-              {t("Clear filters")}
-            </Button>
-          )}
-
-          <div className="ml-auto flex items-center gap-3">
-            {selectedIds.size > 0 && (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {t("{count} selected", { count: selectedIds.size })}
-                </span>
-                <Select
-                  value=""
-                  onValueChange={(v) => {
-                    if (v) void applyBulkStatus(v as FindingStatus);
-                  }}
-                  disabled={bulkBusy}
-                >
-                  <SelectTrigger size="sm" className="w-32" aria-label={t("Set the status of the selected findings")}>
-                    <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FINDING_STATUSES.map((st) => (
-                      <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
-                        {statusMeta("finding", st).label}
-                      </StatusSelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Select
-                  value=""
-                  onValueChange={(v) => {
-                    if (v) void applyBulkReportState(v as FindingReportState);
-                  }}
-                  disabled={bulkBusy}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="w-36"
-                    aria-label={t("Set the report stage of the selected findings")}
-                  >
-                    <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FINDING_REPORT_STATES.map((st) => (
-                      <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
-                        {REPORT_STATE_META[st].label}
-                      </StatusSelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            <Button size="sm" variant="outline" onClick={openExport}>
-              <DownloadIcon /> {t("Export")}
-            </Button>
-          </div>
-        </div>
-
-        {view === "flat" && flatListCard}
-
-        {view === "asset" && (
-          <div className="grid min-h-0 flex-1 items-stretch gap-4 lg:auto-rows-fr lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
-            <Card className="gap-0 self-start py-3 lg:sticky lg:top-4">
-              <CardContent className="flex flex-col px-3">
-                {assetTree.loading && !assetTree.loaded ? (
-                  <div className="flex min-h-36 items-center justify-center">
-                    <Spinner />
-                  </div>
-                ) : (
-                  <AssetTree
-                    nodes={assetTree.nodes}
-                    selected={assetScope}
-                    onSelect={setAssetScope}
-                    loading={assetTree.loading}
-                    truncated={assetTree.truncated}
-                    droppedKinds={assetTree.droppedKinds}
-                    findingTotal={assetTree.findingTotal}
-                    onRefresh={() => void loadAssetTree()}
-                  />
-                )}
-              </CardContent>
-            </Card>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
-                <button
-                  type="button"
-                  className={cn("hover:text-foreground", assetScope === null && "font-medium text-foreground")}
-                  onClick={() => setAssetScope(null)}
-                >
-                  {t("All assets")}
-                </button>
-                {assetPath.map((node) => (
-                  <React.Fragment key={node.key}>
-                    <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                    <button
-                      type="button"
-                      className={cn(
-                        "max-w-[16rem] truncate hover:text-foreground",
-                        node.key === assetScope && "font-medium text-foreground",
-                      )}
-                      title={node.label}
-                      onClick={() => setAssetScope(node.key)}
-                    >
-                      {node.display}
-                    </button>
-                  </React.Fragment>
-                ))}
-                <span className="ml-auto shrink-0 text-xs tabular-nums">
-                  {t("{count} in total", { count: flat.total })}
-                </span>
-              </div>
-              {flatListCard}
-            </div>
-          </div>
-        )}
-
-        {view === "grouped" && (
-          <div className="flex flex-col gap-3">
-            {groups.map((group) => {
-              const key = findingGroupKey(group);
-              const groupOpen = expandedGroups.has(key);
-              const state = groupFindings[key] ?? {
-                items: [],
-                total: group.count,
-                page: 1,
-                pageSize: 10,
-                loaded: false,
-                loading: false,
-              };
+        <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
+            {statCards.map((stat) => {
+              const StatIcon = stat.icon;
               return (
-                <Card key={key} className="gap-0 py-0">
-                  <CardHeader className="px-4 py-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        aria-expanded={groupOpen}
-                        onClick={() => toggleGroup(key)}
-                      >
-                        <ChevronRightIcon
-                          className={cn(
-                            "size-4 shrink-0 text-muted-foreground transition-transform",
-                            groupOpen && "rotate-90",
-                          )}
-                        />
-                        <div className="flex min-w-0 flex-col gap-1">
-                          <CardTitle className="truncate text-sm">
-                            {group.task_id === null
-                              ? t("Unlinked / task deleted")
-                              : group.task_name
-                                ? t("{name} (task #{id})", { name: group.task_name, id: group.task_id })
-                                : t("Task #{id}", { id: group.task_id })}
-                          </CardTitle>
-                          <CardDescription className="truncate" title={group.task_description}>
-                            {group.task_description || t("Source task unavailable")}
-                          </CardDescription>
-                        </div>
-                      </button>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {group.task_status && <StatusBadge domain="task" value={group.task_status} dot />}
-                        {SEVERITIES.map((level) => {
-                          const count = group[level];
-                          if (count === 0) return null;
-                          return (
-                            <span key={level} className="inline-flex items-center gap-1">
-                              <StatusBadge domain="severity" value={level} dot />
-                              <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
-                            </span>
-                          );
-                        })}
-                        <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatShortDateTime(group.last_found_at, { seconds: false })}
-                        </span>
-                        {group.task_id !== null && (
-                          <Button size="icon-sm" variant="ghost" asChild>
-                            <Link
-                              href={`/function/tasks/detail?id=${group.task_id}`}
-                              aria-label={t("View task #{id}", { id: group.task_id })}
-                            >
-                              <ArrowUpRightIcon />
-                            </Link>
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </CardHeader>
-                  {groupOpen && (
-                    <CardContent className="px-0">
-                      {state.loading && !state.loaded ? (
-                        <div className="flex min-h-36 items-center justify-center">
-                          <Spinner />
-                        </div>
-                      ) : (
-                        <>
-                          <FindingsTable
-                            items={state.items}
-                            selectAllLabel={t("Select all on this page in this group")}
-                            {...rowProps}
-                          />
-                          <TablePagination
-                            page={state.page}
-                            pageSize={state.pageSize}
-                            total={state.total}
-                            onPageChange={(nextPage) => void loadGroup(key, nextPage, state.pageSize)}
-                            onPageSizeChange={(nextSize) => void loadGroup(key, 1, nextSize)}
-                          />
-                        </>
-                      )}
-                    </CardContent>
-                  )}
-                </Card>
+                <StatCard
+                  key={stat.label}
+                  label={stat.label}
+                  value={stat.value}
+                  tone={stat.tone}
+                  icon={<StatIcon className="size-4" aria-hidden="true" />}
+                  compact
+                />
               );
             })}
-            {groups.length === 0 && (
-              <Card>
-                <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                  {t("No matching findings.")}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-full sm:w-72">
+              <InputGroupInput
+                type="search"
+                value={search}
+                onChange={(event) => dispatch({ type: "filterChanged", patch: { search: event.target.value } })}
+                placeholder={t("Search findings")}
+                aria-label={t("Search findings")}
+              />
+              <InputGroupAddon>
+                <SearchIcon aria-hidden="true" />
+              </InputGroupAddon>
+            </InputGroup>
+
+            <ToggleGroup
+              type="single"
+              value={severity}
+              onValueChange={(value) =>
+                value && dispatch({ type: "filterChanged", patch: { severity: value as "all" | Severity } })
+              }
+              variant="outline"
+              size="sm"
+              spacing={0}
+            >
+              {(
+                [
+                  ["all", t("All")],
+                  ["critical", t("Critical")],
+                  ["high", t("High")],
+                  ["medium", t("Medium")],
+                  ["low", t("Low")],
+                ] as const
+              ).map(([val, label]) => (
+                <ToggleGroupItem key={val} value={val} aria-label={t("Filter by {label} severity", { label })}>
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+
+            <Select
+              value={status}
+              onValueChange={(v) => dispatch({ type: "filterChanged", patch: { status: v as "all" | FindingStatus } })}
+            >
+              <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
+                {activeFindingStatus ? (
+                  <>
+                    <ToneDot tone={activeFindingStatus.tone} />
+                    <span className={cn("truncate", toneText[activeFindingStatus.tone])}>
+                      {activeFindingStatus.label}
+                    </span>
+                  </>
+                ) : (
+                  <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+                )}
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all" className="justify-center pl-8 text-center">
+                  {t("All statuses")}
+                </SelectItem>
+                {FINDING_STATUSES.map((st) => (
+                  <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
+                    {statusMeta("finding", st).label}
+                  </StatusSelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={reportState}
+              onValueChange={(v) =>
+                dispatch({ type: "filterChanged", patch: { reportState: v as "all" | FindingReportState } })
+              }
+            >
+              <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
+                {activeReportState ? (
+                  <>
+                    <ToneDot tone={activeReportState.tone} />
+                    <span className={cn("truncate", toneText[activeReportState.tone])}>{activeReportState.label}</span>
+                  </>
+                ) : (
+                  <span className="truncate text-muted-foreground">{t("All report stages")}</span>
+                )}
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all" className="justify-center pl-8 text-center">
+                  {t("All report stages")}
+                </SelectItem>
+                {FINDING_REPORT_STATES.map((st) => (
+                  <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
+                    {REPORT_STATE_META[st].label}
+                  </StatusSelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={verificationStatus}
+              onValueChange={(v) =>
+                dispatch({ type: "filterChanged", patch: { verificationStatus: v as "all" | VerificationStatus } })
+              }
+            >
+              <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
+                {activeVerification ? (
+                  <>
+                    <ToneDot tone={activeVerification.tone} />
+                    <span className={cn("truncate", toneText[activeVerification.tone])}>
+                      {activeVerification.label}
+                    </span>
+                  </>
+                ) : (
+                  <span className="truncate text-muted-foreground">{t("All verification states")}</span>
+                )}
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all" className="justify-center pl-8 text-center">
+                  {t("All verification states")}
+                </SelectItem>
+                {VERIFICATION_STATUSES.map((st) => (
+                  <StatusSelectItem key={st} value={st} tone={VERIFICATION_META[st].tone}>
+                    {VERIFICATION_META[st].label}
+                  </StatusSelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={vulnclass}
+              onValueChange={(v) => dispatch({ type: "filterChanged", patch: { vulnclass: v } })}
+            >
+              <SelectTrigger size="sm" className="w-40">
+                <SelectValue placeholder={t("Vulnerability type")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All types")}</SelectItem>
+                {stats.vulnclasses.map((vc) => (
+                  <SelectItem key={vc} value={vc}>
+                    {vc}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select value={task} onValueChange={(v) => dispatch({ type: "filterChanged", patch: { task: v } })}>
+              <SelectTrigger size="sm" className="w-48">
+                <SelectValue placeholder={t("Task")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("All tasks")}</SelectItem>
+                <SelectItem value={UNASSIGNED_TASK}>{t("Unlinked / task deleted")}</SelectItem>
+                {(stats.tasks ?? []).map((option) => {
+                  const id = String(option.id);
+                  const label = option.name || option.description || t("Task #{id} (deleted)", { id });
+                  return (
+                    <SelectItem key={id} value={id}>
+                      <span className="flex w-full items-center gap-2">
+                        <span className="max-w-[14rem] truncate" title={label}>
+                          {label}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
+                          <BugIcon className="size-3.5" aria-hidden="true" />
+                          {option.count}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={sort}
+              onValueChange={(v) => dispatch({ type: "filterChanged", patch: { sort: v as "severity" | "time" } })}
+            >
+              <SelectTrigger size="sm" className="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="severity">{t("By severity")}</SelectItem>
+                <SelectItem value="time">{t("By time")}</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {hasActiveFilters && (
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                <FilterXIcon className="size-3.5" />
+                {t("Clear filters")}
+              </Button>
+            )}
+
+            <div className="ml-auto flex items-center gap-3">
+              {selectedIds.size > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("{count} selected", { count: selectedIds.size })}
+                  </span>
+                  <Select
+                    value=""
+                    onValueChange={(v) => {
+                      if (v) void applyBulkStatus(v as FindingStatus);
+                    }}
+                    disabled={bulkBusy}
+                  >
+                    <SelectTrigger size="sm" className="w-32" aria-label={t("Set the status of the selected findings")}>
+                      <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FINDING_STATUSES.map((st) => (
+                        <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
+                          {statusMeta("finding", st).label}
+                        </StatusSelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value=""
+                    onValueChange={(v) => {
+                      if (v) void applyBulkReportState(v as FindingReportState);
+                    }}
+                    disabled={bulkBusy}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="w-36"
+                      aria-label={t("Set the report stage of the selected findings")}
+                    >
+                      <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FINDING_REPORT_STATES.map((st) => (
+                        <StatusSelectItem key={st} value={st} tone={REPORT_STATE_META[st].tone}>
+                          {REPORT_STATE_META[st].label}
+                        </StatusSelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <Button size="sm" variant="outline" onClick={openExport}>
+                <DownloadIcon /> {t("Export")}
+              </Button>
+            </div>
+          </div>
+
+          {view === "flat" && flatListCard}
+
+          {view === "asset" && (
+            <div className="grid min-h-0 flex-1 items-stretch gap-4 lg:auto-rows-fr lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
+              <Card className="gap-0 self-start py-3 lg:sticky lg:top-4">
+                <CardContent className="flex flex-col px-3">
+                  {assetTree.loading && !assetTree.loaded ? (
+                    <div className="flex min-h-36 items-center justify-center">
+                      <Spinner />
+                    </div>
+                  ) : (
+                    <AssetTree
+                      nodes={assetTree.nodes}
+                      selected={assetScope}
+                      onSelect={setAssetScope}
+                      loading={assetTree.loading}
+                      truncated={assetTree.truncated}
+                      droppedKinds={assetTree.droppedKinds}
+                      findingTotal={assetTree.findingTotal}
+                      onRefresh={() => void loadAssetTree()}
+                    />
+                  )}
                 </CardContent>
               </Card>
-            )}
-            <TablePagination
-              page={page}
-              pageSize={pageSize}
-              total={groupTotal}
-              onPageChange={(nextPage) =>
-                dispatch({ type: "groupPagination", action: { type: "pagination/pageChanged", page: nextPage } })
-              }
-              onPageSizeChange={(nextPageSize) => {
-                dispatch({ type: "groupPagination", action: { type: "pagination/sizeChanged", size: nextPageSize } });
-              }}
-              pageSizeOptions={[5, 10, 20]}
-            />
-          </div>
-        )}
-      </div>
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
+                  <button
+                    type="button"
+                    className={cn("hover:text-foreground", assetScope === null && "font-medium text-foreground")}
+                    onClick={() => setAssetScope(null)}
+                  >
+                    {t("All assets")}
+                  </button>
+                  {assetPath.map((node) => (
+                    <React.Fragment key={node.key}>
+                      <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={cn(
+                          "max-w-[16rem] truncate hover:text-foreground",
+                          node.key === assetScope && "font-medium text-foreground",
+                        )}
+                        title={node.label}
+                        onClick={() => setAssetScope(node.key)}
+                      >
+                        {node.display}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                  <span className="ml-auto shrink-0 text-xs tabular-nums">
+                    {t("{count} in total", { count: flat.total })}
+                  </span>
+                </div>
+                {flatListCard}
+              </div>
+            </div>
+          )}
+
+          {view === "grouped" && (
+            <div className="flex flex-col gap-3">
+              {groups.map((group) => {
+                const key = findingGroupKey(group);
+                const groupOpen = expandedGroups.has(key);
+                const state = groupFindings[key] ?? {
+                  items: [],
+                  total: group.count,
+                  page: 1,
+                  pageSize: 10,
+                  loaded: false,
+                  loading: false,
+                };
+                return (
+                  <Card key={key} className="gap-0 py-0">
+                    <CardHeader className="px-4 py-3">
+                      <div className="flex min-w-0 flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          aria-expanded={groupOpen}
+                          onClick={() => toggleGroup(key)}
+                        >
+                          <ChevronRightIcon
+                            className={cn(
+                              "size-4 shrink-0 text-muted-foreground transition-transform",
+                              groupOpen && "rotate-90",
+                            )}
+                          />
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <CardTitle className="truncate text-sm">
+                              {group.task_id === null
+                                ? t("Unlinked / task deleted")
+                                : group.task_name
+                                  ? t("{name} (task #{id})", { name: group.task_name, id: group.task_id })
+                                  : t("Task #{id}", { id: group.task_id })}
+                            </CardTitle>
+                            <CardDescription className="truncate" title={group.task_description}>
+                              {group.task_description || t("Source task unavailable")}
+                            </CardDescription>
+                          </div>
+                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {group.task_status && <StatusBadge domain="task" value={group.task_status} dot />}
+                          {SEVERITIES.map((level) => {
+                            const count = group[level];
+                            if (count === 0) return null;
+                            return (
+                              <span key={level} className="inline-flex items-center gap-1">
+                                <StatusBadge domain="severity" value={level} dot />
+                                <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
+                              </span>
+                            );
+                          })}
+                          <span className="text-xs tabular-nums text-muted-foreground">
+                            {formatShortDateTime(group.last_found_at, { seconds: false })}
+                          </span>
+                          {group.task_id !== null && (
+                            <Button size="icon-sm" variant="ghost" asChild>
+                              <Link
+                                href={`/function/tasks/detail?id=${group.task_id}`}
+                                aria-label={t("View task #{id}", { id: group.task_id })}
+                              >
+                                <ArrowUpRightIcon />
+                              </Link>
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </CardHeader>
+                    {groupOpen && (
+                      <CardContent className="px-0">
+                        {state.loading && !state.loaded ? (
+                          <div className="flex min-h-36 items-center justify-center">
+                            <Spinner />
+                          </div>
+                        ) : (
+                          <>
+                            <FindingsTable
+                              items={state.items}
+                              selectAllLabel={t("Select all on this page in this group")}
+                              {...rowProps}
+                            />
+                            <TablePagination
+                              page={state.page}
+                              pageSize={state.pageSize}
+                              total={state.total}
+                              onPageChange={(nextPage) => void loadGroup(key, nextPage, state.pageSize)}
+                              onPageSizeChange={(nextSize) => void loadGroup(key, 1, nextSize)}
+                            />
+                          </>
+                        )}
+                      </CardContent>
+                    )}
+                  </Card>
+                );
+              })}
+              {groups.length === 0 && (
+                <Card>
+                  <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                    {t("No matching findings.")}
+                  </CardContent>
+                </Card>
+              )}
+              <TablePagination
+                page={page}
+                pageSize={pageSize}
+                total={groupTotal}
+                onPageChange={(nextPage) =>
+                  dispatch({ type: "groupPagination", action: { type: "pagination/pageChanged", page: nextPage } })
+                }
+                onPageSizeChange={(nextPageSize) => {
+                  dispatch({ type: "groupPagination", action: { type: "pagination/sizeChanged", size: nextPageSize } });
+                }}
+                pageSizeOptions={[5, 10, 20]}
+              />
+            </div>
+          )}
+        </div>
       )}
 
       {retestFinding?.finding_id ? (

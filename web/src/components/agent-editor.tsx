@@ -275,11 +275,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const allToolsSelected = eligibleTools.length > 0 && eligibleTools.every((x) => x.agents.includes(agentKey));
   function toggleAllMcp() {
     if (mcp.length === 0) return;
-    void applyVis(
-      allMcpSelected ? [] : mcp.map((m) => m.id),
-      skillVisible,
-      t("Saved"),
-    );
+    void applyVis(allMcpSelected ? [] : mcp.map((m) => m.id), skillVisible, t("Saved"));
   }
   function toggleAllSkills() {
     if (skills.length === 0) return;

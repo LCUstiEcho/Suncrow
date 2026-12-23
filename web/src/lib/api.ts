@@ -2137,10 +2137,7 @@ export const api = {
       expired: number;
       composite_candidates: number;
       composite_created: number;
-    }>(
-      "/exploration/finding-cases/rule-suggestions/run",
-      {},
-    ),
+    }>("/exploration/finding-cases/rule-suggestions/run", {}),
   getFindingCaseReconcile: () =>
     get<{ last: FindingCaseReconcileResult | null; repairs: FindingCaseReconcileRepair[] }>(
       "/exploration/finding-cases/reconcile",
@@ -2333,9 +2330,7 @@ export const api = {
     },
   ) => post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/relations`, input),
   removeFindingCaseRelation: (caseId: string, relationId: number) =>
-    del<FindingCase>(
-      `/exploration/finding-cases/${encodeURIComponent(caseId)}/relations/${relationId}`,
-    ),
+    del<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/relations/${relationId}`),
   generateFindingCaseReport: (caseId: string) =>
     post<FindingCase>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/report/generate`, {}),
   restoreAutoFindingCaseReport: (caseId: string) =>

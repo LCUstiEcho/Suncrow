@@ -463,4 +463,3 @@ JOIN findings f ON f.id=m.finding_id`+where+` AND f.duplicate_of IS NULL`, args.
 	}
 	return st, nil
 }
-

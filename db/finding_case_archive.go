@@ -475,7 +475,7 @@ func suggestRestoreFindingCaseTx(tx *sql.Tx, findingID int64, c archiveFindingCa
 		relationKind = r.RelationKind
 		break
 	}
-	digest, err := suggestionInputDigestTx(tx, SuggestionActionMerge, findingID, others, 0)
+	digest, err := suggestionInputDigestTx(tx, SuggestionActionMerge, "rule", relationKind, c.GroupKind, "", findingID, others, 0)
 	if err != nil {
 		return err
 	}
@@ -525,4 +525,3 @@ func restoreSeedForCase(c archiveFindingCaseRef, pending []int64) int64 {
 	}
 	return best[0]
 }
-

@@ -91,11 +91,11 @@ func (s *Server) buildFindingIssuesExport(ctx context.Context, job *db.ExportJob
 			observations += len(c.Members)
 		}
 		payload := map[string]any{
-			"exported_at":     now.Format(time.RFC3339),
-			"scope":           "issue",
-			"issue_count":     len(items),
+			"exported_at":       now.Format(time.RFC3339),
+			"scope":             "issue",
+			"issue_count":       len(items),
 			"observation_count": observations,
-			"items":           items,
+			"items":             items,
 		}
 		raw, err := json.MarshalIndent(payload, "", "  ")
 		return raw, "suncrow-issues-" + stamp + ".json", "application/json; charset=utf-8", err

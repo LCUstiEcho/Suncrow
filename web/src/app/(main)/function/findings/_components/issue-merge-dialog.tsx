@@ -25,7 +25,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Finding, FindingCase } from "@/lib/types";
 
-import { relationKindLabel } from "./issues-view";
+import { relationKindLabel } from "./issue-labels";
 
 const MANUAL_RELATION_KINDS = ["same_root_cause", "composite_escalation", "related_manual"] as const;
 
@@ -84,8 +84,7 @@ export function IssueMergeDialog({ open, onOpenChange, company, targetCase, onDo
     : undefined;
   const minSelected = targetCase ? 1 : 2;
   const rationaleRequired = relationKind !== "same_root_cause";
-  const canSubmit =
-    selected.length >= minSelected && (!rationaleRequired || rationale.trim() !== "") && !submitting;
+  const canSubmit = selected.length >= minSelected && (!rationaleRequired || rationale.trim() !== "") && !submitting;
 
   const toggle = (id: number) => {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -149,9 +148,7 @@ export function IssueMergeDialog({ open, onOpenChange, company, targetCase, onDo
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("Search findings")}
               />
-              <InputGroupAddon>
-                {searching ? <Spinner /> : <SearchIcon aria-hidden="true" />}
-              </InputGroupAddon>
+              <InputGroupAddon>{searching ? <Spinner /> : <SearchIcon aria-hidden="true" />}</InputGroupAddon>
             </InputGroup>
           </Field>
 
@@ -188,9 +185,7 @@ export function IssueMergeDialog({ open, onOpenChange, company, targetCase, onDo
             )}
           </div>
 
-          <p className="text-muted-foreground text-xs">
-            {t("{count} selected", { count: selected.length })}
-          </p>
+          <p className="text-muted-foreground text-xs">{t("{count} selected", { count: selected.length })}</p>
 
           {!targetCase && (
             <Field>

@@ -1077,9 +1077,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     className="group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                    <span className="font-medium">
-                      {t("Coverage gaps: {count}", { count: coverage.gaps.length })}
-                    </span>
+                    <span className="font-medium">{t("Coverage gaps: {count}", { count: coverage.gaps.length })}</span>
                   </button>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
@@ -1317,7 +1315,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               {scopeGroups.map((group) => {
                 const open = expandedScopeKinds.has(group.kind);
                 const showAll = fullScopeKinds.has(group.kind);
-                const visibleRows = open ? group.rows.slice(0, showAll ? group.rows.length : SCOPE_GROUP_ROW_LIMIT) : [];
+                const visibleRows = open
+                  ? group.rows.slice(0, showAll ? group.rows.length : SCOPE_GROUP_ROW_LIMIT)
+                  : [];
                 const hiddenCount = group.rows.length - visibleRows.length;
                 return (
                   <Collapsible

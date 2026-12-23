@@ -145,9 +145,9 @@ type TaskArchiveSnapshot struct {
 	StreamedTables    map[string]string          `json:"streamed_tables,omitempty"`
 	// IssueSidecar (format 4+) records the finding-case membership/relations
 	// of the archived findings as of the same snapshot transaction.
-	IssueSidecar   json.RawMessage `json:"issue_sidecar,omitempty"`
-	DataCounts        map[string]int64           `json:"data_counts"`
-	AggregateStats    map[string]any             `json:"aggregate_stats"`
+	IssueSidecar   json.RawMessage  `json:"issue_sidecar,omitempty"`
+	DataCounts     map[string]int64 `json:"data_counts"`
+	AggregateStats map[string]any   `json:"aggregate_stats"`
 }
 
 func scanTaskArchive(sc interface{ Scan(...any) error }) (*TaskArchive, error) {

@@ -45,8 +45,8 @@ import {
 } from "@/lib/report-tools";
 import type { FindingAssetNode, FindingAssetTree, FindingCase, FindingCaseReportVersion, Severity } from "@/lib/types";
 
+import { groupKindLabel, relationKindLabel, reportStatusLabel } from "../_components/issue-labels";
 import { IssueMergeDialog } from "../_components/issue-merge-dialog";
-import { groupKindLabel, relationKindLabel, reportStatusLabel } from "../_components/issues-view";
 import { RelationGraph } from "./_components/relation-graph";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
@@ -508,15 +508,13 @@ function IssueDetailInner() {
           <Card className="gap-0">
             <CardHeader className="flex flex-wrap items-center gap-2 px-4 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant={data.report_dirty ? "destructive" : data.report_status === "ready" ? "secondary" : "outline"}>
+                <Badge
+                  variant={data.report_dirty ? "destructive" : data.report_status === "ready" ? "secondary" : "outline"}
+                >
                   {data.report_dirty ? t("Outdated") : reportStatusLabel(data.report_status)}
                 </Badge>
-                <Badge variant="outline">
-                  {data.report_mode === "manual" ? t("Manual") : t("Auto")}
-                </Badge>
-                <Badge variant="outline">
-                  {t("Version {version}", { version: data.report_version ?? 0 })}
-                </Badge>
+                <Badge variant="outline">{data.report_mode === "manual" ? t("Manual") : t("Auto")}</Badge>
+                <Badge variant="outline">{t("Version {version}", { version: data.report_version ?? 0 })}</Badge>
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
                 {data.report_version > 0 && (
@@ -696,9 +694,7 @@ function IssueDetailInner() {
                     {data.severity_mode === "combined_confirmed" ? t("Combined confirmed") : t("Derived max")}
                   </Badge>
                 </div>
-                {data.severity_rationale && (
-                  <p className="text-muted-foreground text-xs">{data.severity_rationale}</p>
-                )}
+                {data.severity_rationale && <p className="text-muted-foreground text-xs">{data.severity_rationale}</p>}
                 {data.severity_confirmed_by && (
                   <p className="text-muted-foreground text-xs">
                     {t("Confirmed by {name}", { name: data.severity_confirmed_by })}
@@ -1145,12 +1141,13 @@ function IssueDetailInner() {
                 <p className="py-4 text-center text-muted-foreground text-sm">{t("No events recorded")}</p>
               ) : (
                 (data.events ?? []).map((ev) => (
-                  <div key={ev.id} className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
+                  <div
+                    key={ev.id}
+                    className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0"
+                  >
                     <Badge variant="outline">{ev.event_type}</Badge>
                     <span className="text-muted-foreground text-xs">{ev.actor || "-"}</span>
-                    <span className="ml-auto text-muted-foreground text-xs tabular-nums">
-                      {fmtTime(ev.created_at)}
-                    </span>
+                    <span className="ml-auto text-muted-foreground text-xs tabular-nums">{fmtTime(ev.created_at)}</span>
                   </div>
                 ))
               )}
@@ -1205,9 +1202,7 @@ function IssueDetailInner() {
               {versionPreview ? (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">
-                      {t("Version {version}", { version: versionPreview.version })}
-                    </Badge>
+                    <Badge variant="outline">{t("Version {version}", { version: versionPreview.version })}</Badge>
                     <Button
                       size="sm"
                       variant="outline"

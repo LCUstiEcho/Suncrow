@@ -30,66 +30,12 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
-import type {
-  FindingCase,
-  FindingCaseGlobalStats,
-  FindingCaseRelationKind,
-  FindingCaseSuggestion,
-  Severity,
-} from "@/lib/types";
+import type { FindingCase, FindingCaseGlobalStats, FindingCaseSuggestion, Severity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
+import { groupKindLabel, relationKindLabel, reportStatusLabel } from "./issue-labels";
 import { IssueMergeDialog } from "./issue-merge-dialog";
-
-export function relationKindLabel(kind: FindingCaseRelationKind | string): string {
-  switch (kind) {
-    case "fingerprint_duplicate":
-      return t("Fingerprint duplicate");
-    case "same_root_cause":
-      return t("Same root cause");
-    case "composite_escalation":
-      return t("Composite escalation");
-    case "related_manual":
-      return t("Manual relation");
-    case "legacy_manual":
-      return t("Legacy relation");
-    default:
-      return kind;
-  }
-}
-
-export function groupKindLabel(kind: string | undefined): string {
-  switch (kind) {
-    case "dedup":
-      return t("Fingerprint duplicate");
-    case "same_root_cause":
-      return t("Same root cause");
-    case "composite":
-      return t("Composite escalation");
-    case "mixed":
-      return t("Mixed relations");
-    case "legacy":
-      return t("Legacy merge");
-    default:
-      return kind || t("Unclassified");
-  }
-}
-
-export function reportStatusLabel(status: string | undefined): string {
-  switch (status) {
-    case "queued":
-      return t("Queued");
-    case "generating":
-      return t("Generating");
-    case "ready":
-      return t("Ready");
-    case "failed":
-      return t("Failed");
-    default:
-      return t("Not generated");
-  }
-}
 
 function severityBadge(severity: Severity | "" | undefined) {
   if (!severity) return <Badge variant="outline">{t("Unrated")}</Badge>;
@@ -156,11 +102,13 @@ export function IssuesView({ company }: { company?: string }) {
       .catch(() => undefined);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening another issue resets member pagination.
   React.useEffect(() => {
     setMemberPage(1);
     setMemberPageSize(5);
   }, [openParam]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters and pagination reset the batch selection.
   React.useEffect(() => {
     setSelectedIds([]);
   }, [state, severity, groupKind, reportState, sort, query, company, page, pageSize]);
@@ -170,6 +118,7 @@ export function IssuesView({ company }: { company?: string }) {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey is an explicit manual-refresh trigger.
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -279,7 +228,9 @@ export function IssuesView({ company }: { company?: string }) {
     setReconcileBusy(true);
     try {
       const res = await api.runFindingCaseReconcile();
-      toast.success(t("Reconciled {checked} issues, repaired {repaired}", { checked: res.checked, repaired: res.repaired }));
+      toast.success(
+        t("Reconciled {checked} issues, repaired {repaired}", { checked: res.checked, repaired: res.repaired }),
+      );
       refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -441,11 +392,7 @@ export function IssuesView({ company }: { company?: string }) {
             <SelectItem value="all">{t("Any report state")}</SelectItem>
             {ISSUE_REPORT_STATES.map((r) => (
               <SelectItem key={r} value={r}>
-                {r === "dirty"
-                  ? t("Outdated")
-                  : r === "pending"
-                    ? t("Generating")
-                    : reportStatusLabel(r)}
+                {r === "dirty" ? t("Outdated") : r === "pending" ? t("Generating") : reportStatusLabel(r)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -581,7 +528,8 @@ export function IssuesView({ company }: { company?: string }) {
                 </Button>
                 {suggestionChainSteps(s.chain).length > 0 && (
                   <div className="basis-full pl-0.5 text-[11px] text-muted-foreground">
-                    {t("Chain")}: {suggestionChainSteps(s.chain)
+                    {t("Chain")}:{" "}
+                    {suggestionChainSteps(s.chain)
                       .map((step) => `#${step.finding_id ?? "?"} ${step.vulnclass ?? step.role ?? ""}`.trim())
                       .join(" → ")}
                   </div>
@@ -671,7 +619,9 @@ export function IssuesView({ company }: { company?: string }) {
                             </Badge>
                           )}
                         <Badge
-                          variant={c.report_dirty ? "destructive" : c.report_status === "ready" ? "secondary" : "outline"}
+                          variant={
+                            c.report_dirty ? "destructive" : c.report_status === "ready" ? "secondary" : "outline"
+                          }
                         >
                           {c.report_dirty ? t("Outdated") : reportStatusLabel(c.report_status)}
                         </Badge>

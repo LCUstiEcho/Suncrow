@@ -48,38 +48,38 @@ type FindingCase struct {
 	Events        []FindingCaseEvent  `json:"events,omitempty"`
 	Reviews       []FindingCaseReview `json:"reviews,omitempty"`
 
-	RootCause              string                `json:"root_cause,omitempty"`
-	PrimaryFindingID       *int64                `json:"primary_finding_id,omitempty"`
-	GroupKind              string                `json:"group_kind,omitempty"`
-	RelationSummary        string                `json:"relation_summary,omitempty"`
-	SeverityMode           string                `json:"severity_mode,omitempty"`
-	SeverityConfirmedValue string                `json:"severity_confirmed_value,omitempty"`
-	SeverityConfirmedStale bool                  `json:"severity_confirmed_stale"`
-	SeverityRationale      string                `json:"severity_rationale,omitempty"`
-	SeverityConfirmedBy    string                `json:"severity_confirmed_by,omitempty"`
-	SeverityConfirmedAt    *time.Time            `json:"severity_confirmed_at,omitempty"`
-	ReportMode             string                `json:"report_mode,omitempty"`
-	ReportDirty            bool                  `json:"report_dirty"`
-	ReportStatus           string                `json:"report_status,omitempty"`
-	ReportSourceDigest     string                `json:"report_source_digest,omitempty"`
-	ReportGeneratedAt      *time.Time            `json:"report_generated_at,omitempty"`
-	ReportGeneratedBy      string                `json:"report_generated_by,omitempty"`
-	ReportLastError        string                `json:"report_last_error,omitempty"`
-	Version                int64                 `json:"version,omitempty"`
-	MemberCount            int                   `json:"member_count,omitempty"`
-	EffectiveMemberCount   int                   `json:"effective_member_count,omitempty"`
-	MatchedMemberCount     int                   `json:"matched_member_count,omitempty"`
-	MatchedObservationCount int                  `json:"matched_observation_count,omitempty"`
-	AssetCount             int                   `json:"asset_count,omitempty"`
-	TaskCount              int                   `json:"task_count,omitempty"`
-	SourceCount            int                   `json:"source_count,omitempty"`
-	CompanyID              *int64                `json:"company_id,omitempty"`
-	FirstSeenAt            *time.Time            `json:"first_seen_at,omitempty"`
-	LastSeenAt             *time.Time            `json:"last_seen_at,omitempty"`
-	SplitFromCaseID        *int64                `json:"split_from_case_id,omitempty"`
-	RestoredFromCaseID     *int64                `json:"restored_from_case_id,omitempty"`
-	Relations              []FindingCaseRelation `json:"relations,omitempty"`
-	Closure                *FindingCaseClosure   `json:"closure,omitempty"`
+	RootCause               string                `json:"root_cause,omitempty"`
+	PrimaryFindingID        *int64                `json:"primary_finding_id,omitempty"`
+	GroupKind               string                `json:"group_kind,omitempty"`
+	RelationSummary         string                `json:"relation_summary,omitempty"`
+	SeverityMode            string                `json:"severity_mode,omitempty"`
+	SeverityConfirmedValue  string                `json:"severity_confirmed_value,omitempty"`
+	SeverityConfirmedStale  bool                  `json:"severity_confirmed_stale"`
+	SeverityRationale       string                `json:"severity_rationale,omitempty"`
+	SeverityConfirmedBy     string                `json:"severity_confirmed_by,omitempty"`
+	SeverityConfirmedAt     *time.Time            `json:"severity_confirmed_at,omitempty"`
+	ReportMode              string                `json:"report_mode,omitempty"`
+	ReportDirty             bool                  `json:"report_dirty"`
+	ReportStatus            string                `json:"report_status,omitempty"`
+	ReportSourceDigest      string                `json:"report_source_digest,omitempty"`
+	ReportGeneratedAt       *time.Time            `json:"report_generated_at,omitempty"`
+	ReportGeneratedBy       string                `json:"report_generated_by,omitempty"`
+	ReportLastError         string                `json:"report_last_error,omitempty"`
+	Version                 int64                 `json:"version,omitempty"`
+	MemberCount             int                   `json:"member_count,omitempty"`
+	EffectiveMemberCount    int                   `json:"effective_member_count,omitempty"`
+	MatchedMemberCount      int                   `json:"matched_member_count,omitempty"`
+	MatchedObservationCount int                   `json:"matched_observation_count,omitempty"`
+	AssetCount              int                   `json:"asset_count,omitempty"`
+	TaskCount               int                   `json:"task_count,omitempty"`
+	SourceCount             int                   `json:"source_count,omitempty"`
+	CompanyID               *int64                `json:"company_id,omitempty"`
+	FirstSeenAt             *time.Time            `json:"first_seen_at,omitempty"`
+	LastSeenAt              *time.Time            `json:"last_seen_at,omitempty"`
+	SplitFromCaseID         *int64                `json:"split_from_case_id,omitempty"`
+	RestoredFromCaseID      *int64                `json:"restored_from_case_id,omitempty"`
+	Relations               []FindingCaseRelation `json:"relations,omitempty"`
+	Closure                 *FindingCaseClosure   `json:"closure,omitempty"`
 }
 
 type FindingCaseMember struct {
@@ -533,4 +533,3 @@ func (d *DB) FindingCaseTaskID(caseID int64) (int64, error) {
 	}
 	return taskID.Int64, nil
 }
-
