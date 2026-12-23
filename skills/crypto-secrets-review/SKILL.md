@@ -56,6 +56,8 @@ description: >
 
 6. **密码敏捷性与治理**
    - 算法与密钥长度清单（是否含过时算法）、迁移计划；证书 / 密钥到期监控与告警。
+   - 密钥由 HSM / KMS / TPM 等硬件或托管服务保护时，按 [`references/hsm-key-hardware-review.md`](references/hsm-key-hardware-review.md)
+     增加密钥层级、职责分离与 m-of-n、备份恢复、轮换销毁、审计与失败语义的评审。
    - 是否登记在统一的密钥台账；是否定期评审；变更是否有记录。
    - 输出建议：集中密钥管理、最小权限与审计、自动化轮换、短期身份替代长期密钥、泄露响应演练、清理硬编码。
 
@@ -75,9 +77,24 @@ description: >
 - [ ] 算法 / 密钥长度清单与到期监控有结论。
 - [ ] 报告不含任何真实密钥值或凭据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_secret_hygiene.py`](scripts/check_secret_hygiene.py) 是本 skill 自带的只读、离线检查脚本：只扫描本地源码 / 配置文件中的疑似凭据与 `.env` 忽略状态，不验证凭据、不回显明文、不修改输入。
+
+```bash
+python skills/crypto-secrets-review/scripts/check_secret_hygiene.py --path ./repo
+python skills/crypto-secrets-review/scripts/check_secret_hygiene.py --path settings.py --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果，命中值一律脱敏。
+- 输出只是**启发式候选**（占位符与测试夹具可能仍需人工排除），确认后按密钥轮换流程处理；单元测试 `tests/test_check_secret_hygiene.py` 在仓库夹具上离线实跑通过，**未在真实仓库 / 真实凭据上实跑**。
+
 ## References
 
 - [`references/secrets-review-checklist.md`](references/secrets-review-checklist.md) — 密钥类型、存放、访问、轮换、泄露面与治理的逐项检查表及台账模板。
+- [`references/hsm-key-hardware-review.md`](references/hsm-key-hardware-review.md) — HSM / KMS / TPM 密钥硬件评审：
+  FIPS 140-3 认证级别、密钥层级与用途分离、职责分离与 m-of-n、备份恢复、轮换与销毁、审计、可用性与失败语义。
 
 外部参考（概念映射，以官方最新版本为准）：
 
@@ -88,6 +105,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_secret_hygiene.py` 自研离线只读脚本；单元测试 `tests/test_check_secret_hygiene.py` 在仓库夹具上实跑通过，**未在真实仓库实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

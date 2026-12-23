@@ -79,6 +79,19 @@ description: >
 - [ ] 每条发现区分配置确认与需测试验证的推断，并给出修复与复核方式。
 - [ ] 报告不含客户端密钥、证书私钥或个人数据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_idp_metadata.py`](scripts/check_idp_metadata.py) 是本 skill 自带的只读、离线检查脚本：解析本地 SAML metadata XML / OIDC discovery JSON / OAuth 客户端导出，不访问 IdP、不验证签名、不修改输入。
+
+```bash
+python skills/identity-sso-review/scripts/check_idp_metadata.py --input metadata.xml
+python skills/identity-sso-review/scripts/check_idp_metadata.py --input ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别结构。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合实际 IdP / SP 配置人工确认；单元测试 `tests/test_check_idp_metadata.py` 在仓库夹具上离线实跑通过，**未在真实 IdP 实跑**。
+
 ## References
 
 - [`references/sso-review-checklist.md`](references/sso-review-checklist.md) — 登录与 MFA 策略、OAuth 客户端、SAML、会话 / 预配 / 治理的逐项检查表与发现模板。
@@ -93,6 +106,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_idp_metadata.py` 自研离线只读脚本；单元测试 `tests/test_check_idp_metadata.py` 在仓库夹具上实跑通过，**未在真实 IdP 实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部标准只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

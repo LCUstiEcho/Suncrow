@@ -75,6 +75,19 @@ IoT 安全很少只在设备里：设备、配网、App、云、协议五处任�
 - [ ] 每条发现区分已确认与假设，并给出组件级修复建议。
 - [ ] 报告不含真实密钥、设备凭据、他人数据或可被用于攻击他人设备的 payload。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_iot_config.py`](scripts/check_iot_config.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的设备 / 车队列配置 JSON，不接触设备、不加入网络、不修改输入。
+
+```bash
+python skills/iot-device-review/scripts/check_iot_config.py --config iot.json
+python skills/iot-device-review/scripts/check_iot_config.py --config ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别配置字段。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输入结构见脚本 docstring；输出只是**启发式候选**，必须结合设备固件与云绑定实现人工确认；单元测试 `tests/test_check_iot_config.py` 在仓库夹具上离线实跑通过，**未在真实设备实跑**。
+
 ## References
 
 - [`references/iot-review-checklist.md`](references/iot-review-checklist.md) — 设备身份、配网、协议、云绑定、App、隐私与退役的逐项检查表与系统建模模板。
@@ -88,6 +101,7 @@ IoT 安全很少只在设备里：设备、配网、App、云、协议五处任�
 
 ## 维护信息
 
+- 可执行层：`scripts/check_iot_config.py` 自研离线只读脚本；单元测试 `tests/test_check_iot_config.py` 在仓库夹具上实跑通过，**未在真实设备实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

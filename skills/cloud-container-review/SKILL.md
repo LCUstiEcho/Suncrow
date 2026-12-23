@@ -73,6 +73,19 @@ description: >
 - [ ] 严重度依据已证明影响与前置条件；建议具体到字段、策略或准入规则。
 - [ ] 报告无 Secret 值、无云凭据、无未脱敏内部地址。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_k8s_workloads.py`](scripts/check_k8s_workloads.py) 是本 skill 自带的只读、离线检查脚本：解析本地 Kubernetes YAML / JSON 清单的 Pod spec，不连接集群、不 apply、不执行清单内容（需要 PyYAML）。
+
+```bash
+python skills/cloud-container-review/scripts/check_k8s_workloads.py --manifest deployment.yaml
+python skills/cloud-container-review/scripts/check_k8s_workloads.py --manifest ./k8s --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、YAML 解析失败或没有可识别的工作负载。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合准入控制器（PSA / OPA）、实际 Pod 与 RBAC 人工确认；单元测试 `tests/test_check_k8s_workloads.py` 在仓库夹具上离线实跑通过，**未在真实集群实跑**。
+
 ## References
 
 - [`references/container-review-checklist.md`](references/container-review-checklist.md) — 镜像、Pod 安全上下文、挂载、RBAC、工作负载身份、网络、准入与审计的逐项检查表。
@@ -86,6 +99,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_k8s_workloads.py` 自研离线只读脚本；单元测试 `tests/test_check_k8s_workloads.py` 在仓库夹具上实跑通过，**未在真实集群实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；Kubernetes 官方文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

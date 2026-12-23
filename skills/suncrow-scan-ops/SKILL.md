@@ -106,6 +106,19 @@ description: >
 - [ ] 失败恢复场景下，旧容器已恢复且服务可访问；把失败原因与修复动作写入报告。
 - [ ] 记录 Suncrow 提交 sha 与验证日期；主仓脚本或阈值变更后同步更新本 skill 的「维护信息」。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_deploy_config.py`](scripts/check_deploy_config.py) 是本 skill 自带的只读、离线预检脚本：扫描本地 `docker-compose*.yml` 与 `.env` 的部署默认值，不执行 `docker compose`、不连接主机、不修改文件（Compose 解析需要 PyYAML）。
+
+```bash
+python skills/suncrow-scan-ops/scripts/check_deploy_config.py --path docker-compose.yml --path .env
+python skills/suncrow-scan-ops/scripts/check_deploy_config.py --path ./deploy --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别 Compose / `.env`。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果；密钥值不会打印。
+- 输出只是**启发式候选**，必须结合部署拓扑、密钥管理与 operator 的实机核对人工确认；单元测试 `tests/test_check_deploy_config.py` 在仓库夹具上离线实跑通过，**未在真实部署主机实跑**。
+
 ## References
 
 - [`references/deploy-contract.md`](references/deploy-contract.md) — `deploy-kali.ps1` 的步骤、等待阈值、`.env` 键与失败恢复契约。
@@ -113,6 +126,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_deploy_config.py` 自研离线只读脚本；单元测试 `tests/test_check_deploy_config.py` 在仓库夹具上实跑通过，**未在真实部署主机实跑**；下列验证状态针对方法论本身。
 - 职责：Suncrow 专属运维（唯一保留 `suncrow-` 前缀的 skill：离开 Suncrow 不成立）。
 - 对照基准：Suncrow 主仓 commit `6a07e5a`（2026-12-22）的 `AGENTS.md` 与 `scripts/deploy-kali.ps1` 静态核对。
 - 验证状态：**尚未在 operator 的 Kali 主机上实跑**；首次真实部署后在此记录验证日期与结果，并相应修订正文。

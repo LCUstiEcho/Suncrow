@@ -53,12 +53,13 @@ description: >
    - 六个维度：访问控制（水平 / 垂直 / 上下文 / 租户）、会话与令牌、输入处理与浏览器端、上传与下载、业务逻辑边界、浏览器端逻辑与信息暴露。
    - 每个用例写：ID、目标、前置条件、无害测试输入、期望的安全行为、可观察信号、证据留存、优先级、是否需要额外授权。
    - 先做只读、低副作用、高信息量的用例；带状态变更或可能影响他人的用例（批量、并发、审批流）先取得用户确认。
+   - 多步状态 / 一次性动作 / 并发竞态类用例（`WEB-BL2`、`WEB-BL3`）的建模方法、可执行验证配方（curl 并发、playwright-cli 双击 / 双标签）与证据判定见 [`references/race-and-state-review.md`](references/race-and-state-review.md)。
 
 4. **执行：最小化证明、可复现**
    - 每个用例记录：时间、角色、端点 / 界面、请求方法与路径（脱敏）、输入摘要、响应状态与关键字段、服务端还是前端拦截、是否可重复。
    - 「越权成立」必须有**可观察效果**：B 账号拿到了 A 的独占 canary 数据、完成了本不应允许的动作，或看到了仅管理员可见的字段。仅页面报错、按钮消失、前端提示「无权限」而服务端已返回数据时，以服务端实际返回为准。
    - 破坏性动作只做一次最小尝试，且只作用于测试对象；遇到真实用户数据立即停止，只记录对象 id 与打码证据，不扩大读取范围。
-   - 多步状态用例（审批流跳过、并发双花、批量操作）在隔离环境或专用测试对象上做，结束后清理自己创建的测试数据。
+   - 多步状态用例（审批流跳过、并发双花、批量操作）在隔离环境或专用测试对象上做，结束后清理自己创建的测试数据；并发 / 重放配方见 [`references/race-and-state-review.md`](references/race-and-state-review.md)。
 
 5. **判定、定级与报告**（口径与模板见 [`references/evidence-report.md`](references/evidence-report.md)）
    - 每条发现写：ID、标题、维度、状态（`已确认（证据: …）` / `假设（待验证）` / `UNVERIFIED`）、严重度、受影响角色与端点、根因（服务端缺什么校验）、前置条件、复现步骤（无害化）、证据引用、实际影响、修复建议、回归用例。
@@ -88,10 +89,24 @@ description: >
 - [ ] 报告与附录不含未脱敏的 cookie / token / 个人数据；测试中创建的对象已清理。
 - [ ] 记录了评审日期、被测版本 / commit 与浏览器 / 工具版本（若可知）。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_authz_matrix.py`](scripts/check_authz_matrix.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的端点 / 授权清单 JSON，不发送请求、不调用目标 API、不修改输入。
+
+```bash
+python skills/web-authz-review/scripts/check_authz_matrix.py --inventory endpoints.json
+python skills/web-authz-review/scripts/check_authz_matrix.py --inventory endpoints.json --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合真实路由与对象归属语义人工确认；单元测试 `tests/test_check_authz_matrix.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/test-matrix.md`](references/test-matrix.md) — 六个维度的授权评测检查表：目标、无害测试思路、期望的安全行为、可观察信号 / 证据。
 - [`references/evidence-report.md`](references/evidence-report.md) — 权限矩阵模板、证据分级、Web 场景定级口径、发现与复测模板。
+- [`references/race-and-state-review.md`](references/race-and-state-review.md) — 状态机建模、竞态类别（`RACE-ST1…ST10`）、无害并发验证配方（curl / playwright-cli）、证据判定、定级与根因修复。
 
 外部框架（只做映射参考，以最新版本为准，不编造条目编号）：
 
@@ -102,6 +117,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_authz_matrix.py` 自研离线只读脚本；单元测试 `tests/test_check_authz_matrix.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
-- 验证状态：方法论与测试矩阵为自研，**未做实验验证**，也无上游文本复制；外部框架只作映射参考并链接官方页面。
+- 验证状态：方法论与测试矩阵为自研，**未做实验验证**，也无上游文本复制；`references/race-and-state-review.md` 的并发 / 状态机配方为示例命令，未在本仓环境实跑；外部框架只作映射参考并链接官方页面。
 - 上游来源：选题方向参考 A / B / C（仅思路，reference only, no text copied）；正文与 references 均为自有措辞。

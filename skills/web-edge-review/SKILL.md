@@ -132,6 +132,19 @@ description: >
 - [ ] 修复建议覆盖协议、规范化、缓存、代理信任与回归用例；报告不含未脱敏凭据或可复用投毒内容。
 - [ ] 记录了评审日期、被测版本 / commit、代理 / CDN 与工具版本（若可知）。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_edge_config.py`](scripts/check_edge_config.py) 是本 skill 自带的只读、离线检查脚本：只解析本地 nginx / Traefik / Varnish 风格配置文件，不发送请求、不清缓存、不修改输入。
+
+```bash
+python skills/web-edge-review/scripts/check_edge_config.py --config nginx.conf
+python skills/web-edge-review/scripts/check_edge_config.py --config ./edge --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合真实代理拓扑与缓存行为人工确认；单元测试 `tests/test_check_edge_config.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/edge-protocol-checklist.md`](references/edge-protocol-checklist.md) — 请求分帧、路径 / 主机规范化、HPP、
@@ -152,6 +165,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_edge_config.py` 自研离线只读脚本；单元测试 `tests/test_check_edge_config.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作映射参考并链接官方页面。
 - 上游来源：选题方向参考 B `exploiting-http-request-smuggling`、`performing-http-parameter-pollution-attack`、

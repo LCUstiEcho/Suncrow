@@ -72,6 +72,19 @@ description: >
 - [ ] 严重度依据可证明的可达性与数据敏感度；修复建议具体到配置开关 / 策略语句。
 - [ ] 报告无真实对象键、签名 URL、访问密钥或业务数据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_storage_config.py`](scripts/check_storage_config.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的存储配置 / 策略 JSON，不调用云 API、不解析桶名、不修改输入。
+
+```bash
+python skills/cloud-storage-review/scripts/check_storage_config.py --config export.json
+python skills/cloud-storage-review/scripts/check_storage_config.py --config ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合部署后的实际配置（Public Access Block、资源策略、组织策略）人工确认；单元测试 `tests/test_check_storage_config.py` 在仓库夹具上离线实跑通过，**未在真实云账号实跑**。
+
 ## References
 
 - [`references/storage-review-checklist.md`](references/storage-review-checklist.md) — 公共访问、策略与 ACL、加密、韧性、审计与共享链接的逐项检查表。
@@ -85,6 +98,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_storage_config.py` 自研离线只读脚本；单元测试 `tests/test_check_storage_config.py` 在仓库夹具上实跑通过，**未在真实云账号实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；云厂商文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

@@ -44,6 +44,7 @@ description: >
    - 证书链完整、受信 CA、主机名匹配（SAN 覆盖所有别名，含通配符范围）。
    - 签名算法（SHA-1 已淘汰）、密钥类型与长度（RSA / ECDSA / Ed25519）、有效期与续期方式。
    - 证书透明度（CT）记录（若适用）、吊销状态检查方式（OCSP / CRL / OCSP Stapling）与失败时的行为。
+   - 客户关注后量子迁移时，按 [`references/pq-migration-review.md`](references/pq-migration-review.md) 增加密码资产盘点与就绪度检查。
 
 4. **传输加固与浏览器侧**
    - HTTP → HTTPS 重定向、HSTS（含 `includeSubDomains`、`preload` 的副作用）、安全 cookie 的 `Secure` 属性。
@@ -74,9 +75,24 @@ description: >
 - [ ] 证书到期监控、自动续期、私钥存放与轮换流程有结论。
 - [ ] 每条发现写清端点与修复项；未确认项标明；报告无私钥。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_tls_config.py`](scripts/check_tls_config.py) 是本 skill 自带的只读、离线检查脚本：逐行扫描本地 nginx / Caddy / Go / Java / Python 配置与源码片段，不建立 TLS 连接、不修改输入。
+
+```bash
+python skills/crypto-tls-review/scripts/check_tls_config.py --config nginx.conf
+python skills/crypto-tls-review/scripts/check_tls_config.py --config ./configs --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合运行中的配置 / 握手结果人工确认；单元测试 `tests/test_check_tls_config.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/tls-review-checklist.md`](references/tls-review-checklist.md) — 协议套件、证书链、传输加固、客户端校验、运维轮换的逐项检查表与记录模板。
+- [`references/pq-migration-review.md`](references/pq-migration-review.md) — 后量子迁移就绪度：密码资产盘点、TLS 组 / 证书 / 代码签名 /
+  固件信任根 / KMS 能力、密码敏捷性、无害核对与迁移路线（标准与时间线以官方最新版为准）。
 
 外部参考（概念映射，以官方最新版本为准）：
 
@@ -88,6 +104,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_tls_config.py` 自研离线只读脚本；单元测试 `tests/test_check_tls_config.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

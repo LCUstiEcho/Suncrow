@@ -103,6 +103,19 @@ MTA-STS / TLS-RPT 等记录，核对对齐、子域覆盖与发信源一致性�
 - [ ] 优先级结合了业务阶段与已知第三方发信；修复建议分阶段且可验证。
 - [ ] 报告不含个人邮箱、内部拓扑或未脱敏样本邮件头；记录了复核方式。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_email_dns.py`](scripts/check_email_dns.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的 SPF / DKIM / DMARC JSON，不发送 DNS 查询、不修改记录。
+
+```bash
+python skills/email-auth-review/scripts/check_email_dns.py --records dns-export.json
+python skills/email-auth-review/scripts/check_email_dns.py --records ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别结构。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输入结构见脚本 docstring；输出只是**启发式候选**，必须结合 DNS 实际应答与邮件流人工确认；单元测试 `tests/test_check_email_dns.py` 在仓库夹具上离线实跑通过，**未对真实域名实跑**。
+
 ## References
 
 - [`references/email-auth-checklist.md`](references/email-auth-checklist.md) — SPF / DKIM / DMARC 记录字段、对齐、
@@ -120,6 +133,7 @@ MTA-STS / TLS-RPT 等记录，核对对齐、子域覆盖与发信源一致性�
 
 ## 维护信息
 
+- 可执行层：`scripts/check_email_dns.py` 自研离线只读脚本；单元测试 `tests/test_check_email_dns.py` 在仓库夹具上实跑通过，**未对真实域名实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**；外部 RFC 只作概念映射并链接官方页面，未复制原文。
 - 上游来源：选题方向参考 B `implementing-dmarc-dkim-spf-email-security`、`performing-dmarc-policy-enforcement-rollout`

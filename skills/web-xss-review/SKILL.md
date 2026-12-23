@@ -63,7 +63,8 @@ description: >
 3. **选用例、写测试矩阵**
    - 先做只读、无存储、低噪声的用例（反射型查询参数、错误页、搜索高亮）；
    - 再做存储型（自建测试记录 → 列表 / 详情 / 导出 / 管理端 / 邮件通知）；
-   - 最后做 DOM 型（前端 JS 把 source 写入危险 sink）与 CSP / sanitizer 配置核查。
+   - 最后做 DOM 型（前端 JS 把 source 写入危险 sink）与 CSP / sanitizer 配置核查；CSP 逐指令与 WAF 覆盖的深度评审见
+     [`references/csp-and-waf-review.md`](references/csp-and-waf-review.md)。
    - 每个用例写：ID、类型（反射 / 存储 / DOM）、渲染上下文、无害标记、期望的安全行为、可观察信号、证据留存、
      是否需要浏览器、是否需要额外授权。
 
@@ -113,10 +114,25 @@ description: >
 - [ ] 报告不含未脱敏的 cookie / token / 个人数据或可直接复用的完整 payload；测试数据已清理。
 - [ ] 记录了评审日期、被测版本 / commit、浏览器与工具版本（若可知）。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_xss_sinks.py`](scripts/check_xss_sinks.py) 是本 skill 自带的只读、离线检查脚本：只扫描本地源码 / 模板 / 配置中的 DOM sink 与 CSP 指令，不渲染页面、不执行浏览器代码、不修改输入。
+
+```bash
+python skills/web-xss-review/scripts/check_xss_sinks.py --path ./src
+python skills/web-xss-review/scripts/check_xss_sinks.py --path index.html --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合渲染上下文、净化器与框架转义实际行为人工确认；单元测试 `tests/test_check_xss_sinks.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/xss-checklist.md`](references/xss-checklist.md) — 按渲染上下文与类型的检查表：无害标记、期望行为、可观察信号；
   另含 DOM source / sink 清单、CSP 与净化器检查项、框架对照与误报陷阱。
+- [`references/csp-and-waf-review.md`](references/csp-and-waf-review.md) — CSP 逐指令与信任来源审查（nonce / hash / `strict-dynamic`、
+  Trusted Types）、WAF 覆盖与“假覆盖”信号、无害自查步骤、证据与修复。
 
 外部文档（只作概念映射，以官方最新版本为准）：
 
@@ -127,6 +143,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_xss_sinks.py` 自研离线只读脚本；单元测试 `tests/test_check_xss_sinks.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作映射参考并链接官方页面。
 - 上游来源：选题方向参考 A / B / C（仅思路，reference only, no text copied）；正文与 references 均为自有措辞。

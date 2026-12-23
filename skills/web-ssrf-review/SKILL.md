@@ -129,6 +129,19 @@ description: >
 - [ ] 修复建议覆盖允许列表、解析后固定 IP、每跳重定向校验、网络层 egress、响应限制与回归用例。
 - [ ] 报告不含未脱敏凭据 / 个人数据，测试 listener 与测试数据已清理；记录了评审日期与实际版本（若可知）。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_url_allowlist.py`](scripts/check_url_allowlist.py) 是本 skill 自带的只读、离线检查脚本：只扫描本地源码 / 配置文本中的 fetch 调用与白名单写法，不发请求、不做 DNS 解析、不修改输入。
+
+```bash
+python skills/web-ssrf-review/scripts/check_url_allowlist.py --path ./src
+python skills/web-ssrf-review/scripts/check_url_allowlist.py --path fetcher.py --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合出站网络策略、解析后的 IP 校验等实际控制人工确认；单元测试 `tests/test_check_url_allowlist.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/ssrf-checklist.md`](references/ssrf-checklist.md) — URL 输入面、目标分类、scheme / IP / DNS / 重定向、
@@ -145,6 +158,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_url_allowlist.py` 自研离线只读脚本；单元测试 `tests/test_check_url_allowlist.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作映射参考并链接官方页面。
 - 上游来源：选题方向参考 B `exploiting-server-side-request-forgery`、`performing-blind-ssrf-exploitation`、

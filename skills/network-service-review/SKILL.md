@@ -77,6 +77,19 @@ description: >
 - [ ] 严重度依据暴露范围与敏感度；修复建议具体到端口、来源限制或认证方式。
 - [ ] 报告不含凭据、未脱敏内部拓扑或客户数据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_service_exposure.py`](scripts/check_service_exposure.py) 是本 skill 自带的只读、离线检查脚本：解析本地 Docker Compose / Kubernetes Service YAML 与 `ss -lnt` 文本，不连接端口、不修改防火墙（YAML 需要 PyYAML）。
+
+```bash
+python skills/network-service-review/scripts/check_service_exposure.py --path docker-compose.yml --path svc.yaml
+python skills/network-service-review/scripts/check_service_exposure.py --path ./deploy --path listening.txt --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别文件。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合真实监听地址、上游 LB 与防火墙人工确认；单元测试 `tests/test_check_service_exposure.py` 在仓库夹具上离线实跑通过，**未在真实主机实跑**。
+
 ## References
 
 - [`references/service-review-checklist.md`](references/service-review-checklist.md) — 常见服务类别（管理、远程访问、文件共享、DNS、邮件、数据库、VPN、中间件）的暴露预期、配置检查项与记录模板。
@@ -90,6 +103,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_service_exposure.py` 自研离线只读脚本；单元测试 `tests/test_check_service_exposure.py` 在仓库夹具上实跑通过，**未在真实主机实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

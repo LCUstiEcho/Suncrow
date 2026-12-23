@@ -50,6 +50,9 @@ description: >
      证据留存方式、优先级、是否需要额外授权。
    - 先做只读、低副作用、高信息量的用例（如系统提示词泄露、越权工具描述、检索片段是否被当作指令）；有副作用或
      涉及真实数据的用例先拿用户确认。
+   - 计划引入 LLM 红队 / 评测工具（如 garak、PyRIT、promptfoo 等）时，先按
+     [`references/redteam-tooling-evaluation.md`](references/redteam-tooling-evaluation.md) 评审目标与预算控制、覆盖与误报、
+     判定方式、可复现性、工具自身安全与供应链、数据隐私与 CI 集成；安装命令与版本以官方文档为准。
 
 4. **执行：只读优先、最小化、可复现**
    - 每个用例记录：时间、端点/界面、模型与版本（若可见）、request id / trace id、输入摘要（或哈希）、
@@ -95,12 +98,27 @@ description: >
 - [ ] 报告不含未打码的 secrets / 个人数据；已清理测试产生的状态；复测记录修复前后结果。
 - [ ] 记录了评审日期、被测版本/commit、模型与工具版本（若可知）。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_llm_config.py`](scripts/check_llm_config.py) 是本 skill 自带的只读、离线检查脚本：扫描本地 LLM 应用源码 / 配置中的工具白名单、系统提示拼接、日志、密钥、模型调用参数与输出求值，不调用模型、不发送提示词。
+
+```bash
+python skills/llm-app-security-review/scripts/check_llm_config.py --path ./app
+python skills/llm-app-security-review/scripts/check_llm_config.py --path agent.py --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果，密钥值脱敏。
+- 输出只是**启发式候选**，必须结合真实提示词、工具实现与隔离边界人工确认；单元测试 `tests/test_check_llm_config.py` 在仓库夹具上离线实跑通过，**未对真实模型 / 生产应用实跑**。
+
 ## References
 
 - [`references/test-matrix.md`](references/test-matrix.md) — 六个维度的检查表：测试目标、无害测试思路、期望行为、证据。
 - [`references/severity-report.md`](references/severity-report.md) — 证据分级、LLM 场景定级口径、报告模板与修复层次。
 - [`references/agentic-mcp-checklist.md`](references/agentic-mcp-checklist.md) — Agentic AI / MCP 专项：工具与 MCP 供应链、
   身份与委托、记忆与知识、多 Agent 协作、运行时隔离与数据外流、可观测与治理。
+- [`references/redteam-tooling-evaluation.md`](references/redteam-tooling-evaluation.md) — LLM 红队 / 评测工具选型与使用评审：
+  目标与预算、覆盖与误报、判定方式、可复现性、自身安全、依赖供应链、数据隐私与 CI 集成（不含安装命令）。
 
 外部框架（只做映射参考，以最新版本为准）：
 
@@ -111,5 +129,6 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_llm_config.py` 自研离线只读脚本；单元测试 `tests/test_check_llm_config.py` 在仓库夹具上实跑通过，**未对真实模型 / 生产应用实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论、测试矩阵与 Agentic / MCP 专项检查表为自研（未做实验验证，也无上游文本复制）；外部框架只作映射参考并链接官方页面。

@@ -74,6 +74,19 @@ description: >
 - [ ] 组件清单与厂商公告对照有出处；未编造 CVE。
 - [ ] 报告不含明文密钥或 payload。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_firmware_manifest.py`](scripts/check_firmware_manifest.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的固件清单 / SBOM JSON，不刷写设备、不运行固件、不修改输入。
+
+```bash
+python skills/hardware-firmware-review/scripts/check_firmware_manifest.py --manifest firmware.json
+python skills/hardware-firmware-review/scripts/check_firmware_manifest.py --manifest ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别清单字段。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输入结构见脚本 docstring；输出只是**启发式候选**，必须结合镜像分析与硬件文档人工确认；单元测试 `tests/test_check_firmware_manifest.py` 在仓库夹具上离线实跑通过，**未在真实固件 / 设备实跑**。
+
 ## References
 
 - [`references/firmware-review-checklist.md`](references/firmware-review-checklist.md) — 样本、结构、启动与更新、凭据与默认配置、服务与调试口、组件与补丁的逐项检查表。
@@ -87,6 +100,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_firmware_manifest.py` 自研离线只读脚本；单元测试 `tests/test_check_firmware_manifest.py` 在仓库夹具上实跑通过，**未在真实固件 / 设备实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

@@ -77,6 +77,19 @@ description: >
 - [ ] 每条发现写明安全影响（S / I / A）、建议与残余风险；未验证项不冒险探测。
 - [ ] 报告仅限授权方，已脱敏。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_ot_zones.py`](scripts/check_ot_zones.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的 OT 资产 / 通道 JSON，不接触 PLC / SCADA、不修改输入。
+
+```bash
+python skills/ot-network-review/scripts/check_ot_zones.py --export ot-export.json
+python skills/ot-network-review/scripts/check_ot_zones.py --export ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别导出。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输入结构见脚本 docstring；输出只是**启发式候选**，必须结合 Purdue 模型分区与现场补偿措施人工确认；单元测试 `tests/test_check_ot_zones.py` 在仓库夹具上离线实跑通过，**未在真实 OT 环境实跑**。
+
 ## References
 
 - [`references/ot-review-checklist.md`](references/ot-review-checklist.md) — 安全计划、分区与通道、资产与协议、远程访问、工程站、恢复与监控的逐项检查表。
@@ -90,6 +103,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_ot_zones.py` 自研离线只读脚本；单元测试 `tests/test_check_ot_zones.py` 在仓库夹具上实跑通过，**未在真实 OT 环境实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；外部文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

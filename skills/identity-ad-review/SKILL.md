@@ -79,6 +79,19 @@ description: >
 - [ ] 每条发现写明前提与证据，区分配置确认与多步推断。
 - [ ] 报告脱敏，不含口令哈希、票据或完整目录导出。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_ad_export.py`](scripts/check_ad_export.py) 是本 skill 自带的只读、离线检查脚本：只解析本地导出的 ACL / 特权组 / 委派 JSON，不连接 LDAP、不解析 SID、不修改目录。
+
+```bash
+python skills/identity-ad-review/scripts/check_ad_export.py --export ad-export.json
+python skills/identity-ad-review/scripts/check_ad_export.py --export ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 导出 schema 见脚本 docstring；输出只是**启发式候选**，必须结合 `tier0_objects` 与继承关系人工确认；单元测试 `tests/test_check_ad_export.py` 在仓库夹具上离线实跑通过，**未在真实域实跑**。
+
 ## References
 
 - [`references/ad-review-checklist.md`](references/ad-review-checklist.md) — 特权组、ACL、GPO、Kerberos 委派、AD CS、信任、认证卫生与混合身份的检查表与发现模板。
@@ -92,6 +105,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_ad_export.py` 自研离线只读脚本；单元测试 `tests/test_check_ad_export.py` 在仓库夹具上实跑通过，**未在真实域实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；Microsoft 文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

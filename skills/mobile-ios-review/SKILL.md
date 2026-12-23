@@ -78,6 +78,19 @@ description: >
 - [ ] 每条发现区分静态确认与运行时假设，并给出具体修复。
 - [ ] 报告无真实密钥、token 或用户数据；硬编码凭据已通知轮换。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_ios_plist.py`](scripts/check_ios_plist.py) 是本 skill 自带的只读、离线检查脚本：解析本地 Info.plist / `.entitlements`（XML、二进制 plist 或 JSON 导出），不打开 IPA、不连接设备、不修改输入。
+
+```bash
+python skills/mobile-ios-review/scripts/check_ios_plist.py --plist Info.plist --plist App.entitlements
+python skills/mobile-ios-review/scripts/check_ios_plist.py --plist ./decoded --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或不是 Info.plist / entitlements 结构。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合构建配置与 ATS 实际例外人工确认；单元测试 `tests/test_check_ios_plist.py` 在仓库夹具上离线实跑通过，**未在真实 IPA / 设备实跑**。
+
 ## References
 
 - [`references/ios-review-checklist.md`](references/ios-review-checklist.md) — plist / entitlements、深链、WKWebView、Keychain、本地认证、扩展与 SDK 的逐项检查表。
@@ -91,6 +104,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_ios_plist.py` 自研离线只读脚本；单元测试 `tests/test_check_ios_plist.py` 在仓库夹具上实跑通过，**未在真实 IPA / 设备实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；Apple 文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

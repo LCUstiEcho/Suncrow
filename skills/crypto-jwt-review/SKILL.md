@@ -76,6 +76,19 @@ description: >
 - [ ] 仅用自有测试账号做验证，并记录了每种测试的响应；未接触他人令牌。
 - [ ] 报告不含完整令牌、密钥或私钥材料。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_jwt_config.py`](scripts/check_jwt_config.py) 是本 skill 自带的只读、离线检查脚本：只扫描本地源码 / 配置中的 JWT 校验参数，不签发、不解码、不验证令牌。
+
+```bash
+python skills/crypto-jwt-review/scripts/check_jwt_config.py --path ./src
+python skills/crypto-jwt-review/scripts/check_jwt_config.py --path auth.py --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**，必须结合调用链与库的默认行为人工确认；单元测试 `tests/test_check_jwt_config.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
+
 ## References
 
 - [`references/jwt-review-checklist.md`](references/jwt-review-checklist.md) — 算法、密钥、声明、生命周期、存储与自有令牌验证的逐项检查表与发现模板。
@@ -89,6 +102,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_jwt_config.py` 自研离线只读脚本；单元测试 `tests/test_check_jwt_config.py` 在仓库夹具上实跑通过，**未在真实环境 / 真实目标实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与检查表为自研，**未做实验验证**，无上游文本复制；RFC 与 OWASP 文档只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）。

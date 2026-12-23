@@ -86,6 +86,19 @@ description: >
 - [ ] 结论是四档之一，并附带可执行的约束与复审触发条件。
 - [ ] 记录不含真实凭据、私有 token 或客户数据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/check_artifacts.py`](scripts/check_artifacts.py) 是本 skill 自带的只读、离线检查脚本：只扫描本地 Dockerfile / package.json / requirements*.txt，不拉取镜像、不运行包管理器、不修改输入。
+
+```bash
+python skills/supply-chain-intake-review/scripts/check_artifacts.py --path ./project
+python skills/supply-chain-intake-review/scripts/check_artifacts.py --path Dockerfile --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误、解析失败或没有可识别构建产物。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**（未固定版本在有 lockfile 时风险不同），必须结合 lockfile、来源与许可人工确认；单元测试 `tests/test_check_artifacts.py` 在仓库夹具上离线实跑通过，**未对真实上游包实跑**。
+
 ## References
 
 - [`references/intake-checklist.md`](references/intake-checklist.md) — 按制品类型（包 / 镜像 / 模型 / 数据集 / CI 与扩展）的检查项、证据来源与 `UNVERIFIED` 写法。
@@ -101,6 +114,7 @@ description: >
 
 ## 维护信息
 
+- 可执行层：`scripts/check_artifacts.py` 自研离线只读脚本；单元测试 `tests/test_check_artifacts.py` 在仓库夹具上实跑通过，**未对真实上游包实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（与 Suncrow 无关）；任何 agent、任何环境均可使用。
 - 验证状态：方法论与清单为自研，**未做实验验证**，也无上游文本复制；外部项目只作概念映射并链接官方页面。
 - 上游来源：选题方向参考 A / B（仅思路，reference only, no text copied）；正文与 references 均为自有措辞。

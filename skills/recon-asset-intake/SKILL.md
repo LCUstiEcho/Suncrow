@@ -72,13 +72,28 @@ description: >
 - [ ] 没有未经确认的写操作；若执行了写入，已回读核对并记录差异。
 - [ ] 输出不含真实凭据或未脱敏客户数据。
 
+## 可执行检查（离线脚本）
+
+[`scripts/normalize_assets.py`](scripts/normalize_assets.py) 是本 skill 自带的只读、离线脚本：只读取**本地**资产清单（每行一个 URL / 域名 / 通配符 / IP / CIDR），做归一化、去重与授权范围核对，并标记 URL 中的凭据；不执行扫描、不查询 Suncrow、不访问网络、不修改输入。
+
+```bash
+python skills/recon-asset-intake/scripts/normalize_assets.py --input assets.txt --scope scope.txt
+python skills/recon-asset-intake/scripts/normalize_assets.py --input ./exports --scope scope.txt --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果；`--scope` 指定授权范围文件（每行一个域名、`*.domain`、CIDR 或 URL host）。
+- 输出只是**启发式候选**（`REC-OUT-OF-SCOPE` 需要人工确认授权边界，`REC-CREDENTIALS` 会剥离凭据并标记），落库前仍须走第 4–5 步的人工确认；单元测试 `tests/test_normalize_assets.py` 在仓库夹具上离线实跑通过，**未在真实资产 / 真实 Suncrow 实跑**。
+
 ## References
 
 - [`references/normalization-and-intake.md`](references/normalization-and-intake.md) — 字段映射、去重键、边界过滤、结论分类与 intake 表模板。
 - [`references/suncrow-asset-intake.md`](references/suncrow-asset-intake.md) — 「Suncrow 模式」：只读资产 MCP / REST 的参数、写入边界与基线 commit。
+- [`references/verification-and-remediation.md`](references/verification-and-remediation.md) — 离线脚本的规则表、候选复核方式与回归步骤。
 
 ## 维护信息
 
+- 可执行层：`scripts/normalize_assets.py` 自研离线只读脚本；单元测试 `tests/test_normalize_assets.py` 在仓库夹具上实跑通过，**未在真实资产 / 真实环境实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道（Suncrow 优先的数据源）；没有 Suncrow 时输出同样格式的 intake 表交给操作员手工导入。
 - Suncrow 基线：主仓 commit `ad52a438`（2026-12-22）静态核对 `server/mcp_server.go`、`server/assets.go`、`server/asset_families.go`；**未实跑验证**。
 - 来源：自研；选题方向参考 A / B 上游（仅思路，reference only, no text copied）。

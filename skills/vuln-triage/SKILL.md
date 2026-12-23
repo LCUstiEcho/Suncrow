@@ -80,13 +80,28 @@ description: >
 - [ ] 已提示 state 变更对目标证明/通知的影响；已把下一步交给 `pentest-report`。
 - [ ] 记录 Suncrow commit（`6a07e5a` 或当前主仓 HEAD）与验证日期。
 
+## 可执行检查（离线脚本）
+
+[`scripts/triage_findings.py`](scripts/triage_findings.py) 是本 skill 自带的只读、离线检查脚本：只读取**本地导出的** findings JSON / JSONL，做字段完整性、去重、证据缺失与 CVSS 一致性核对；不连接 Suncrow、不修改任何 finding 的 `status` / `severity`、不访问网络。
+
+```bash
+python skills/vuln-triage/scripts/triage_findings.py --findings path/to/findings.json
+python skills/vuln-triage/scripts/triage_findings.py --findings ./exports --json --fail-on high
+```
+
+- 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读 / 不可解析。
+- `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输出只是**启发式候选**（例如 `TR-EVIDENCE-MISSING` 只表示「需要回查证据」，不等于自动降级或判为误报），必须回到研判流程人工确认；单元测试 `tests/test_triage_findings.py` 在仓库夹具上离线实跑通过，**未在真实队列 / 真实目标实跑**。
+
 ## References
 
 - [`references/suncrow-finding-model.md`](references/suncrow-finding-model.md) — Suncrow 模式的数据源：Finding DTO 字段、状态枚举、PoE/验证语义、MCP 工具与 REST 端点（含写接口）。
 - [`references/triage-rubric.md`](references/triage-rubric.md) — 证据判定矩阵、严重度分级标准、status / report_state 处置映射与常见错误。
+- [`references/verification-and-remediation.md`](references/verification-and-remediation.md) — 离线脚本的规则表、候选复核方式与修复回归步骤。
 
 ## 维护信息
 
+- 可执行层：`scripts/triage_findings.py` 自研离线只读脚本；单元测试 `tests/test_triage_findings.py` 在仓库夹具上实跑通过，**未在真实队列 / 真实环境实跑**；下列验证状态针对方法论本身。
 - 职责：通用轨道的漏洞研判；Suncrow 仅作为首选数据源（其字段/接口语义针对主仓 commit `6a07e5a`、2026-12-22 静态核对）。
 - 验证状态：通用研判规则为自研；Suncrow 字段与端点对照代码核对，**尚未在真实队列/已部署实例上实跑**。
 - 上游：无复制文本；方法论为自研，参考来源见仓库 `docs/UPSTREAM.md`。
