@@ -96,9 +96,13 @@ python skills/cloud-serverless-review/scripts/check_serverless_config.py --templ
 
 # 机器可读输出；在 CI 里只对 high 及以上失败
 python skills/cloud-serverless-review/scripts/check_serverless_config.py --template template.yaml --json --fail-on high
+
+# 打印全部规则 id、默认严重度与说明
+python skills/cloud-serverless-review/scripts/check_serverless_config.py --list-rules
 ```
 
 - 退出码：`0` 正常；`1` 存在达到 `--fail-on` 阈值的发现（默认 `none`，即不因此失败）；`2` 用法错误、文件解析失败或无法识别模板结构。
+- `--list-rules` 打印 `RULES` 注册表（规则 id、默认严重度、说明）；`SLS-ROUTE-NOAUTH` 在 HTTP API 路由为 `medium`、在未开 API key 的 REST Method 为 `low`。
 - 脚本输出**只是启发式候选**（规则见 [`references/verification-and-remediation.md`](references/verification-and-remediation.md) §2）：例如「Principal `*`」「AuthType `NONE`」「Action `*` + Resource `*`」「环境变量名像密钥且是字面量」。必须结合部署后的实际配置与业务语义确认，不能直接当结论。
 - 脚本覆盖不到的项（事件结构信任边界、日志脱敏、并发与重试语义、订阅循环等）按 [`references/serverless-review-checklist.md`](references/serverless-review-checklist.md) 人工评审。
 

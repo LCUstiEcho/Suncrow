@@ -15,6 +15,7 @@ Usage:
     python check_serverless_config.py --template path/to/template.yaml
     python check_serverless_config.py --template ./infra
     python check_serverless_config.py --template template.yaml --json --fail-on high
+    python check_serverless_config.py --list-rules
 
 Exit codes: 0 = ran and nothing reached ``--fail-on``; 1 = findings reached ``--fail-on``;
 2 = usage error, parse error, or a file that is not a recognised template shape.
@@ -35,6 +36,25 @@ from pathlib import Path
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
 SEVERITIES = ("high", "medium", "low", "info")
 FAIL_THRESHOLDS = {"none": None, "info": 3, "low": 2, "medium": 1, "high": 0}
+RULES = {
+    "SLS-IAM-ADMIN": ("high", "Allow statement grants Action=* on Resource=* (full administrative access)"),
+    "SLS-IAM-ACTION-WILDCARD": ("medium", "Allow statement uses wildcard actions without full admin"),
+    "SLS-IAM-RESOURCE-WILDCARD": ("low", "Allow statement uses Resource=* with specific actions"),
+    "SLS-IAM-MANAGED-ADMIN": ("high", "managed policy grants full administrative access"),
+    "SLS-IAM-MANAGED-POWERUSER": ("medium", "managed policy grants broad power-user access"),
+    "SLS-ENV-SECRET-LITERAL": ("medium", "secret-like environment variable holds a literal value"),
+    "SLS-RUNTIME-REVIEW": ("info", "runtime is on the legacy review list; confirm vendor support"),
+    "SLS-LAYER-UNPINNED": ("low", "Lambda layer ARN has no pinned version"),
+    "SLS-PUBLIC-PERMISSION": ("high", "Lambda permission allows Principal * without source constraints"),
+    "SLS-FUNCTION-URL-NONE": ("high", "Lambda Function URL declares AuthType NONE"),
+    "SLS-ROUTE-NOAUTH": (
+        "medium",
+        "API Gateway route/method declares AuthorizationType NONE (REST method without ApiKeyRequired is low)",
+    ),
+    "SLS-LOG-RETENTION": ("info", "log group has no RetentionInDays"),
+    "SLS-HTTP-NOAUTH": ("low", "Serverless Framework http event declares no authorizer"),
+    "SLS-FUNCTION-URL": ("info", "Serverless Framework function declares a Function URL; confirm AuthType"),
+}
 
 SECRET_NAME_RE = re.compile(
     r"(?i)(secret|token|passw(?:or)?d|passwd|pwd|api[_-]?key|access[_-]?key"
@@ -547,7 +567,12 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         help="exit 1 when at least one finding reaches this severity (default: none)",
     )
+    parser.add_argument("--list-rules", action="store_true", help="print rule ids, default severities and descriptions")
     args = parser.parse_args(argv)
+    if args.list_rules:
+        for rule, (severity, description) in RULES.items():
+            print(f"{rule:26} {severity:6} {description}")
+        return 0
     if not args.templates:
         parser.error("at least one --template is required")
 
