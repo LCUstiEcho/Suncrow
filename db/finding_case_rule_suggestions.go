@@ -13,10 +13,12 @@ import (
 const FindingCaseRuleAutoAcceptSettingKey = "finding_case_rule_auto_accept"
 
 type FindingCaseRuleRunResult struct {
-	Candidates   int `json:"candidates"`
-	Created      int `json:"created"`
-	AutoAccepted int `json:"auto_accepted"`
-	Expired      int `json:"expired"`
+	Candidates          int `json:"candidates"`
+	Created             int `json:"created"`
+	AutoAccepted        int `json:"auto_accepted"`
+	Expired             int `json:"expired"`
+	CompositeCandidates int `json:"composite_candidates"`
+	CompositeCreated    int `json:"composite_created"`
 }
 
 func (d *DB) FindingCaseRuleAutoAccept() (bool, error) {
@@ -97,9 +99,6 @@ LIMIT $1`, limit)
 	}
 	rows.Close()
 	res.Candidates = len(candidates)
-	if len(candidates) == 0 {
-		return res, nil
-	}
 
 	var maxIDBefore int64
 	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM finding_case_suggestions`).Scan(&maxIDBefore); err != nil {
@@ -173,7 +172,7 @@ LIMIT $1`, limit)
 			"vulnclass":    c.vulnclass,
 		}})
 		sg, err := d.CreateFindingCaseSuggestion("rule", SuggestionActionMerge, standalone[0], others, targetCaseID,
-			CaseRelationSameRootCause, rationale, 0.6, chain, "", "")
+			CaseRelationSameRootCause, rationale, 0.6, chain, "", "", CaseGroupSameRootCause, "")
 		if err != nil {
 			// Candidate became invalid between scan and insert (membership,
 			// block or company scope changed); skip it without aborting the pass.
@@ -198,6 +197,9 @@ decision_reason=$2 WHERE id=$1 AND state='pending'`, sg.ID, normalizeCaseText(er
 			}
 			res.AutoAccepted++
 		}
+	}
+	if err := d.runFindingCaseCompositeRulePass(res, maxIDBefore, limit); err != nil {
+		return nil, err
 	}
 	return res, nil
 }

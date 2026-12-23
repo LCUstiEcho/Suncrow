@@ -807,6 +807,39 @@ func (s *Server) recomputeFindingCase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 
+func (s *Server) getFindingCaseReconcile(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	last, err := s.m.pg.LastFindingCaseReconcile()
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	repairs, err := s.m.pg.ListFindingCaseReconcileRepairs(50)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"last": last, "repairs": repairs})
+}
+
+func (s *Server) runFindingCaseReconcile(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	limit := findingPaginationParam(r.URL.Query().Get("limit"), 200, 1000)
+	res, err := s.m.pg.ReconcileFindingCases(limit)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.reconcile_run", 0, 0, map[string]any{
+		"checked": res.Checked, "repaired": res.Repaired, "splits": res.Splits, "dissolved": res.Dissolved,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
 // ---------------------------------------------------------------------------
 // Suggestions (rule / AI proposals; never applied automatically when AI)
 // ---------------------------------------------------------------------------

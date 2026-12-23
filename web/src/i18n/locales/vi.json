@@ -6799,5 +6799,10 @@
   "Exports the current filtered issues with their summary report and member index.": "Xuất các vấn đề đã lọc kèm báo cáo tổng hợp và chỉ mục thành viên.",
   "Markdown": "Markdown",
   "Markdown (ZIP)": "Markdown (ZIP)",
-  "Primary count": "Số đếm chính"
+  "Primary count": "Số đếm chính",
+  "Suggested severity": "Mức độ đề xuất",
+  "Chain": "Chuỗi",
+  "Reconcile": "Đối soát",
+  "Reconcile issue caches and relations": "Đối soát bộ nhớ đệm và quan hệ của vấn đề",
+  "Reconciled {checked} issues, repaired {repaired}": "Đã đối soát {checked} vấn đề, sửa {repaired} vấn đề"
 }

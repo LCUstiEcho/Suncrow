@@ -105,6 +105,38 @@ func (s *Server) runFindingCaseReportLoop(ctx context.Context) {
 }
 
 const findingCaseRuleSuggestionInterval = 5 * time.Minute
+const findingCaseReconcileInterval = 30 * time.Minute
+
+// runFindingCaseReconcileLoop periodically audits active issues: cache drift,
+// report digest drift, dangling relations and invalid primary pointers are
+// repaired and recorded in the reconciliation log.
+func (s *Server) runFindingCaseReconcileLoop(ctx context.Context) {
+	ticker := time.NewTicker(findingCaseReconcileInterval)
+	defer ticker.Stop()
+	for {
+		s.runFindingCaseReconcilePass(200)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) runFindingCaseReconcilePass(limit int) {
+	if s.m == nil || s.m.pg == nil {
+		return
+	}
+	res, err := s.m.pg.ReconcileFindingCases(limit)
+	if err != nil {
+		log.Printf("[finding-case] reconcile: %v", err)
+		return
+	}
+	if res.Repaired > 0 || res.Splits > 0 || res.Dissolved > 0 {
+		log.Printf("[finding-case] reconcile: checked=%d repaired=%d cache_drift=%d digest_drift=%d splits=%d dissolved=%d invalid_primary=%d dangling=%d",
+			res.Checked, res.Repaired, res.CacheDrift, res.DigestDrift, res.Splits, res.Dissolved, res.InvalidPrimary, res.DanglingRelations)
+	}
+}
 
 // runFindingCaseRuleSuggestionLoop periodically scans deterministic merge
 // candidates and records rule suggestions. When the operator enabled
@@ -247,20 +279,20 @@ func (s *Server) buildFindingCaseReportPrompt(c *db.FindingCase, members []findi
 		}
 	}
 	type snapMember struct {
-		FindingID       int64  `json:"finding_id"`
-		Severity        string `json:"severity"`
-		Status          string `json:"status"`
-		Verification    string `json:"verification_status"`
-		DuplicateOf     int64  `json:"duplicate_of"`
-		ReportHash      string `json:"report_hash"`
+		FindingID    int64  `json:"finding_id"`
+		Severity     string `json:"severity"`
+		Status       string `json:"status"`
+		Verification string `json:"verification_status"`
+		DuplicateOf  int64  `json:"duplicate_of"`
+		ReportHash   string `json:"report_hash"`
 	}
 	snap := struct {
-		Members         []snapMember             `json:"members"`
-		Relations       []db.FindingCaseRelation `json:"relations"`
-		GroupKind       string                   `json:"group_kind"`
-		SeverityMode    string                   `json:"severity_mode"`
-		Severity        string                   `json:"severity"`
-		SeverityRationale string                 `json:"severity_rationale,omitempty"`
+		Members           []snapMember             `json:"members"`
+		Relations         []db.FindingCaseRelation `json:"relations"`
+		GroupKind         string                   `json:"group_kind"`
+		SeverityMode      string                   `json:"severity_mode"`
+		Severity          string                   `json:"severity"`
+		SeverityRationale string                   `json:"severity_rationale,omitempty"`
 	}{GroupKind: c.GroupKind, SeverityMode: c.SeverityMode, Severity: c.Severity, SeverityRationale: c.SeverityRationale, Relations: c.Relations}
 	for _, m := range members {
 		sum := sha256.Sum256([]byte(strings.TrimSpace(m.Report)))

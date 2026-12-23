@@ -6799,5 +6799,10 @@
   "Exports the current filtered issues with their summary report and member index.": "Geçerli filtreyle sorunları özet raporları ve üye diziniyle dışa aktarır.",
   "Markdown": "Markdown",
   "Markdown (ZIP)": "Markdown (ZIP)",
-  "Primary count": "Ana sayım"
+  "Primary count": "Ana sayım",
+  "Suggested severity": "Önerilen önem",
+  "Chain": "Zincir",
+  "Reconcile": "Mutabakat",
+  "Reconcile issue caches and relations": "Sorun önbelleklerini ve ilişkilerini mutabık kıl",
+  "Reconciled {checked} issues, repaired {repaired}": "{checked} sorun mutabık kılındı, {repaired} onarıldı"
 }

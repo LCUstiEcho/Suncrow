@@ -126,6 +126,8 @@ import type {
   FindingCaseDecision,
   FindingCaseGlobalList,
   FindingCaseGlobalStats,
+  FindingCaseReconcileRepair,
+  FindingCaseReconcileResult,
   FindingCaseReportVersion,
   FindingCaseReview,
   FindingCaseSuggestion,
@@ -2127,10 +2129,23 @@ export const api = {
   startFindingIssueExportJob: (opts: { format: "json" | "md-single" | "md-zip"; filters?: string }) =>
     post<ExportJob>("/export-jobs/finding-issues", { format: opts.format, filters: opts.filters ?? "" }),
   runFindingCaseRuleSuggestions: () =>
-    post<{ candidates: number; created: number; auto_accepted: number; expired: number }>(
+    post<{
+      candidates: number;
+      created: number;
+      auto_accepted: number;
+      expired: number;
+      composite_candidates: number;
+      composite_created: number;
+    }>(
       "/exploration/finding-cases/rule-suggestions/run",
       {},
     ),
+  getFindingCaseReconcile: () =>
+    get<{ last: FindingCaseReconcileResult | null; repairs: FindingCaseReconcileRepair[] }>(
+      "/exploration/finding-cases/reconcile",
+    ),
+  runFindingCaseReconcile: (limit = 200) =>
+    post<FindingCaseReconcileResult>(`/exploration/finding-cases/reconcile?limit=${limit}`, {}),
   getFindingCaseRuleSettings: () =>
     get<{ auto_accept: boolean }>("/exploration/finding-cases/rule-suggestions/settings"),
   setFindingCaseRuleSettings: (auto_accept: boolean) =>

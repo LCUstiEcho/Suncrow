@@ -15,10 +15,10 @@ import (
 
 const (
 	CaseRelationFingerprintDuplicate = "fingerprint_duplicate"
-	CaseRelationSameRootCause       = "same_root_cause"
-	CaseRelationComposite           = "composite_escalation"
-	CaseRelationRelatedManual       = "related_manual"
-	CaseRelationLegacyManual        = "legacy_manual"
+	CaseRelationSameRootCause        = "same_root_cause"
+	CaseRelationComposite            = "composite_escalation"
+	CaseRelationRelatedManual        = "related_manual"
+	CaseRelationLegacyManual         = "legacy_manual"
 
 	CaseSourceAutoFingerprint = "auto_fingerprint"
 	CaseSourceAutoSemantic    = "auto_semantic"
@@ -483,18 +483,18 @@ func syncFingerprintProjectionTx(tx *sql.Tx, caseID int64) (bool, error) {
 // ---------------------------------------------------------------------------
 
 type caseMemberState struct {
-	ID                     int64
-	TaskID                 int64
-	Severity               string
-	Status                 string
-	VerificationStatus     string
-	PoeLevel               int64
-	Report                 string
-	EvidenceVersion        int64
-	ReportEvidenceVersion  int64
-	DuplicateOf            int64
-	DedupBypass            bool
-	CreatedAt              time.Time
+	ID                    int64
+	TaskID                int64
+	Severity              string
+	Status                string
+	VerificationStatus    string
+	PoeLevel              int64
+	Report                string
+	EvidenceVersion       int64
+	ReportEvidenceVersion int64
+	DuplicateOf           int64
+	DedupBypass           bool
+	CreatedAt             time.Time
 }
 
 type findingCaseQuerier interface {
@@ -553,7 +553,7 @@ func aggregateCaseStatus(states []caseMemberState) string {
 	return "mixed"
 }
 
-func computeCaseDigest(states []caseMemberState, rels []FindingCaseRelation, groupKind, severityMode, severityRationale string) string {
+func computeCaseDigest(states []caseMemberState, rels []FindingCaseRelation, groupKind, severityMode, severityRationale, retestDigest string) string {
 	h := sha256.New()
 	for _, s := range states {
 		rh := sha256.Sum256([]byte(s.Report))
@@ -564,8 +564,40 @@ func computeCaseDigest(states []caseMemberState, rels []FindingCaseRelation, gro
 	for _, r := range rels {
 		fmt.Fprintf(h, "r:%d-%d|k:%s|d:%s|s:%s|q:%s\n", r.FindingA, r.FindingB, r.RelationKind, r.Direction, r.Source, r.Rationale)
 	}
-	fmt.Fprintf(h, "g:%s|sm:%s|sr:%s\n", groupKind, severityMode, severityRationale)
+	fmt.Fprintf(h, "g:%s|sm:%s|sr:%s|ret:%s\n", groupKind, severityMode, severityRationale, retestDigest)
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// loadCaseRetestDigestTx hashes every retest row of the current members so a
+// retest result change invalidates the parent report even when the findings
+// row itself is untouched.
+func loadCaseRetestDigestTx(q findingCaseQuerier, caseID int64) (string, error) {
+	rows, err := q.Query(`SELECT r.id, r.finding_id, COALESCE(r.status,''), COALESCE(r.verdict,''),
+       COALESCE(r.summary,''), COALESCE(r.evidence,''), COALESCE(r.error,''),
+       COALESCE(to_char(r.started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),''),
+       COALESCE(to_char(r.finished_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'')
+FROM finding_retests r JOIN finding_case_members m ON m.finding_id = r.finding_id
+WHERE m.case_id=$1 ORDER BY r.id`, caseID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var id, findingID int64
+		var status, verdict, summary, evidence, errText, startedAt, finishedAt string
+		if err := rows.Scan(&id, &findingID, &status, &verdict, &summary, &evidence, &errText, &startedAt, &finishedAt); err != nil {
+			return "", err
+		}
+		sh := sha256.Sum256([]byte(summary))
+		eh := sha256.Sum256([]byte(evidence))
+		fmt.Fprintf(h, "t:%d|f:%d|st:%s|v:%s|sm:%s|ev:%s|er:%s|sa:%s|fa:%s\n",
+			id, findingID, status, verdict, hex.EncodeToString(sh[:8]), hex.EncodeToString(eh[:8]), errText, startedAt, finishedAt)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func jsonString(v any) string {
@@ -674,7 +706,11 @@ WHERE m.case_id=$1`, caseID)
 		rows.Close()
 	}
 
-	digest := computeCaseDigest(states, rels, groupKind, severityMode, severityRationale)
+	retestDigest, err := loadCaseRetestDigestTx(tx, caseID)
+	if err != nil {
+		return err
+	}
+	digest := computeCaseDigest(states, rels, groupKind, severityMode, severityRationale, retestDigest)
 	dirty := reportSourceDigest == "" || reportSourceDigest != digest
 	taskCount := 0
 	tasks := map[int64]bool{}

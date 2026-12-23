@@ -668,12 +668,12 @@ func (d *DB) ListFindingCasesGlobal(state string, limit, offset int) ([]*Finding
 // FindingCaseGlobalStats summarizes issue counts. The legacy findings stats
 // endpoint keeps its observation-only meaning.
 type FindingCaseGlobalStats struct {
-	IssueCount            int            `json:"issue_count"`
-	GroupedIssueCount     int            `json:"grouped_issue_count"`
-	StandaloneIssueCount  int            `json:"standalone_issue_count"`
-	ObservationCount      int            `json:"observation_count"`
-	UniqueObservationCount int           `json:"unique_observation_count"`
-	BySeverity            map[string]int `json:"by_severity"`
+	IssueCount             int            `json:"issue_count"`
+	GroupedIssueCount      int            `json:"grouped_issue_count"`
+	StandaloneIssueCount   int            `json:"standalone_issue_count"`
+	ObservationCount       int            `json:"observation_count"`
+	UniqueObservationCount int            `json:"unique_observation_count"`
+	BySeverity             map[string]int `json:"by_severity"`
 }
 
 func (d *DB) FindingCaseGlobalStats() (*FindingCaseGlobalStats, error) {
@@ -1475,6 +1475,9 @@ FROM finding_cases WHERE id=$1`, caseID).Scan(&groupKind, &severityMode, &severi
 	if err != nil {
 		return "", err
 	}
-	return computeCaseDigest(states, rels, groupKind, severityMode, severityRationale), nil
+	retestDigest, err := loadCaseRetestDigestTx(d, caseID)
+	if err != nil {
+		return "", err
+	}
+	return computeCaseDigest(states, rels, groupKind, severityMode, severityRationale, retestDigest), nil
 }
-

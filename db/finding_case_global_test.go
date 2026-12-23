@@ -248,7 +248,7 @@ func TestGlobalFindingCaseSuggestionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sg, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionDetach, f1, nil, c.ID, "", "different sink", 0.9, nil, "", "")
+	sg, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionDetach, f1, nil, c.ID, "", "different sink", 0.9, nil, "", "", "", "")
 	if err != nil {
 		t.Fatalf("create detach suggestion: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestGlobalFindingCaseSuggestionLifecycle(t *testing.T) {
 	// A new merge suggestion accepted by a human creates a new case.
 	f3 := addCaseTestFinding(t, d, task.ID, "s3")
 	f4 := addCaseTestFinding(t, d, task.ID, "s4")
-	merge, err := d.CreateFindingCaseSuggestion("rule", SuggestionActionMerge, f3, []int64{f4}, 0, CaseRelationSameRootCause, "same handler", 0.8, nil, "", "")
+	merge, err := d.CreateFindingCaseSuggestion("rule", SuggestionActionMerge, f3, []int64{f4}, 0, CaseRelationSameRootCause, "same handler", 0.8, nil, "", "", CaseGroupSameRootCause, "")
 	if err != nil {
 		t.Fatalf("create merge suggestion: %v", err)
 	}

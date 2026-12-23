@@ -1,6 +1,6 @@
 # Finding 父子归并（问题聚合）设计
 
-状态：v0.9 已实施（Phase 1 + Phase 2 + Phase 3 主体；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n；本轮补齐规则同根因建议引擎与自动采纳开关、issue 口径异步导出、成员/观测命中计数、URL 深链与总览页 issue 卡片，详见 §8.3）
+状态：v1.0 已实施（Phase 1 + Phase 2 + Phase 3 全部；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n；同根因与组合提升规则建议、自动采纳开关、复测聚合进报告摘要、周期性对账任务、issue 口径异步导出、成员/观测命中计数、子项独立分页、URL 深链与总览页 issue 卡片，详见 §8.3）
 日期：2026-12-23
 范围：全局发现页 `/function/findings`、finding 详情页、finding case 能力，以及与任务 / 资产 / 风险 / 报告 / 导出的计数口径
 关联：[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-verification-workflow.zh-CN.md`](risk-verification-workflow.zh-CN.md)
@@ -546,7 +546,11 @@
 - issue 口径异步导出：`POST /api/export-jobs/finding-issues`（`format` 支持 `json` / `md-single` / `md-zip`，`filters` 复用列表查询串），导出父项当前汇总报告 + 成员索引 + 关系，JSON 带 `scope:"issue"`、`issue_count`、`observation_count`；导出历史页显示“漏洞问题报告”。
 - 列表与统计：按成员级筛选（`q` / `severity` / `company`）时返回 `matched_member_count`、`matched_observation_count`；任务侧 case 列表改为批量装载，去掉 N+1。
 - 前端：问题视图支持搜索/严重级别/归并类型/报告状态/排序、展开状态写入 `?open=<caseId>`、子项默认显示前 5 条并可“显示全部”、父项行展示 `Matched x of y` 与汇总报告快捷入口、拆分对话框、报告版本/语言切换；总览页新增 issue 口径统计卡（按企业过滤）。
-- 已知简化：展开子项采用“前 5 / 全部”而非独立分页；组合提升自动建议、复测聚合与独立对账任务仍属后续迭代。
+- 复测聚合：`finding_retests` 的写入触发器入重算队列；`retest_summary` 按状态/结论聚合；`computeCaseDigest` 新增全部复测行的摘要（id/finding_id/status/verdict/summary/evidence/error/started_at/finished_at），仅改复测结论或内容也会把父报告标脏并排队重生成。
+- 组合提升建议：`caseCompositeRole` 按“同一资产上 enabler（信息暴露/错误配置等）+ impact（注入/代码执行等）”确定性识别，最多 2 个不同类目的 enabler + 1 个 impact；建议 `relation_kind=composite_escalation`、`proposed_group_kind=composite`、`proposed_severity` 为派生上限提升一档（low→medium→high→critical，critical 不再提级），`chain` 记录“前置 → 影响”步骤。组合类**永不自动采纳**（即使开启规则自动采纳）；人工 accept 后才创建/加入问题并写入 `severity_mode=combined_confirmed`（不低于派生值，记录 rationale 与确认人）。AI 的 `suggest_finding_case_merge` 同样可携带 `proposed_severity`。
+- 对账任务：singleton 角色 `finding-case-reconcile` 每 30 分钟按游标轮转最多 200 个 active 问题，比对 `member_count/effective_member_count/severity/group_kind/status_summary/verification_summary/retest_summary/asset_count/task_count/company_id/primary_finding_id/report_source_digest` 与实时值，按既有自动拆分规则修复并记录到 `finding_case_reconcile_repairs`；最近一次结果写入设置 `finding_case_reconcile_last`。手动入口：`GET/POST /api/exploration/finding-cases/reconcile`，发现页问题视图工具栏提供“对账”按钮。
+- 子项独立分页：展开问题后的子项表使用独立分页（默认每页 5 条，可切 5/10/20），不再使用“前 5 / 全部”；建议卡片展示建议级别与组合链。
+- 迁移：`0170_finding_case_composite_reconcile.sql` 为 `finding_case_suggestions` 增加 `proposed_severity`，新增 `finding_case_reconcile_repairs` 与其 `trg_suncrow_data_version` 触发器。
 
 ## 9. 测试矩阵与验收
 

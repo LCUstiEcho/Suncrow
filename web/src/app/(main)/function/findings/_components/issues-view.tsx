@@ -94,6 +94,12 @@ function severityBadge(severity: Severity | "" | undefined) {
   return <StatusBadge domain="severity" value={severity} dot />;
 }
 
+type SuggestionChainStep = { finding_id?: number; role?: string; vulnclass?: string };
+
+function suggestionChainSteps(chain: unknown): SuggestionChainStep[] {
+  return Array.isArray(chain) ? (chain as SuggestionChainStep[]) : [];
+}
+
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const ISSUE_SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 const ISSUE_GROUP_KINDS = ["dedup", "same_root_cause", "composite", "mixed", "legacy"] as const;
@@ -125,7 +131,9 @@ export function IssuesView({ company }: { company?: string }) {
   const [decidingId, setDecidingId] = React.useState<number | null>(null);
   const [ruleAutoAccept, setRuleAutoAccept] = React.useState(false);
   const [ruleBusy, setRuleBusy] = React.useState(false);
-  const [showAllMembers, setShowAllMembers] = React.useState(false);
+  const [memberPage, setMemberPage] = React.useState(1);
+  const [memberPageSize, setMemberPageSize] = React.useState(5);
+  const [reconcileBusy, setReconcileBusy] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportFormat, setExportFormat] = React.useState<"json" | "md-single" | "md-zip">("json");
   const [exporting, setExporting] = React.useState(false);
@@ -138,7 +146,8 @@ export function IssuesView({ company }: { company?: string }) {
   }, []);
 
   React.useEffect(() => {
-    setShowAllMembers(false);
+    setMemberPage(1);
+    setMemberPageSize(5);
   }, [openParam]);
 
   React.useEffect(() => {
@@ -248,6 +257,19 @@ export function IssuesView({ company }: { company?: string }) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setRuleBusy(false);
+    }
+  };
+
+  const runReconcile = async () => {
+    setReconcileBusy(true);
+    try {
+      const res = await api.runFindingCaseReconcile();
+      toast.success(t("Reconciled {checked} issues, repaired {repaired}", { checked: res.checked, repaired: res.repaired }));
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReconcileBusy(false);
     }
   };
 
@@ -419,6 +441,15 @@ export function IssuesView({ company }: { company?: string }) {
           <Button size="sm" variant="outline" onClick={() => void runRuleScan()} disabled={ruleBusy}>
             {t("Scan now")}
           </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void runReconcile()}
+            disabled={reconcileBusy}
+            title={t("Reconcile issue caches and relations")}
+          >
+            {t("Reconcile")}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setExportOpen(true)}>
             {t("Export issues")}
           </Button>
@@ -445,6 +476,12 @@ export function IssuesView({ company }: { company?: string }) {
               <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs">
                 <Badge variant="outline">{s.action}</Badge>
                 <Badge variant="outline">{relationKindLabel(s.relation_kind)}</Badge>
+                {s.proposed_severity && (
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    {t("Suggested severity")}
+                    {severityBadge(s.proposed_severity as Severity)}
+                  </span>
+                )}
                 <span className="min-w-0 flex-1 truncate">
                   #{s.finding_id}
                   {s.other_finding_ids && s.other_finding_ids.length > 0
@@ -468,6 +505,13 @@ export function IssuesView({ company }: { company?: string }) {
                 >
                   {t("Reject suggestion")}
                 </Button>
+                {suggestionChainSteps(s.chain).length > 0 && (
+                  <div className="basis-full pl-0.5 text-[11px] text-muted-foreground">
+                    {t("Chain")}: {suggestionChainSteps(s.chain)
+                      .map((step) => `#${step.finding_id ?? "?"} ${step.vulnclass ?? step.role ?? ""}`.trim())
+                      .join(" → ")}
+                  </div>
+                )}
               </div>
             ))}
           </CardContent>
@@ -494,6 +538,14 @@ export function IssuesView({ company }: { company?: string }) {
               {items.map((c) => {
                 const open = expanded === c.id;
                 const detail = details[c.id];
+                const members = detail?.members ?? [];
+                const memberTotal = members.length;
+                const memberPages = Math.max(1, Math.ceil(memberTotal / memberPageSize));
+                const safeMemberPage = Math.min(memberPage, memberPages);
+                const pageMembers = members.slice(
+                  (safeMemberPage - 1) * memberPageSize,
+                  safeMemberPage * memberPageSize,
+                );
                 return (
                   <div key={c.id}>
                     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -566,7 +618,7 @@ export function IssuesView({ company }: { company?: string }) {
                           </div>
                         ) : (
                           <div className="flex flex-col gap-1.5">
-                            {(showAllMembers ? (detail.members ?? []) : (detail.members ?? []).slice(0, 5)).map((m) => (
+                            {pageMembers.map((m) => (
                               <div key={m.finding_id} className="flex flex-wrap items-center gap-2 text-xs">
                                 {severityBadge(m.severity)}
                                 <Link
@@ -590,16 +642,20 @@ export function IssuesView({ company }: { company?: string }) {
                                 ))}
                               </div>
                             )}
-                            {(detail.members?.length ?? 0) > 5 && (
-                              <button
-                                type="button"
-                                className="self-start text-primary text-xs hover:underline"
-                                onClick={() => setShowAllMembers((v) => !v)}
-                              >
-                                {showAllMembers
-                                  ? t("Show fewer members")
-                                  : t("Show all {count} members", { count: detail.members?.length ?? 0 })}
-                              </button>
+                            {memberTotal > 5 && (
+                              <div className="-mx-4">
+                                <TablePagination
+                                  page={safeMemberPage}
+                                  pageSize={memberPageSize}
+                                  total={memberTotal}
+                                  onPageChange={setMemberPage}
+                                  onPageSizeChange={(nextSize) => {
+                                    setMemberPageSize(nextSize);
+                                    setMemberPage(1);
+                                  }}
+                                  pageSizeOptions={[5, 10, 20]}
+                                />
+                              </div>
                             )}
                             <div className="pt-1">
                               <Button asChild size="sm" variant="link" className="h-auto px-0">

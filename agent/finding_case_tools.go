@@ -122,12 +122,13 @@ func (t *ToolSet) findingCaseSuggestMergeTool() actool.CoreTool {
 	return t.writeExpTool("suggest_finding_case_merge",
 		"Submit a pending suggestion that two or more related findings should become one issue (or join an existing issue via target_case_id). This only records a suggestion; it does NOT change membership, relation edges, severity or reports. A human must confirm it. Provide the primary finding first in finding_ids, a relation_kind and a rationale grounded in observed evidence.",
 		obj(map[string]any{
-			"finding_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "at least two finding ids; the first is the primary finding"},
-			"target_case_id":  idp("optional: existing active issue id to extend; omit to suggest a new issue"),
-			"relation_kind":   map[string]any{"type": "string", "enum": []string{"same_root_cause", "composite_escalation", "related_manual"}, "description": "kind of relation that justifies grouping (default same_root_cause)"},
-			"rationale":       str("required: evidence-grounded reason these findings belong together"),
-			"confidence":      map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "optional confidence 0..1"},
-			"chain":           map[string]any{"type": "array", "description": "optional composite chain JSON array of steps"},
+			"finding_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "at least two finding ids; the first is the primary finding"},
+			"target_case_id":    idp("optional: existing active issue id to extend; omit to suggest a new issue"),
+			"relation_kind":     map[string]any{"type": "string", "enum": []string{"same_root_cause", "composite_escalation", "related_manual"}, "description": "kind of relation that justifies grouping (default same_root_cause)"},
+			"rationale":         str("required: evidence-grounded reason these findings belong together"),
+			"confidence":        map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "optional confidence 0..1"},
+			"chain":             map[string]any{"type": "array", "description": "optional composite chain JSON array of steps"},
+			"proposed_severity": map[string]any{"type": "string", "enum": []string{"critical", "high", "medium", "low"}, "description": "optional: for composite_escalation, the severity the chain justifies (never lower than the highest member)"},
 		}, "finding_ids", "rationale"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			d, err := t.findingCaseReady()
@@ -141,6 +142,7 @@ func (t *ToolSet) findingCaseSuggestMergeTool() actool.CoreTool {
 				Rationale    string          `json:"rationale"`
 				Confidence   float64         `json:"confidence"`
 				Chain        json.RawMessage `json:"chain"`
+				ProposedSev  string          `json:"proposed_severity"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -155,8 +157,13 @@ func (t *ToolSet) findingCaseSuggestMergeTool() actool.CoreTool {
 			if len(a.Chain) > 0 {
 				chain = []byte(a.Chain)
 			}
+			groupKind := ""
+			if strings.EqualFold(strings.TrimSpace(a.RelationKind), db.CaseRelationComposite) {
+				groupKind = db.CaseGroupComposite
+			}
 			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionMerge, a.FindingIDs[0], a.FindingIDs[1:],
-				a.TargetCaseID, a.RelationKind, a.Rationale, a.Confidence, chain, "", findingCaseAgentSuggestionPromptVersion)
+				a.TargetCaseID, a.RelationKind, a.Rationale, a.Confidence, chain, "", findingCaseAgentSuggestionPromptVersion,
+				groupKind, a.ProposedSev)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -194,7 +201,7 @@ func (t *ToolSet) findingCaseSuggestDetachTool() actool.CoreTool {
 				return actool.Errorf("case_id, finding_id and rationale are required"), nil
 			}
 			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionDetach, a.FindingID, nil, a.CaseID,
-				"", a.Rationale, 0, nil, "", findingCaseAgentSuggestionPromptVersion)
+				"", a.Rationale, 0, nil, "", findingCaseAgentSuggestionPromptVersion, "", "")
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}

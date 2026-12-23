@@ -18,6 +18,7 @@ type FindingCaseSuggestion struct {
 	OtherFindingIDs   []int64         `json:"other_finding_ids"`
 	TargetCaseID      *int64          `json:"target_case_id,omitempty"`
 	ProposedGroupKind string          `json:"proposed_group_kind,omitempty"`
+	ProposedSeverity  string          `json:"proposed_severity,omitempty"`
 	RelationKind      string          `json:"relation_kind"`
 	Confidence        float64         `json:"confidence"`
 	Rationale         string          `json:"rationale"`
@@ -68,7 +69,7 @@ func scanFindingCaseSuggestion(row interface{ Scan(...any) error }) (*FindingCas
 	var target, result sql.NullInt64
 	var decidedAt sql.NullTime
 	var chainText, othersText string
-	err := row.Scan(&s.ID, &s.Action, &s.FindingID, &othersText, &target, &s.ProposedGroupKind,
+	err := row.Scan(&s.ID, &s.Action, &s.FindingID, &othersText, &target, &s.ProposedGroupKind, &s.ProposedSeverity,
 		&s.RelationKind, &s.Confidence, &s.Rationale, &chainText, &s.Source, &s.Model, &s.PromptVersion,
 		&s.InputDigest, &s.State, &s.DecidedBy, &decidedAt, &s.DecisionReason, &result, &s.CreatedAt)
 	if err != nil {
@@ -100,14 +101,14 @@ func scanFindingCaseSuggestion(row interface{ Scan(...any) error }) (*FindingCas
 	return s, nil
 }
 
-const findingCaseSuggestionCols = `id, action, finding_id, array_to_json(other_finding_ids)::text, target_case_id, proposed_group_kind,
+const findingCaseSuggestionCols = `id, action, finding_id, array_to_json(other_finding_ids)::text, target_case_id, proposed_group_kind, proposed_severity,
  relation_kind, confidence, rationale, chain::text, source, model, prompt_version, input_digest, state,
  decided_by, decided_at, decision_reason, result_case_id, created_at`
 
 // CreateFindingCaseSuggestion records a pending suggestion. Agent / triage
 // callers can only reach the suggestion table; they never mutate cases.
 func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64, otherIDs []int64, targetCaseID int64,
-	relationKind, rationale string, confidence float64, chain []byte, model, promptVersion string) (*FindingCaseSuggestion, error) {
+	relationKind, rationale string, confidence float64, chain []byte, model, promptVersion, proposedGroupKind, proposedSeverity string) (*FindingCaseSuggestion, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
 	source = strings.ToLower(strings.TrimSpace(source))
 	if action != SuggestionActionMerge && action != SuggestionActionDetach {
@@ -128,6 +129,8 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 			return nil, fmt.Errorf("%w: a detach suggestion requires target_case_id", ErrFindingCaseInvalid)
 		}
 		otherIDs = nil
+		proposedGroupKind = ""
+		proposedSeverity = ""
 	} else {
 		relationKind = strings.ToLower(strings.TrimSpace(relationKind))
 		if relationKind == "" {
@@ -144,6 +147,22 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 			return nil, fmt.Errorf("%w: a merge suggestion needs at least one other finding", ErrFindingCaseInvalid)
 		}
 		otherIDs = others
+		if relationKind == CaseRelationComposite && rationale == "" {
+			return nil, fmt.Errorf("%w: a composite escalation suggestion requires a rationale", ErrFindingCaseInvalid)
+		}
+		proposedGroupKind = strings.ToLower(strings.TrimSpace(proposedGroupKind))
+		switch proposedGroupKind {
+		case "", CaseGroupSameRootCause, CaseGroupComposite, CaseGroupMixed, CaseGroupDedup:
+		default:
+			return nil, fmt.Errorf("%w: unknown proposed_group_kind %q", ErrFindingCaseInvalid, proposedGroupKind)
+		}
+		if proposedGroupKind == "" && relationKind == CaseRelationComposite {
+			proposedGroupKind = CaseGroupComposite
+		}
+		proposedSeverity = strings.ToLower(strings.TrimSpace(proposedSeverity))
+		if proposedSeverity != "" && !ValidSeverity(proposedSeverity) {
+			return nil, fmt.Errorf("%w: proposed_severity must be critical, high, medium or low", ErrFindingCaseInvalid)
+		}
 	}
 	if len(chain) == 0 {
 		chain = []byte("[]")
@@ -223,9 +242,9 @@ ORDER BY id DESC LIMIT 1`, action, findingID, digest, target)
 	}
 	var id int64
 	err = tx.QueryRow(`INSERT INTO finding_case_suggestions
-(action, finding_id, other_finding_ids, target_case_id, relation_kind, confidence, rationale, chain, source, model, prompt_version, input_digest)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12) RETURNING id`,
-		action, findingID, otherIDs, target, relationKind, confidence, rationale, string(chain), source, model, promptVersion, digest).Scan(&id)
+(action, finding_id, other_finding_ids, target_case_id, relation_kind, confidence, rationale, chain, source, model, prompt_version, input_digest, proposed_group_kind, proposed_severity)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14) RETURNING id`,
+		action, findingID, otherIDs, target, relationKind, confidence, rationale, string(chain), source, model, promptVersion, digest, proposedGroupKind, proposedSeverity).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +321,7 @@ WHERE id=$1 AND state='pending'`, id, actor, reason)
 	}
 	var resultCaseID int64
 	var opErr error
+	var confirmNote string
 	switch s.Action {
 	case SuggestionActionDetach:
 		if s.TargetCaseID == nil {
@@ -326,6 +346,9 @@ WHERE id=$1 AND state='pending'`, id, actor, reason)
 		if c != nil {
 			resultCaseID = c.ID
 		}
+		if opErr == nil && c != nil && s.RelationKind == CaseRelationComposite {
+			confirmNote = d.confirmCompositeSuggestionSeverity(c, s, actor)
+		}
 	default:
 		opErr = fmt.Errorf("%w: unknown suggestion action %q", ErrFindingCaseInvalid, s.Action)
 	}
@@ -336,11 +359,36 @@ WHERE id=$1 AND state='pending'`, id, actor, normalizeCaseText(opErr.Error(), fi
 		}
 		return nil, opErr
 	}
+	decisionReason := normalizeCaseText(strings.TrimSpace(reason+confirmNote), findingCaseMaxNote)
 	_, err = d.Exec(`UPDATE finding_case_suggestions SET state='accepted', decided_by=$2, decided_at=now(),
-       decision_reason=$3, result_case_id=$4 WHERE id=$1 AND state='pending'`, id, actor, reason, resultCaseID)
+       decision_reason=$3, result_case_id=$4 WHERE id=$1 AND state='pending'`, id, actor, decisionReason, resultCaseID)
 	if err != nil {
 		return nil, err
 	}
 	row = d.QueryRow(`SELECT `+findingCaseSuggestionCols+` FROM finding_case_suggestions WHERE id=$1`, id)
 	return scanFindingCaseSuggestion(row)
+}
+
+// confirmCompositeSuggestionSeverity turns a human-accepted composite
+// escalation suggestion into a confirmed combined severity. It never lowers
+// the derived maximum; an invalid proposal falls back to the derived value.
+// The returned note is appended to the suggestion decision reason when the
+// confirmation could not be applied.
+func (d *DB) confirmCompositeSuggestionSeverity(c *FindingCase, s *FindingCaseSuggestion, actor string) string {
+	derived := strings.ToLower(strings.TrimSpace(c.Severity))
+	confirmSev := strings.ToLower(strings.TrimSpace(s.ProposedSeverity))
+	if !ValidSeverity(confirmSev) || (ValidSeverity(derived) && severityRank(confirmSev) < severityRank(derived)) {
+		confirmSev = derived
+	}
+	if !ValidSeverity(confirmSev) {
+		return ""
+	}
+	rationale := strings.TrimSpace(s.Rationale)
+	if rationale == "" {
+		rationale = fmt.Sprintf("composite escalation confirmed from suggestion #%d", s.ID)
+	}
+	if _, err := d.ConfirmFindingCaseSeverity(c.ID, confirmSev, rationale, actor); err != nil {
+		return "; severity confirmation skipped: " + err.Error()
+	}
+	return ""
 }

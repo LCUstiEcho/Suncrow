@@ -6799,5 +6799,10 @@
   "Exports the current filtered issues with their summary report and member index.": "按当前筛选导出问题及其汇总报告与成员索引。",
   "Markdown": "Markdown",
   "Markdown (ZIP)": "Markdown (ZIP)",
-  "Primary count": "主口径"
+  "Primary count": "主口径",
+  "Suggested severity": "建议级别",
+  "Chain": "组合链",
+  "Reconcile": "对账",
+  "Reconcile issue caches and relations": "对账问题缓存与关系",
+  "Reconciled {checked} issues, repaired {repaired}": "已对账 {checked} 个问题，修复 {repaired} 个"
 }

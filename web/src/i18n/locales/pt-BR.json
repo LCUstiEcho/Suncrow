@@ -6799,5 +6799,10 @@
   "Exports the current filtered issues with their summary report and member index.": "Exporta os problemas filtrados com o relatório resumido e o índice de membros.",
   "Markdown": "Markdown",
   "Markdown (ZIP)": "Markdown (ZIP)",
-  "Primary count": "Contagem principal"
+  "Primary count": "Contagem principal",
+  "Suggested severity": "Severidade sugerida",
+  "Chain": "Cadeia",
+  "Reconcile": "Reconciliar",
+  "Reconcile issue caches and relations": "Reconciliar caches e relações dos problemas",
+  "Reconciled {checked} issues, repaired {repaired}": "{checked} problemas reconciliados, {repaired} reparados"
 }

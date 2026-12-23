@@ -2212,9 +2212,11 @@ export interface FindingCaseSuggestion {
   other_finding_ids: number[];
   target_case_id?: number;
   proposed_group_kind?: string;
+  proposed_severity?: string;
   relation_kind: string;
   confidence: number;
   rationale: string;
+  chain?: unknown;
   source: "rule" | "ai";
   model?: string;
   prompt_version?: string;
@@ -2225,6 +2227,27 @@ export interface FindingCaseSuggestion {
   decision_reason?: string;
   result_case_id?: number;
   created_at: string;
+}
+
+export interface FindingCaseReconcileRepair {
+  id: number;
+  case_id: number;
+  kind: string;
+  detail?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface FindingCaseReconcileResult {
+  checked: number;
+  repaired: number;
+  cache_drift: number;
+  digest_drift: number;
+  splits: number;
+  dissolved: number;
+  invalid_primary: number;
+  dangling_relations: number;
+  started_at: string;
+  finished_at: string;
 }
 
 export interface FindingCaseReportVersion {

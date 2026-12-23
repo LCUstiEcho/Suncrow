@@ -148,7 +148,11 @@ FROM finding_cases WHERE id=$1`, caseID).Scan(&groupKind, &severityMode, &severi
 	if err != nil {
 		return "", err
 	}
-	return computeCaseDigest(states, rels, groupKind, severityMode, severityRationale), nil
+	retestDigest, err := loadCaseRetestDigestTx(tx, caseID)
+	if err != nil {
+		return "", err
+	}
+	return computeCaseDigest(states, rels, groupKind, severityMode, severityRationale, retestDigest), nil
 }
 
 // findProjectionTargetCaseTx resolves the active issue a fresh duplicate
