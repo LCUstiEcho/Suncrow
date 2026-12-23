@@ -330,7 +330,9 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
   );
 
   return (
-    <div className={embedded ? "flex min-h-0 flex-1 flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}>
+    <div
+      className={`@container/fp ${embedded ? "flex min-h-0 flex-1 flex-col gap-3" : "flex h-full min-h-0 flex-col gap-3"}`}
+    >
       <div
         className={
           embedded
@@ -535,12 +537,14 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                     <TableRow>
                       <TableHead className="w-16">{t("Enabled")}</TableHead>
                       <TableHead>{t("Name")}</TableHead>
-                      <TableHead className="w-32">{t("Field")}</TableHead>
-                      <TableHead className="w-28">{t("Match")}</TableHead>
+                      <TableHead className="hidden w-32 @min-[620px]/fp:table-cell">{t("Field")}</TableHead>
+                      <TableHead className="hidden w-28 @min-[620px]/fp:table-cell">{t("Match")}</TableHead>
                       <TableHead>{t("Pattern")}</TableHead>
-                      <TableHead>{t("Technology")}</TableHead>
-                      <TableHead className="w-40">{t("Source")}</TableHead>
-                      <TableHead className="w-20 text-right">{t("Priority")}</TableHead>
+                      <TableHead className="hidden @min-[900px]/fp:table-cell">{t("Technology")}</TableHead>
+                      <TableHead className="hidden w-40 @min-[900px]/fp:table-cell">{t("Source")}</TableHead>
+                      <TableHead className="hidden w-20 text-right @min-[900px]/fp:table-cell">
+                        {t("Priority")}
+                      </TableHead>
                       <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -553,17 +557,19 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                           </Badge>
                         </TableCell>
                         <TableCell className="font-medium">{rule.name}</TableCell>
-                        <TableCell className="font-mono text-xs">{rule.field}</TableCell>
-                        <TableCell className="text-xs">{rule.match_type}</TableCell>
+                        <TableCell className="hidden font-mono text-xs @min-[620px]/fp:table-cell">
+                          {rule.field}
+                        </TableCell>
+                        <TableCell className="hidden text-xs @min-[620px]/fp:table-cell">{rule.match_type}</TableCell>
                         <TableCell className="max-w-[260px] truncate font-mono text-xs" title={rule.pattern}>
                           {rule.pattern}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden @min-[900px]/fp:table-cell">
                           <Badge variant="outline" className="font-normal">
                             {rule.technology}
                           </Badge>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden @min-[900px]/fp:table-cell">
                           <div className="flex flex-col gap-0.5">
                             <Badge
                               variant={rule.source === "suncrow-builtin" ? "secondary" : "outline"}
@@ -577,7 +583,9 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">{rule.priority}</TableCell>
+                        <TableCell className="hidden text-right tabular-nums @min-[900px]/fp:table-cell">
+                          {rule.priority}
+                        </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
                             <Button variant="ghost" size="icon" className="size-7" onClick={() => openEdit(rule)}>
@@ -698,9 +706,9 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                       <TableHead>{t("Name")}</TableHead>
                       <TableHead className="w-44">{t("Technology")}</TableHead>
                       <TableHead className="w-40">{t("Category")}</TableHead>
-                      <TableHead className="w-52">{t("Company")}</TableHead>
-                      <TableHead className="w-64">{t("Conditions")}</TableHead>
-                      <TableHead className="w-48">{t("Source")}</TableHead>
+                      <TableHead className="hidden w-52 @min-[780px]/fp:table-cell">{t("Company")}</TableHead>
+                      <TableHead className="hidden w-64 @min-[1100px]/fp:table-cell">{t("Conditions")}</TableHead>
+                      <TableHead className="hidden w-48 @min-[1200px]/fp:table-cell">{t("Source")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -726,16 +734,16 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                             {rule.category || rule.parent_category || "—"}
                           </Badge>
                         </TableCell>
-                        <TableCell className="truncate text-xs" title={rule.company}>
+                        <TableCell className="hidden truncate text-xs @min-[780px]/fp:table-cell" title={rule.company}>
                           {rule.company || "—"}
                         </TableCell>
                         <TableCell
-                          className="truncate text-muted-foreground text-xs"
+                          className="hidden truncate text-muted-foreground text-xs @min-[1100px]/fp:table-cell"
                           title={rule.summary ? localizeSummary(rule.summary) : undefined}
                         >
                           {rule.summary ? localizeSummary(rule.summary) : "—"}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden @min-[1200px]/fp:table-cell">
                           <div className="flex flex-col gap-0.5" title={`${rule.source} · ${rule.license}`}>
                             <span className="font-medium text-xs">{rule.source}</span>
                             <span className="font-mono text-[10px] text-muted-foreground">{rule.package_version}</span>

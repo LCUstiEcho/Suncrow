@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { KeyRound, LogOut, Monitor, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -197,12 +198,10 @@ export default function ProfilePage() {
 
   return (
     <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-5">
-      <div>
-        <h1 className="font-semibold text-2xl tracking-tight">{t("Profile and security")}</h1>
-        <p className="mt-1 text-muted-foreground text-sm">
-          {t("Manage your profile, password and signed-in devices.")}
-        </p>
-      </div>
+      <PageHeader
+        title={t("Profile and security")}
+        description={t("Manage your profile, password and signed-in devices.")}
+      />
 
       {required && mustChangePassword && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">

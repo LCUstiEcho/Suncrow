@@ -271,7 +271,7 @@ export default function ScanContentPage() {
           <div className="flex min-h-0 min-w-0 flex-col gap-3">
             <ContentSourcesPanel onImported={load} />
 
-            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Card className="@container/content flex min-h-0 flex-1 flex-col overflow-hidden">
               <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-3.5">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>
@@ -319,12 +319,14 @@ export default function ScanContentPage() {
                     <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
                         <TableHead>{t("Name")}</TableHead>
-                        <TableHead className="w-36">{t("Kind")}</TableHead>
+                        <TableHead className="hidden w-36 @min-[520px]/content:table-cell">{t("Kind")}</TableHead>
                         <TableHead>{t("File")}</TableHead>
                         <TableHead className="w-24 text-right">{t("Size")}</TableHead>
-                        <TableHead className="w-40">{t("SHA-256")}</TableHead>
-                        <TableHead className="w-36">{t("Uploaded by")}</TableHead>
-                        <TableHead className="w-36">{t("Created")}</TableHead>
+                        <TableHead className="hidden w-40 @min-[640px]/content:table-cell">{t("SHA-256")}</TableHead>
+                        <TableHead className="hidden w-36 @min-[760px]/content:table-cell">
+                          {t("Uploaded by")}
+                        </TableHead>
+                        <TableHead className="hidden w-36 @min-[820px]/content:table-cell">{t("Created")}</TableHead>
                         <TableHead className="w-20 text-right">{t("Actions")}</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -339,7 +341,7 @@ export default function ScanContentPage() {
                                 {item.name}
                               </span>
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="hidden @min-[520px]/content:table-cell">
                               <Badge
                                 variant={item.kind === "wordlist" ? "secondary" : "outline"}
                                 className="font-normal"
@@ -353,11 +355,16 @@ export default function ScanContentPage() {
                             <TableCell className="text-right text-xs tabular-nums">
                               {formatBytes(item.size_bytes)}
                             </TableCell>
-                            <TableCell className="font-mono text-[11px] text-muted-foreground" title={item.sha256}>
+                            <TableCell
+                              className="hidden font-mono text-[11px] text-muted-foreground @min-[640px]/content:table-cell"
+                              title={item.sha256}
+                            >
                               {item.sha256.slice(0, 16)}…
                             </TableCell>
-                            <TableCell className="truncate text-xs">{item.created_by || "—"}</TableCell>
-                            <TableCell className="text-xs">
+                            <TableCell className="hidden truncate text-xs @min-[760px]/content:table-cell">
+                              {item.created_by || "—"}
+                            </TableCell>
+                            <TableCell className="hidden text-xs @min-[820px]/content:table-cell">
                               <ScanTime value={item.created_at} />
                             </TableCell>
                             <TableCell className="text-right">

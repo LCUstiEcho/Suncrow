@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { StatCard } from "@/components/stat-card";
 import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,6 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Company, ProxyCoverageResponse, ProxyNode } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 const EMPTY: ProxyCoverageResponse = {
   summary: { covered: 0, gaps: 0, overreach: 0, unverified: 0 },
@@ -76,10 +76,30 @@ export default function ProxyCoveragePage() {
   }, [load]);
 
   const kpis = [
-    { label: t("Covered"), value: data.summary.covered, tone: "text-emerald-700" },
-    { label: t("Gaps"), value: data.summary.gaps, tone: "text-amber-700" },
-    { label: t("Overreach"), value: data.summary.overreach, tone: "text-destructive" },
-    { label: t("Unverified"), value: data.summary.unverified, tone: "text-muted-foreground" },
+    {
+      label: t("Covered"),
+      value: data.summary.covered,
+      tone: "emerald" as const,
+      icon: <ShieldCheckIcon className="size-4" />,
+    },
+    {
+      label: t("Gaps"),
+      value: data.summary.gaps,
+      tone: "amber" as const,
+      icon: <CircleAlertIcon className="size-4" />,
+    },
+    {
+      label: t("Overreach"),
+      value: data.summary.overreach,
+      tone: "red" as const,
+      icon: <CrosshairIcon className="size-4" />,
+    },
+    {
+      label: t("Unverified"),
+      value: data.summary.unverified,
+      tone: "muted" as const,
+      icon: <RadarIcon className="size-4" />,
+    },
   ];
   let content: React.ReactNode;
   if (loading) {
@@ -192,12 +212,7 @@ export default function ProxyCoveragePage() {
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {kpis.map((kpi) => (
-          <Card key={kpi.label}>
-            <CardContent className="p-4">
-              <p className="text-muted-foreground text-xs">{kpi.label}</p>
-              <p className={cn("mt-1 font-semibold text-2xl tabular-nums", kpi.tone)}>{kpi.value}</p>
-            </CardContent>
-          </Card>
+          <StatCard key={kpi.label} label={kpi.label} value={kpi.value} tone={kpi.tone} icon={kpi.icon} />
         ))}
       </div>
 

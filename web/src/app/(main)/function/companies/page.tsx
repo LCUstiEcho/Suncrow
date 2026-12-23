@@ -12,7 +12,10 @@ import {
   ImageIcon,
   LinkIcon,
   LoaderCircleIcon,
+  MoreHorizontalIcon,
   NetworkIcon,
+  PencilIcon,
+  PlusIcon,
   RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
@@ -51,6 +54,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -246,6 +257,8 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
   const scopes = company.scope ?? [];
   const shown = scopes.slice(0, 7);
   const [authorizationOpen, setAuthorizationOpen] = React.useState(false);
+  const [editOpen, setEditOpen] = React.useState(false);
+  const [appendOpen, setAppendOpen] = React.useState(false);
   return (
     <Card className="flex flex-col gap-4 p-4">
       <div className="flex items-start gap-3">
@@ -294,31 +307,44 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <div className="mr-auto flex flex-wrap items-center gap-1.5">
-          <Button variant="outline" size="sm" className="h-7" asChild>
-            <Link href={`/function/assets?company_id=${company.id}`}>
-              <NetworkIcon className="size-3.5" />
-              {t("View assets")}
-            </Link>
-          </Button>
-          <CompanyExportDialog company={company} />
-        </div>
-        <Button variant="outline" size="sm" className="h-7" onClick={() => setAuthorizationOpen(true)}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button variant="outline" size="sm" className="h-7" asChild>
+          <Link href={`/function/assets?company_id=${company.id}`}>
+            <NetworkIcon className="size-3.5" />
+            {t("View assets")}
+          </Link>
+        </Button>
+        <CompanyExportDialog company={company} />
+        <Button variant="outline" size="sm" className="ml-auto h-7" onClick={() => setAuthorizationOpen(true)}>
           <ShieldCheckIcon className="size-3.5" />
           {t("Authorization management")}
         </Button>
-        <EditScopeDialog company={company} onSaved={onSaved} />
-        <AppendScopeDialog company={company} onSaved={onSaved} />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7 text-muted-foreground hover:text-destructive"
-          onClick={onDelete}
-          aria-label={t("Delete company {name}", { name: company.name })}
-        >
-          <Trash2Icon className="size-3.5" />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon" className="size-7 text-muted-foreground" aria-label={t("More")}>
+              <MoreHorizontalIcon className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuGroup>
+              <DropdownMenuItem onSelect={() => setEditOpen(true)}>
+                <PencilIcon />
+                {t("Edit")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setAppendOpen(true)}>
+                <PlusIcon />
+                {t("Append")}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                <Trash2Icon />
+                {t("Delete")}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <CompanyAuthorizationDialog
         open={authorizationOpen}
@@ -328,6 +354,8 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         context="risk"
         onDone={onSaved}
       />
+      <EditScopeDialog company={company} open={editOpen} onOpenChange={setEditOpen} onSaved={onSaved} />
+      <AppendScopeDialog company={company} open={appendOpen} onOpenChange={setAppendOpen} onSaved={onSaved} />
     </Card>
   );
 }
@@ -904,8 +932,17 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
-  const [open, setOpen] = React.useState(false);
+function EditScopeDialog({
+  company,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  company: Company;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
   const [scopeText, setScopeText] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -933,7 +970,7 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
       if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
       else toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
       showScopeWarnings(res.warnings);
-      setOpen(false);
+      onOpenChange(false);
       onSaved();
     } catch (e) {
       toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
@@ -943,12 +980,7 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7">
-          {t("Edit")}
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("Edit asset scope · {name}", { name: company.name })}</DialogTitle>
@@ -976,7 +1008,7 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.errors.length > 0}>
@@ -988,8 +1020,17 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
   );
 }
 
-function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
-  const [open, setOpen] = React.useState(false);
+function AppendScopeDialog({
+  company,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  company: Company;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
   const [scopeText, setScopeText] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -1017,7 +1058,7 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
       if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
       else toast.success(t("Appended {count} scopes", { count: res.added }));
       showScopeWarnings(res.warnings);
-      setOpen(false);
+      onOpenChange(false);
       onSaved();
     } catch (e) {
       toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
@@ -1027,12 +1068,7 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7">
-          {t("Append")}
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("Append asset scope · {name}", { name: company.name })}</DialogTitle>
@@ -1060,7 +1096,7 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             {t("Cancel")}
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
