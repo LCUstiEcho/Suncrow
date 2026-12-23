@@ -66,7 +66,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const selected = findings.find((finding) => finding.id === selectedId);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>
@@ -77,9 +77,9 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
-        <Card className="min-w-0">
-          <CardHeader>
+      <div className="grid min-h-0 flex-1 items-stretch gap-4 lg:grid-cols-[minmax(18rem,21rem)_minmax(0,1fr)]">
+        <Card className="flex max-h-full min-h-0 min-w-0 flex-col">
+          <CardHeader className="shrink-0">
             <CardTitle>
               {t("Select a vulnerability")}
               {data ? ` · ${data.total}` : ""}
@@ -88,7 +88,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               {t("View retest history for this task's vulnerabilities, or start a new retest.")}
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex max-h-[32rem] flex-col overflow-y-auto">
+          <CardContent className="scrollbar-soft flex min-h-0 flex-1 flex-col overflow-y-auto">
             {!loaded && !error ? <Skeleton className="h-24 w-full" /> : null}
             {findings.map((finding, index) => (
               <React.Fragment key={finding.id}>
@@ -131,20 +131,31 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           ) : null}
         </Card>
         {selected ? (
-          <div className="flex min-w-0 flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <h2 className="min-w-0 flex-1 break-words font-medium">{findingLabel(selected)}</h2>
-                <Button asChild variant="ghost" size="sm">
+          <div className="flex min-h-0 min-w-0 flex-col gap-4">
+            <Card className="shrink-0">
+              <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <CardTitle className="break-words text-base">{findingLabel(selected)}</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge domain="severity" value={selected.severity} dot />
+                    <StatusBadge domain="finding" value={selected.status} dot />
+                  </div>
+                </div>
+                <Button asChild variant="outline" size="sm" className="shrink-0">
                   <Link href={`/function/findings/detail?id=${selected.finding_id || selected.id}`}>
                     {t("Vulnerability details")} <ArrowUpRightIcon data-icon="inline-end" />
                   </Link>
                 </Button>
-              </div>
-              <p className="line-clamp-3 break-words text-muted-foreground text-sm">{selected.summary}</p>
-            </div>
+              </CardHeader>
+              {selected.summary ? (
+                <CardContent>
+                  <p className="line-clamp-3 break-words text-muted-foreground text-sm">{selected.summary}</p>
+                </CardContent>
+              ) : null}
+            </Card>
             <FindingRetestPanel
               key={selected.id}
+              className="min-h-0 flex-1"
               findingId={selected.finding_id || selected.id}
               findingName={findingLabel(selected)}
               onCompleted={refresh}

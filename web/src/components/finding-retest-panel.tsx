@@ -12,12 +12,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { FindingRetest } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const statusLabels = {
   pending: t("Waiting to start"),
@@ -37,11 +38,13 @@ export function FindingRetestPanel({
   findingName,
   readOnly = false,
   onCompleted,
+  className,
 }: {
   findingId: string;
   findingName?: string;
   readOnly?: boolean;
   onCompleted?: () => void;
+  className?: string;
 }) {
   const [items, setItems] = React.useState<FindingRetest[] | null>(null);
   const [error, setError] = React.useState("");
@@ -82,8 +85,8 @@ export function FindingRetestPanel({
   const running = items?.find(active);
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+    <Card className={cn("flex min-h-0 flex-col", className)}>
+      <CardHeader className="flex shrink-0 flex-row flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1.5">
           <CardTitle>{t("Vulnerability retest")}</CardTitle>
           <CardDescription>
@@ -98,14 +101,14 @@ export function FindingRetestPanel({
             </Link>
           </Button>
         ) : null}
-        {!running && !readOnly ? (
+        {!running && !readOnly && items && items.length > 0 ? (
           <Button size="sm" onClick={() => setOpen(true)} disabled={items === null || !!error}>
             <RotateCcwIcon data-icon="inline-start" />
             {t("Start retest")}
           </Button>
         ) : null}
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className="scrollbar-soft flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
         {error ? (
           <Alert variant="destructive">
             <AlertDescription>
@@ -118,13 +121,24 @@ export function FindingRetestPanel({
         ) : null}
         {!error && items === null ? <Skeleton className="h-16 w-full" /> : null}
         {!error && items?.length === 0 ? (
-          <Empty>
+          <Empty className="min-h-40">
             <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <RotateCcwIcon />
+              </EmptyMedia>
               <EmptyTitle>{t("No retest records")}</EmptyTitle>
               <EmptyDescription>
                 {t("Once the fix is deployed, start a retest to compare new and old evidence.")}
               </EmptyDescription>
             </EmptyHeader>
+            {!readOnly ? (
+              <EmptyContent>
+                <Button size="sm" onClick={() => setOpen(true)}>
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("Start retest")}
+                </Button>
+              </EmptyContent>
+            ) : null}
           </Empty>
         ) : null}
         {!error && items
