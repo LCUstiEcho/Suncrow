@@ -191,6 +191,10 @@ func (s *Server) bridgeApprovalPress(ctx context.Context, req chatbridge.Request
 		// Unknown, used, expired, or pressed in another chat or message.
 		return chatbridge.CallbackReply{Toast: "This button no longer works. Decide in Suncrow."}
 	}
+	if err := s.checkL5AccessApproval(a.PendingID, perm.ForRole(link.Role), allow); err != nil {
+		msg := "Not allowed: L5 approval requires ApprovePolicy. Decide in Suncrow."
+		return chatbridge.CallbackReply{Toast: msg, Edit: a.MessageText + "\n\n" + msg}
+	}
 	verb := map[bool]string{true: "Allowed", false: "Blocked"}[allow]
 	var outcome string
 	err = s.m.interceptor.DecideWithActor(a.PendingID, allow, actor)
