@@ -72,3 +72,25 @@ func WithSourceTasks(ctx context.Context, ids []int64) context.Context {
 }
 
 type sourceTasksKey struct{}
+
+// runActorKey carries the authenticated user a chat run acts for. It is set
+// only from server-owned values (the outbox job's ActorID at dispatch), never
+// from model input or tool arguments, so tools like spawn_task can record the
+// task initiator without trusting anything the model says.
+type runActorKey struct{}
+
+// WithRunActor attaches the authenticated sender of a chat turn. A zero or
+// negative id (triggered run, retest chat, system run) leaves ctx unchanged.
+func WithRunActor(ctx context.Context, actorID int64) context.Context {
+	if actorID <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, runActorKey{}, actorID)
+}
+
+// RunActorFrom reads the actor WithRunActor attached (0 when none), meaning the
+// run has no authenticated human initiator and must stay fail-closed.
+func RunActorFrom(ctx context.Context) int64 {
+	id, _ := ctx.Value(runActorKey{}).(int64)
+	return id
+}

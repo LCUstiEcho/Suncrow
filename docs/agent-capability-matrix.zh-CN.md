@@ -83,10 +83,10 @@
   调用 `record_coverage`（§5.22）。
 - 调度器在没有任何启用触发器时直接 `return`，不会推进 finding/goal/tool-call/task-create 的水位；之后
   首次新建或重新启用触发器时，会把这些日子积累的历史事件一次性回放（§5.23）。
-- `spawn_task` 只从“当前任务运行”继承发起人：会话运行只有 `ConversationID` / `SessionID`，没有 `TaskID`，
-  所以用户在聊天里让 Auto 创建的任务 `created_by_user_id` 为空。该任务的 worker 调 `access_exec`、
-  `access_c2_task`、文件读写等动作时会因“无已认证发起人”全部被拒绝；outbox 已拿到消息的 `ActorID`，
-  却没有进入运行上下文（§5.24）。
+- **【已修复 §5.24】**`spawn_task` 原先只从“当前任务运行”继承发起人，会话运行没有 `TaskID`，聊天里让
+  Auto 创建的任务 `created_by_user_id` 为空，其 worker 的 `access_exec`/`access_c2_task`/文件写入会被
+  全部拒绝。现在 outbox 消息的 `ActorID` 作为 server-owned 运行属性随会话运行进入 `spawn_task`，
+  无 actor 的触发/系统运行仍为 `NULL`，且不继承 company operator 授权。
 - FindingCase 的 Agent 工具当前是“只读 + 建议 + 评审”：`list_finding_cases`、`get_finding_case`、
   `review_finding_case`、`suggest_finding_case_merge`、`suggest_finding_case_detach`；没有直接改成员、
   关系、case severity 或报告的工具。Agent 提交的 suggestion 必须人工确认。FindingCase 还有三类非 FC5 的
@@ -879,7 +879,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       “无匹配触发器也推进水位”为前提实现）。
     - 测试：`server/scheduler_watermark_test.go` 覆盖“零触发器期间产生事件 → 之后新建/启用触发器，
       历史事件不入队，只有启用后的新事件触发”。
-24. **`spawn_task` 在会话运行里丢失发起人，Auto 聊天创建的任务后续 access 动作全部被拒绝。**
+24. **【已修复】`spawn_task` 在会话运行里丢失发起人，Auto 聊天创建的任务后续 access 动作全部被拒绝。**
     `toolSpawnTask` 的 `callerTaskID` 只取 `intercept.TargetScope.TaskID` 或 `agent.RunInfo.TaskID`
     （`server/orchestration.go:441`–`:444`），只有 `callerTaskID > 0` 时才从调用方任务回填
     `CreatedByUserID`（`:418`–`:422`、`:438`）。但普通会话和触发会话都是 chat 运行：
@@ -903,6 +903,18 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     验收：人工聊天经 Auto 创建的任务 `created_by_user_id` 等于该消息发送者；对应 worker 在用户仍有权限时
     可执行 access 动作，用户被禁用后被拒绝；无 actor 的触发/系统运行仍保持 `NULL`；模型不能通过
     `source_task_ids`、`company_ids` 或任何工具参数扩大授权。
+    - 修复：`agent/runinfo.go` 新增 `WithRunActor(ctx, actorID)` / `RunActorFrom(ctx)`，只接受服务端写入
+      的已认证用户 id（≤0 不写入，读不到即 0 = fail-closed）。`server/mention_outbox.go` 的
+      `dispatchAgentMessage` 改为经 `agentChatRunContext(convID, busyKey, data.ActorID)` 构建运行 ctx，
+      把 outbox job 的服务端字段 `ActorID` 挂到运行上（同时保留原有 ingest 公司范围计算）；
+      `runConversationSync`（触发）与 `runConversation`（retest）不写 actor，仍为 `NULL`。
+      `server/orchestration.go` 的 `toolSpawnTask` 在没有调用方任务（`callerTaskID<=0`）时取
+      `agent.RunActorFrom(ctx)` 写入 `CreatedByUserID`；任务运行仍优先沿用调用方任务的发起人，
+      模型参数没有任何字段能写该值，`CompanyScopeCallerID` 仍为 0（不继承 operator 授权）。
+    - 测试：`server/spawn_task_actor_test.go`：`TestSpawnTaskInitiatorFromRunActor`（chat actor 记录、
+      无 actor 为 NULL、模型传入 `created_by_user_id`/`actor_id`/`source_task_ids`/`company_ids` 不生效、
+      任务运行继承调用方发起人）；`TestChatTurnSpawnTaskRecordsActor`（`agentChatRunContext` 携带 actor，
+      经真实 Chat harness / 工具绑定调用 `spawn_task` 后子任务 `created_by_user_id` 等于发送者）。
 25. **FindingCase 的 Agent 读、列、建议使用了三套不一致的任务范围：建议工具没有任务边界，triage 列表
     又漏掉来源任务已有的 case。**
     - **读侧范围**：`get_finding_case` 与 `review_finding_case` 分别经 `GetFindingCase` /
@@ -1235,10 +1247,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     （`agent/coverage_context_test.go` 覆盖，§5.22）。
 23. **【已落地】P2：修复零触发器时水位停更。** `Scheduler.step()` 去掉零触发器提前返回，各 `fire*`
     照常推进水位；`server/scheduler_watermark_test.go` 覆盖（§5.23）。
-24. **P1：补上 chat→`spawn_task` 的发起人归属。** 会话运行只有 `ConversationID`/`SessionID`，Auto 通过
-    聊天创建的任务因此 `created_by_user_id=NULL`，worker 的 access 动作（C2/WebShell/文件写入）全部被
-    fail-closed 拒绝。把 outbox 已有的消息 `ActorID` 作为 server-owned 运行属性传入 `spawn_task`，无 actor
-    的触发/系统运行保持 `NULL`；不得在会话里顺带继承 company operator 授权（§5.24）。
+24. **【已落地】P1：补上 chat→`spawn_task` 的发起人归属。** outbox 的 `ActorID` 经
+    `agentChatRunContext` → `WithRunActor` 作为 server-owned 运行属性进入 `spawn_task`，聊天创建的任务
+    `created_by_user_id` 等于发送者；无 actor 的触发/系统运行保持 `NULL`，不继承 company operator 授权；
+    `server/spawn_task_actor_test.go` 覆盖（§5.24）。
 25. **P1：统一 FindingCase 的任务范围。** `list_finding_cases` 在 triage 任务里漏掉来源任务已有的 case；
     `suggest_finding_case_merge` / `suggest_finding_case_detach` 则完全没有任务边界，可跨任意任务提交建议
     并探测 finding ID。抽出统一的“本任务 + triage 直接来源任务”可见性谓词，list/get/review/suggestion

@@ -447,6 +447,14 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				if uid, err := s.m.pg.TaskCreatedByUserID(ctx, callerTaskID); err == nil && uid > 0 {
 					createdBy = &uid
 				}
+			} else if uid := agent.RunActorFrom(ctx); uid > 0 {
+				// Chat run: the authenticated sender recorded on the outbox job at
+				// dispatch is the initiator of the task it spawns. Server-owned: no
+				// tool argument can set or widen it, and a triggered/system run (no
+				// actor) keeps created_by_user_id NULL and stays fail-closed.
+				// This does not inherit any company operator authorization: callerID
+				// above stays 0 for chat runs (#841).
+				createdBy = &uid
 			}
 			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				CategoryID:                categoryAssignment.CategoryID,

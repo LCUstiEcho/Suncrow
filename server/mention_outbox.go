@@ -267,8 +267,7 @@ func (s *Server) dispatchAgentMessage(job db.MessageOutboxJob) error {
 	}
 	baseDir := filepath.Join(s.m.dir, "sessions", busyKey)
 	agentMessage := composeAgentMessage(mentionPrompt, data.Attachments, baseDir)
-	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
-	ctx = agent.WithIngestAllowedCompanies(ctx, s.ingestCompaniesForActor(data.ActorID))
+	ctx, cancel := s.agentChatRunContext(c.ID, busyKey, data.ActorID)
 	if data.PlainText != "" {
 		ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: data.PlainText})
 	}
@@ -280,6 +279,18 @@ func (s *Server) dispatchAgentMessage(job db.MessageOutboxJob) error {
 		s.markMentionDispatchedWithRetry(job.MessageUID, db.PipelineAgent)
 	}()
 	return nil
+}
+
+// agentChatRunContext builds the per-run context of a human chat turn. actorID
+// is the authenticated sender recorded on the outbox job by the HTTP/IM entry
+// (server-owned); it rides on the run as RunActor so tools such as spawn_task
+// can record the task initiator without accepting it from model arguments. It
+// grants nothing else: ingest company scope and caller identity stay separate.
+func (s *Server) agentChatRunContext(convID int64, busyKey string, actorID int64) (context.Context, context.CancelCauseFunc) {
+	ctx, cancel := s.conversationRunContext(convID, busyKey)
+	ctx = agent.WithRunActor(ctx, actorID)
+	ctx = agent.WithIngestAllowedCompanies(ctx, s.ingestCompaniesForActor(actorID))
+	return ctx, cancel
 }
 
 func (s *Server) ingestCompaniesForActor(actorID int64) []int64 {
