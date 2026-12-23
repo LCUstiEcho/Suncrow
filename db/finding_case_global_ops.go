@@ -1171,6 +1171,23 @@ const findingCaseBackfillVersion = 1
 // repairFindingCaseGlobal migrates legacy severity overrides and projects
 // duplicate_of identities into issue groups. Safe to run repeatedly.
 func (d *DB) repairFindingCaseGlobal(ctx context.Context) error {
+	// Compatibility tests intentionally open databases that stop before the
+	// finding-case migrations; the backfill only applies once the global
+	// finding-case schema (0168) is in place.
+	hasCases, err := d.tableExists("finding_cases")
+	if err != nil {
+		return err
+	}
+	if !hasCases {
+		return nil
+	}
+	hasGroupKind, err := d.columnExists("finding_cases", "group_kind")
+	if err != nil {
+		return err
+	}
+	if !hasGroupKind {
+		return nil
+	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return err
