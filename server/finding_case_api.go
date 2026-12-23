@@ -840,6 +840,46 @@ func (s *Server) runFindingCaseReconcile(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) getFindingCaseAssetTree(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	caseID, ok := parseFindingCaseID(r, "case_id")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid finding case id")
+		return
+	}
+	tree, err := s.m.pg.BuildFindingCaseAssetTree(caseID)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tree)
+}
+
+func (s *Server) batchFindingCaseAction(w http.ResponseWriter, r *http.Request) {
+	if !s.findingCasesReady(w) {
+		return
+	}
+	var body struct {
+		Action  string  `json:"action"`
+		CaseIDs []int64 `json:"case_ids"`
+		Reason  string  `json:"reason"`
+	}
+	if !decodeFindingCaseBody(w, r, &body, maxFindingCaseSmallBytes) {
+		return
+	}
+	res, err := s.m.pg.BatchFindingCaseAction(body.Action, body.CaseIDs, s.findingCaseActor(r), body.Reason)
+	if err != nil {
+		writeFindingCaseError(w, err)
+		return
+	}
+	s.auditFindingCase(r, "finding_case.batch_"+res.Action, 0, 0, map[string]any{
+		"requested": res.Requested, "succeeded": res.Succeeded, "failed": res.Failed,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
 // ---------------------------------------------------------------------------
 // Suggestions (rule / AI proposals; never applied automatically when AI)
 // ---------------------------------------------------------------------------

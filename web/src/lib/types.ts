@@ -2250,6 +2250,19 @@ export interface FindingCaseReconcileResult {
   finished_at: string;
 }
 
+export interface FindingCaseBatchError {
+  case_id: number;
+  error: string;
+}
+
+export interface FindingCaseBatchResult {
+  action: string;
+  requested: number;
+  succeeded: number;
+  failed: number;
+  errors?: FindingCaseBatchError[];
+}
+
 export interface FindingCaseReportVersion {
   id: number;
   case_id: number;

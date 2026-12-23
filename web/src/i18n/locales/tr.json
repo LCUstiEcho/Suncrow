@@ -6804,5 +6804,21 @@
   "Chain": "Zincir",
   "Reconcile": "Mutabakat",
   "Reconcile issue caches and relations": "Sorun önbelleklerini ve ilişkilerini mutabık kıl",
-  "Reconciled {checked} issues, repaired {repaired}": "{checked} sorun mutabık kılındı, {repaired} onarıldı"
+  "Reconciled {checked} issues, repaired {repaired}": "{checked} sorun mutabık kılındı, {repaired} onarıldı",
+  "Select issue": "Sorun seç",
+  "Dissolve": "Dağıt",
+  "Dissolve {count} issues": "{count} sorunu dağıt",
+  "Regenerate reports": "Raporları yeniden oluştur",
+  "Batch {action}: {succeeded} succeeded, {failed} failed": "Toplu {action}: {succeeded} başarılı, {failed} başarısız",
+  "Relation graph": "İlişki grafiği",
+  "{members} members · {relations} relations": "{members} üye · {relations} ilişki",
+  "Timeline": "Zaman çizelgesi",
+  "No asset links yet": "Henüz varlık bağlantısı yok",
+  "Truncated to the most relevant levels": "Yalnızca en ilgili seviyeler gösteriliyor",
+  "Report template": "Rapor şablonu",
+  "Insert template": "Şablon ekle",
+  "Standard report": "Standart rapor",
+  "Executive summary": "Yönetici özeti",
+  "Remediation plan": "Düzeltme planı",
+  "No diff": "Fark yok"
 }

@@ -6804,5 +6804,21 @@
   "Chain": "Chuỗi",
   "Reconcile": "Đối soát",
   "Reconcile issue caches and relations": "Đối soát bộ nhớ đệm và quan hệ của vấn đề",
-  "Reconciled {checked} issues, repaired {repaired}": "Đã đối soát {checked} vấn đề, sửa {repaired} vấn đề"
+  "Reconciled {checked} issues, repaired {repaired}": "Đã đối soát {checked} vấn đề, sửa {repaired} vấn đề",
+  "Select issue": "Chọn vấn đề",
+  "Dissolve": "Giải tán",
+  "Dissolve {count} issues": "Giải tán {count} vấn đề",
+  "Regenerate reports": "Tạo lại báo cáo",
+  "Batch {action}: {succeeded} succeeded, {failed} failed": "Hàng loạt {action}: {succeeded} thành công, {failed} thất bại",
+  "Relation graph": "Sơ đồ quan hệ",
+  "{members} members · {relations} relations": "{members} thành viên · {relations} quan hệ",
+  "Timeline": "Dòng thời gian",
+  "No asset links yet": "Chưa có tài sản liên kết",
+  "Truncated to the most relevant levels": "Chỉ hiển thị các cấp độ liên quan nhất",
+  "Report template": "Mẫu báo cáo",
+  "Insert template": "Chèn mẫu",
+  "Standard report": "Báo cáo tiêu chuẩn",
+  "Executive summary": "Tóm tắt điều hành",
+  "Remediation plan": "Kế hoạch khắc phục",
+  "No diff": "Không có khác biệt"
 }

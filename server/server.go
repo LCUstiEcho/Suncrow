@@ -1446,6 +1446,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/exploration/finding-cases/{case_id}/recompute", perm.Operate, s.recomputeFindingCase)
 	s.handle(mux, "GET /api/exploration/finding-cases/reconcile", perm.View, s.getFindingCaseReconcile)
 	s.handle(mux, "POST /api/exploration/finding-cases/reconcile", perm.Operate, s.runFindingCaseReconcile)
+	s.handle(mux, "POST /api/exploration/finding-cases/batch", perm.Operate, s.batchFindingCaseAction)
+	s.handle(mux, "GET /api/exploration/finding-cases/{case_id}/assets", perm.View, s.getFindingCaseAssetTree)
 	s.handle(mux, "GET /api/exploration/findings/{id}", perm.View, s.getFinding)
 	s.handle(mux, "POST /api/exploration/findings/{id}/report/zh", perm.View, s.ensureFindingReportZH)
 	s.handle(mux, "GET /api/exploration/findings/{id}/lineage", perm.View, s.findingLineage)

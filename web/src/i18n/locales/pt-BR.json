@@ -6804,5 +6804,21 @@
   "Chain": "Cadeia",
   "Reconcile": "Reconciliar",
   "Reconcile issue caches and relations": "Reconciliar caches e relações dos problemas",
-  "Reconciled {checked} issues, repaired {repaired}": "{checked} problemas reconciliados, {repaired} reparados"
+  "Reconciled {checked} issues, repaired {repaired}": "{checked} problemas reconciliados, {repaired} reparados",
+  "Select issue": "Selecionar problema",
+  "Dissolve": "Dissolver",
+  "Dissolve {count} issues": "Dissolver {count} problemas",
+  "Regenerate reports": "Regerar relatórios",
+  "Batch {action}: {succeeded} succeeded, {failed} failed": "Lote {action}: {succeeded} concluídos, {failed} falharam",
+  "Relation graph": "Grafo de relações",
+  "{members} members · {relations} relations": "{members} membros · {relations} relações",
+  "Timeline": "Linha do tempo",
+  "No asset links yet": "Nenhum ativo vinculado ainda",
+  "Truncated to the most relevant levels": "Limitado aos níveis mais relevantes",
+  "Report template": "Modelo de relatório",
+  "Insert template": "Inserir modelo",
+  "Standard report": "Relatório padrão",
+  "Executive summary": "Resumo executivo",
+  "Remediation plan": "Plano de remediação",
+  "No diff": "Sem diferenças"
 }

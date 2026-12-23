@@ -123,6 +123,7 @@ import type {
   Finding,
   FindingAssetTree,
   FindingCase,
+  FindingCaseBatchResult,
   FindingCaseDecision,
   FindingCaseGlobalList,
   FindingCaseGlobalStats,
@@ -2146,6 +2147,13 @@ export const api = {
     ),
   runFindingCaseReconcile: (limit = 200) =>
     post<FindingCaseReconcileResult>(`/exploration/finding-cases/reconcile?limit=${limit}`, {}),
+  findingCaseAssetTree: (caseId: string) =>
+    get<FindingAssetTree>(`/exploration/finding-cases/${encodeURIComponent(caseId)}/assets`),
+  batchFindingCaseAction: (body: {
+    action: "recompute" | "regenerate" | "dissolve";
+    case_ids: number[];
+    reason?: string;
+  }) => post<FindingCaseBatchResult>("/exploration/finding-cases/batch", body),
   getFindingCaseRuleSettings: () =>
     get<{ auto_accept: boolean }>("/exploration/finding-cases/rule-suggestions/settings"),
   setFindingCaseRuleSettings: (auto_accept: boolean) =>

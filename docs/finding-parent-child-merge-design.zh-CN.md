@@ -1,6 +1,6 @@
 # Finding 父子归并（问题聚合）设计
 
-状态：v1.0 已实施（Phase 1 + Phase 2 + Phase 3 全部；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n；同根因与组合提升规则建议、自动采纳开关、复测聚合进报告摘要、周期性对账任务、issue 口径异步导出、成员/观测命中计数、子项独立分页、URL 深链与总览页 issue 卡片，详见 §8.3）
+状态：v1.1 已实施（Phase 1–4 全部；全局问题表与投影、关系边与连通性、企业一致性、汇总报告 worker 与不可变版本、归档 sidecar 格式 4、风险问题口径、发现页“按问题”视图、问题详情页与手动归并对话框、i18n；同根因与组合提升规则建议、自动采纳开关、复测聚合进报告摘要、周期性对账任务、issue 口径异步导出、成员/观测命中计数、子项独立分页、URL 深链与总览页 issue 卡片；批量操作、按问题资产树、时间线、关系图、报告模板与版本差异，详见 §8.3、§8.4）
 日期：2026-12-23
 范围：全局发现页 `/function/findings`、finding 详情页、finding case 能力，以及与任务 / 资产 / 风险 / 报告 / 导出的计数口径
 关联：[`findings-page-review-and-optimization.zh-CN.md`](findings-page-review-and-optimization.zh-CN.md)、[`risk-verification-workflow.zh-CN.md`](risk-verification-workflow.zh-CN.md)
@@ -536,7 +536,7 @@
 | Phase 1 数据与 API | 迁移、关系边表与连通性校验、重算函数/锁/重算队列与触发器、全局列表/详情/合并/移出/拆分/解散/关系 API、报告版本存储与人工编辑版本化、Agent/triage 写工具收口为只读 + suggestion-only（§5.5）、回填与对账、DB/API 测试；不改 UI | 旧接口兼容；迁移幂等；派生列与实时聚合零差异；关系连通与冲突规则有测试覆盖；报告版本可追溯；Agent 无法直接写成员/报告/阻断 |
 | Phase 2 页面与交互 | “按问题”视图与折叠子表（关系徽标）、父项详情页（汇总报告 tab 默认：生成/过期提示/版本/语言/导出；关联关系 tab）、带关系类型的手动归并/合并对话框、子项所属问题与返回路径、i18n、reducer 测试 | 展开/分页/筛选/返回刷新行为稳定；问题数与观测数在列表、卡片、分页一致；打开问题即可阅读完整汇总报告，无需逐个看子报告；无 N+1 请求 |
 | Phase 3 自动化与全局口径 | 关系建议（同根因/组合提升）与可配置自动归并（组合类永不自动）、汇总报告自动重生成/冲突检测/翻译缓存、风险引用问题、报告/导出/看板统一口径、复测聚合、对账任务 | 自动归并可关闭、可审计、可撤销；AI 不直接写级别/状态；风险不因观测增加重复；导出与页面口径一致；报告自动刷新不覆盖人工版 |
-| Phase 4 可选增强 | 批量操作、问题时间线/关系图可视化增强、报告模板/差异对比增强、按问题的资产树聚合 | 视实际使用反馈再定 |
+| Phase 4 可选增强（已实施） | 批量操作、问题时间线/关系图可视化增强、报告模板/差异对比增强、按问题的资产树聚合 | 批量结果逐项返回并可审计；资产树/时间线/关系图均从现有接口数据派生；版本差异与模板不覆盖人工稿 |
 
 ### 8.3 落地记录（v0.9）
 
@@ -551,6 +551,15 @@
 - 对账任务：singleton 角色 `finding-case-reconcile` 每 30 分钟按游标轮转最多 200 个 active 问题，比对 `member_count/effective_member_count/severity/group_kind/status_summary/verification_summary/retest_summary/asset_count/task_count/company_id/primary_finding_id/report_source_digest` 与实时值，按既有自动拆分规则修复并记录到 `finding_case_reconcile_repairs`；最近一次结果写入设置 `finding_case_reconcile_last`。手动入口：`GET/POST /api/exploration/finding-cases/reconcile`，发现页问题视图工具栏提供“对账”按钮。
 - 子项独立分页：展开问题后的子项表使用独立分页（默认每页 5 条，可切 5/10/20），不再使用“前 5 / 全部”；建议卡片展示建议级别与组合链。
 - 迁移：`0170_finding_case_composite_reconcile.sql` 为 `finding_case_suggestions` 增加 `proposed_severity`，新增 `finding_case_reconcile_repairs` 与其 `trg_suncrow_data_version` 触发器。
+
+### 8.4 落地记录（Phase 4）
+
+- 批量操作：`POST /api/exploration/finding-cases/batch`（Operate 权限，审计事件 `finding_case.batch_<action>`）支持 `recompute` / `regenerate` / `dissolve` 三种动作；请求先去重并升序处理（单次最多 100 个问题），逐个问题复用既有重算、报告排队与解散路径，业务错误（不存在、冲突、无效）聚合进 `errors` 返回而不中断整批，系统错误直接失败。批量解散必须带理由。发现页问题视图提供行勾选与批量工具栏（重新计算、重新生成报告、解散确认框、清除选择），筛选或分页变化时自动清空选择。
+- 按问题的资产树：`BuildFindingCaseAssetTree` 用问题全部成员（含重复观测）的 finding id 复用 `buildFindingAssetTree`，新增 `GET /api/exploration/finding-cases/{case_id}/assets`（View 权限）；问题详情页总览新增“影响资产”卡片，按层级扁平化展示资产类型、名称与命中数，超出上限时提示仅显示最相关层级。
+- 时间线：问题详情页总览新增“时间线”卡片，按时间升序展示变更事件（类型、操作者、时间与详情）。
+- 关系图：问题详情页“关联关系”tab 新增纯 SVG 径向关系图（成员按严重级别着色、关系边按类型着色与线型区分、边标签、图例与成员/关系计数），不引入额外依赖。
+- 报告模板与版本差异：报告编辑区提供标准报告 / 执行摘要 / 修复计划三种模板骨架，空稿直接填充、非空稿追加且不覆盖已有内容；报告历史弹窗支持“与当前版本对比”，以 LCS 行差异展示新增/删除行（超大文本退化为全量替换，避免阻塞 UI），无差异时明确提示。
+- 测试：新增 `TestFindingCaseAssetTreeAndBatchActions`（资产树计数、批量重算含重复与不存在 id、批量重新生成排队、批量解散无理由被拒与带理由成功、非法动作被拒）与 `report-tools.test.mjs`（行差异、无差异、模板填充/追加）。
 
 ## 9. 测试矩阵与验收
 
@@ -608,7 +617,7 @@
 - 前端 reducer：展开/收起、父项分页、展开后子项独立分页、勾选范围（父项 vs 子项）、URL `open` 恢复、筛选切换清理旧选择、关系徽标/组合级别展示、多语言。
 - 性能：父项列表单次查询 + 预览固定次数（避免 N+1，预览可用窗口函数/受限 JSON 聚合），不随展开组数量放大；大数量级下检查查询计划与分页索引。
 
-### 9.3 验收（Phase 1 + 2 完成）
+### 9.3 验收（Phase 1–4 完成）
 
 - 发现页“按问题”默认可折叠查看同一问题的所有子 finding，父项带清晰的关系类型与依据；展开/收起、分页、筛选、刷新一致。
 - 任何归并都能解释“为什么在一起”：成员图连通、关系边有类型/来源/依据；没有关系依据的创建/合并请求被拒绝。

@@ -6804,5 +6804,21 @@
   "Chain": "组合链",
   "Reconcile": "对账",
   "Reconcile issue caches and relations": "对账问题缓存与关系",
-  "Reconciled {checked} issues, repaired {repaired}": "已对账 {checked} 个问题，修复 {repaired} 个"
+  "Reconciled {checked} issues, repaired {repaired}": "已对账 {checked} 个问题，修复 {repaired} 个",
+  "Select issue": "选择问题",
+  "Dissolve": "解散",
+  "Dissolve {count} issues": "解散 {count} 个问题",
+  "Regenerate reports": "重新生成报告",
+  "Batch {action}: {succeeded} succeeded, {failed} failed": "批量{action}：成功 {succeeded} 个，失败 {failed} 个",
+  "Relation graph": "关系图",
+  "{members} members · {relations} relations": "{members} 个成员 · {relations} 条关系",
+  "Timeline": "时间线",
+  "No asset links yet": "暂无关联资产",
+  "Truncated to the most relevant levels": "仅显示最相关的层级",
+  "Report template": "报告模板",
+  "Insert template": "插入模板",
+  "Standard report": "标准报告",
+  "Executive summary": "执行摘要",
+  "Remediation plan": "修复计划",
+  "No diff": "无差异"
 }

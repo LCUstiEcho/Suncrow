@@ -13,6 +13,7 @@ import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -105,6 +107,11 @@ const ISSUE_SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 const ISSUE_GROUP_KINDS = ["dedup", "same_root_cause", "composite", "mixed", "legacy"] as const;
 const ISSUE_REPORT_STATES = ["dirty", "pending", "ready", "failed", "none"] as const;
 const ISSUE_SORTS = ["recent", "severity", "members"] as const;
+const BATCH_ACTION_KEYS: Record<"recompute" | "regenerate" | "dissolve", string> = {
+  recompute: "Recompute",
+  regenerate: "Regenerate reports",
+  dissolve: "Dissolve",
+};
 
 export function IssuesView({ company }: { company?: string }) {
   const [state, setState] = React.useState<"active" | "dissolved" | "all">("active");
@@ -134,6 +141,10 @@ export function IssuesView({ company }: { company?: string }) {
   const [memberPage, setMemberPage] = React.useState(1);
   const [memberPageSize, setMemberPageSize] = React.useState(5);
   const [reconcileBusy, setReconcileBusy] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = React.useState(false);
+  const [batchDissolveOpen, setBatchDissolveOpen] = React.useState(false);
+  const [batchReason, setBatchReason] = React.useState("");
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportFormat, setExportFormat] = React.useState<"json" | "md-single" | "md-zip">("json");
   const [exporting, setExporting] = React.useState(false);
@@ -149,6 +160,10 @@ export function IssuesView({ company }: { company?: string }) {
     setMemberPage(1);
     setMemberPageSize(5);
   }, [openParam]);
+
+  React.useEffect(() => {
+    setSelectedIds([]);
+  }, [state, severity, groupKind, reportState, sort, query, company, page, pageSize]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchInput.trim()), 300);
@@ -270,6 +285,37 @@ export function IssuesView({ company }: { company?: string }) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setReconcileBusy(false);
+    }
+  };
+
+  const toggleSelectIssue = (id: number, checked: boolean) => {
+    setSelectedIds((prev) => {
+      if (checked) return prev.includes(id) ? prev : [...prev, id];
+      return prev.filter((v) => v !== id);
+    });
+  };
+
+  const runBatch = async (action: "recompute" | "regenerate" | "dissolve", reason = "") => {
+    if (selectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.batchFindingCaseAction({ action, case_ids: selectedIds, reason });
+      const actionLabel = t(BATCH_ACTION_KEYS[action]);
+      toast.success(
+        t("Batch {action}: {succeeded} succeeded, {failed} failed", {
+          action: actionLabel,
+          succeeded: res.succeeded,
+          failed: res.failed,
+        }),
+      );
+      setSelectedIds([]);
+      setBatchDissolveOpen(false);
+      setBatchReason("");
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchBusy(false);
     }
   };
 
@@ -429,6 +475,34 @@ export function IssuesView({ company }: { company?: string }) {
             : null}
         </span>
         <div className="ml-auto flex items-center gap-2">
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1">
+              <span className="text-muted-foreground text-xs">
+                {t("{count} selected", { count: selectedIds.length })}
+              </span>
+              <Button size="sm" variant="outline" onClick={() => void runBatch("recompute")} disabled={batchBusy}>
+                {t("Recompute")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void runBatch("regenerate")} disabled={batchBusy}>
+                {t("Regenerate reports")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive"
+                onClick={() => {
+                  setBatchReason("");
+                  setBatchDissolveOpen(true);
+                }}
+                disabled={batchBusy}
+              >
+                {t("Dissolve")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={batchBusy}>
+                {t("Clear selection")}
+              </Button>
+            </div>
+          )}
           <Button
             size="sm"
             variant={ruleAutoAccept ? "secondary" : "outline"}
@@ -549,6 +623,11 @@ export function IssuesView({ company }: { company?: string }) {
                 return (
                   <div key={c.id}>
                     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                      <Checkbox
+                        checked={selectedIds.includes(c.id)}
+                        onCheckedChange={(v) => toggleSelectIssue(c.id, v === true)}
+                        aria-label={t("Select issue")}
+                      />
                       <button
                         type="button"
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
@@ -696,6 +775,35 @@ export function IssuesView({ company }: { company?: string }) {
           refresh();
         }}
       />
+
+      <Dialog open={batchDissolveOpen} onOpenChange={setBatchDissolveOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Dissolve {count} issues", { count: selectedIds.length })}</DialogTitle>
+            <DialogDescription>
+              {t("Members and relations are released; findings are kept. This cannot be undone.")}
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            value={batchReason}
+            onChange={(e) => setBatchReason(e.target.value)}
+            rows={3}
+            placeholder={t("Reason (required)")}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBatchDissolveOpen(false)} disabled={batchBusy}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void runBatch("dissolve", batchReason.trim())}
+              disabled={batchBusy || !batchReason.trim()}
+            >
+              {t("Dissolve")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
         <DialogContent className="sm:max-w-md">

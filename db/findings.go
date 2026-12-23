@@ -704,6 +704,10 @@ type FindingFilter struct {
 	// finding. Lists, stats, the asset tree and exports hide them by default so
 	// one issue counts once; the UI can opt in to show the full history.
 	IncludeDuplicates bool
+
+	// FindingIDs, when non-empty, restricts the query to these exact finding
+	// ids. Used by issue-scoped views such as the per-issue asset tree.
+	FindingIDs []int64
 }
 
 // FindingUnassignedTask is the task filter sentinel for findings whose task is
@@ -719,6 +723,10 @@ func (f FindingFilter) where() (string, []any) {
 	var args []any
 	if !f.IncludeDuplicates {
 		conds = append(conds, "f.duplicate_of IS NULL")
+	}
+	if len(f.FindingIDs) > 0 {
+		args = append(args, f.FindingIDs)
+		conds = append(conds, fmt.Sprintf("f.id = ANY($%d::bigint[])", len(args)))
 	}
 	add := func(col, val string) {
 		if val == "" {

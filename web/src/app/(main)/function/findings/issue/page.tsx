@@ -35,10 +35,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { FindingCase, FindingCaseReportVersion, Severity } from "@/lib/types";
+import {
+  applyReportTemplate,
+  diffReportLines,
+  hasReportDiff,
+  REPORT_TEMPLATE_KEYS,
+  type ReportDiffLine,
+  type ReportTemplateKey,
+} from "@/lib/report-tools";
+import type { FindingAssetNode, FindingAssetTree, FindingCase, FindingCaseReportVersion, Severity } from "@/lib/types";
 
 import { IssueMergeDialog } from "../_components/issue-merge-dialog";
 import { groupKindLabel, relationKindLabel, reportStatusLabel } from "../_components/issues-view";
+import { RelationGraph } from "./_components/relation-graph";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 const MANUAL_RELATION_KINDS = ["same_root_cause", "composite_escalation", "related_manual"] as const;
@@ -50,6 +59,56 @@ function errText(e: unknown) {
 function fmtTime(ts: string | undefined | null) {
   if (!ts) return "-";
   return new Date(ts).toLocaleString(intlLocale);
+}
+
+type FlatAssetNode = { node: FindingAssetNode; depth: number };
+
+function flattenAssetTree(nodes: FindingAssetNode[]): FlatAssetNode[] {
+  const children = new Map<string, FindingAssetNode[]>();
+  for (const node of nodes) {
+    const parent = node.parent ?? "";
+    const list = children.get(parent) ?? [];
+    list.push(node);
+    children.set(parent, list);
+  }
+  const out: FlatAssetNode[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string, depth: number) => {
+    for (const node of children.get(parent) ?? []) {
+      if (seen.has(node.key)) continue;
+      seen.add(node.key);
+      out.push({ node, depth });
+      walk(node.key, depth + 1);
+    }
+  };
+  walk("", 0);
+  for (const node of nodes) {
+    if (!seen.has(node.key)) out.push({ node, depth: 0 });
+  }
+  return out;
+}
+
+function templateLabel(key: ReportTemplateKey): string {
+  switch (key) {
+    case "executive":
+      return t("Executive summary");
+    case "remediation":
+      return t("Remediation plan");
+    default:
+      return t("Standard report");
+  }
+}
+
+function diffRowClass(kind: ReportDiffLine["kind"]): string {
+  if (kind === "add") return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+  if (kind === "del") return "bg-rose-500/10 text-rose-700 dark:text-rose-300";
+  return "text-muted-foreground";
+}
+
+function diffRowPrefix(kind: ReportDiffLine["kind"]): string {
+  if (kind === "add") return "+";
+  if (kind === "del") return "-";
+  return " ";
 }
 
 function IssueDetailInner() {
@@ -87,6 +146,18 @@ function IssueDetailInner() {
   const [splitOpen, setSplitOpen] = React.useState(false);
   const [splitKind, setSplitKind] = React.useState<(typeof MANUAL_RELATION_KINDS)[number]>("same_root_cause");
   const [splitRationale, setSplitRationale] = React.useState("");
+  const [assetTree, setAssetTree] = React.useState<FindingAssetTree | null>(null);
+  const [assetTreeLoading, setAssetTreeLoading] = React.useState(false);
+  const [versionDiff, setVersionDiff] = React.useState<{ version: number; lines: ReportDiffLine[] } | null>(null);
+  const [templateKey, setTemplateKey] = React.useState<ReportTemplateKey>("standard");
+  const diffRows = React.useMemo(
+    () =>
+      (versionDiff?.lines ?? []).map((line, index) => ({
+        ...line,
+        rowKey: `${index}:${line.kind}:${line.text}`,
+      })),
+    [versionDiff],
+  );
 
   const load = React.useCallback(
     async (silent = false) => {
@@ -119,6 +190,26 @@ function IssueDetailInner() {
     const timer = window.setInterval(() => void load(true), 2500);
     return () => window.clearInterval(timer);
   }, [data, load]);
+
+  React.useEffect(() => {
+    if (!caseId || tab !== "overview" || !data) return;
+    let cancelled = false;
+    setAssetTreeLoading(true);
+    api
+      .findingCaseAssetTree(caseId)
+      .then((tree) => {
+        if (!cancelled) setAssetTree(tree);
+      })
+      .catch(() => {
+        if (!cancelled) setAssetTree(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAssetTreeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [caseId, tab, data]);
 
   const refreshReportTranslation = async (version: number) => {
     setTranslating(true);
@@ -225,6 +316,7 @@ function IssueDetailInner() {
   const openVersions = async () => {
     setVersionsOpen(true);
     setVersionPreview(null);
+    setVersionDiff(null);
     try {
       const res = await api.listFindingCaseReportVersions(caseId);
       const list = Array.isArray(res) ? res : (res.items ?? []);
@@ -238,6 +330,16 @@ function IssueDetailInner() {
     try {
       const v = await api.getFindingCaseReportVersion(caseId, version);
       setVersionPreview(v);
+      setVersionDiff(null);
+    } catch (e) {
+      toast.error(errText(e));
+    }
+  };
+
+  const compareVersionWithCurrent = async (version: number) => {
+    try {
+      const v = await api.getFindingCaseReportVersion(caseId, version);
+      setVersionDiff({ version, lines: diffReportLines(v.report || "", data?.report || "") });
     } catch (e) {
       toast.error(errText(e));
     }
@@ -491,6 +593,28 @@ function IssueDetailInner() {
               )}
               {editingReport ? (
                 <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-muted-foreground text-xs">{t("Report template")}</span>
+                    <Select value={templateKey} onValueChange={(v) => setTemplateKey(v as ReportTemplateKey)}>
+                      <SelectTrigger size="sm" className="w-44" aria-label={t("Report template")}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {REPORT_TEMPLATE_KEYS.map((key) => (
+                          <SelectItem key={key} value={key}>
+                            {templateLabel(key)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setReportDraft((draft) => applyReportTemplate(draft, templateKey))}
+                    >
+                      {t("Insert template")}
+                    </Button>
+                  </div>
                   <Textarea
                     value={reportDraft}
                     onChange={(e) => setReportDraft(e.target.value)}
@@ -663,8 +787,76 @@ function IssueDetailInner() {
                   <span className="text-muted-foreground">{t("Updated")}</span>
                   <span className="tabular-nums">{fmtTime(data.updated_at)}</span>
                 </div>
-                {data.relation_summary && (
-                  <p className="text-muted-foreground text-xs">{data.relation_summary}</p>
+                {data.relation_summary && <p className="text-muted-foreground text-xs">{data.relation_summary}</p>}
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <Card className="gap-0">
+              <CardHeader className="px-4 py-3">
+                <CardTitle className="text-sm">{t("Affected assets")}</CardTitle>
+              </CardHeader>
+              <CardContent className="px-4 pb-4">
+                {assetTreeLoading ? (
+                  <div className="flex min-h-16 items-center justify-center">
+                    <Spinner />
+                  </div>
+                ) : !assetTree || assetTree.nodes.length === 0 ? (
+                  <p className="py-4 text-center text-muted-foreground text-sm">{t("No asset links yet")}</p>
+                ) : (
+                  <div className="scrollbar-soft flex max-h-64 flex-col gap-0.5 overflow-y-auto pr-1">
+                    {flattenAssetTree(assetTree.nodes).map(({ node, depth }) => (
+                      <div
+                        key={node.key}
+                        className="flex items-center gap-2 rounded px-1 py-1 text-xs hover:bg-muted/40"
+                        style={{ paddingLeft: 4 + depth * 14 }}
+                        title={node.label}
+                      >
+                        <Badge variant="outline" className="shrink-0">
+                          {node.kind}
+                        </Badge>
+                        <span className="min-w-0 flex-1 truncate">{node.label}</span>
+                        <span className="text-muted-foreground tabular-nums">{node.total}</span>
+                      </div>
+                    ))}
+                    {assetTree.truncated && (
+                      <p className="pt-1 text-[11px] text-muted-foreground">
+                        {t("Truncated to the most relevant levels")}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="gap-0">
+              <CardHeader className="px-4 py-3">
+                <CardTitle className="text-sm">{t("Timeline")}</CardTitle>
+              </CardHeader>
+              <CardContent className="px-4 pb-4">
+                {(data.events ?? []).length === 0 ? (
+                  <p className="py-4 text-center text-muted-foreground text-sm">{t("No events recorded")}</p>
+                ) : (
+                  <ol className="scrollbar-soft ml-1 flex max-h-64 flex-col gap-0 overflow-y-auto border-l pl-4">
+                    {[...(data.events ?? [])]
+                      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                      .map((ev) => (
+                        <li key={ev.id} className="relative pb-3 last:pb-0">
+                          <span className="absolute top-1 -left-[21px] size-2.5 rounded-full bg-primary ring-2 ring-background" />
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <Badge variant="outline">{ev.event_type}</Badge>
+                            <span className="text-muted-foreground">{ev.actor || "-"}</span>
+                            <span className="ml-auto text-muted-foreground tabular-nums">{fmtTime(ev.created_at)}</span>
+                          </div>
+                          {ev.detail && Object.keys(ev.detail).length > 0 && (
+                            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                              {JSON.stringify(ev.detail)}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                  </ol>
                 )}
               </CardContent>
             </Card>
@@ -810,6 +1002,16 @@ function IssueDetailInner() {
         </TabsContent>
 
         <TabsContent value="relations" className="mt-0 flex flex-col gap-3">
+          {members.length > 0 && (relations.length > 0 || members.length >= 2) && (
+            <Card className="gap-0">
+              <CardHeader className="px-4 py-3">
+                <CardTitle className="text-sm">{t("Relation graph")}</CardTitle>
+              </CardHeader>
+              <CardContent className="px-4 pb-4">
+                <RelationGraph members={members} relations={relations} />
+              </CardContent>
+            </Card>
+          )}
           <Card className="gap-0 overflow-hidden py-0">
             <div className="scrollbar-soft overflow-x-auto">
               <table className="w-full text-sm">
@@ -1002,7 +1204,7 @@ function IssueDetailInner() {
             <div className="scrollbar-soft max-h-[50vh] overflow-y-auto rounded-lg border p-3">
               {versionPreview ? (
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline">
                       {t("Version {version}", { version: versionPreview.version })}
                     </Badge>
@@ -1023,8 +1225,34 @@ function IssueDetailInner() {
                     >
                       {t("Restore this version")}
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy !== ""}
+                      onClick={() => void compareVersionWithCurrent(versionPreview.version)}
+                    >
+                      {t("Compare with current")}
+                    </Button>
                   </div>
-                  <Markdown text={(translateZh ? versionPreview.report_zh : "") || versionPreview.report || ""} />
+                  {versionDiff && versionDiff.version === versionPreview.version ? (
+                    <div className="flex flex-col gap-1">
+                      {!hasReportDiff(versionDiff.lines) && (
+                        <p className="text-muted-foreground text-xs">{t("No diff")}</p>
+                      )}
+                      <div className="scrollbar-soft max-h-[50vh] overflow-auto rounded border font-mono text-[11px] leading-5">
+                        {diffRows.map((line) => (
+                          <div key={line.rowKey} className={diffRowClass(line.kind)}>
+                            <span className="inline-block w-5 shrink-0 select-none text-center">
+                              {diffRowPrefix(line.kind)}
+                            </span>
+                            <span className="whitespace-pre-wrap break-words">{line.text || " "}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <Markdown text={(translateZh ? versionPreview.report_zh : "") || versionPreview.report || ""} />
+                  )}
                 </div>
               ) : (
                 <p className="py-8 text-center text-muted-foreground text-xs">{t("Pick a version to preview")}</p>
@@ -1039,10 +1267,14 @@ function IssueDetailInner() {
           <DialogHeader>
             <DialogTitle>{t("Remove finding from issue")}</DialogTitle>
             <DialogDescription>
-              {t("The finding itself is kept; removing it records a permanent block between the removed finding and the remaining members.")}
+              {t(
+                "The finding itself is kept; removing it records a permanent block between the removed finding and the remaining members.",
+              )}
             </DialogDescription>
           </DialogHeader>
-          <p className="text-sm">#{detachTarget?.id} {detachTarget?.name}</p>
+          <p className="text-sm">
+            #{detachTarget?.id} {detachTarget?.name}
+          </p>
           <Textarea
             value={detachReason}
             onChange={(e) => setDetachReason(e.target.value)}
