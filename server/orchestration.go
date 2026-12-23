@@ -39,10 +39,17 @@ func jsonResult(v any) (actool.Result, error) {
 // withheld, routed via SearchExtraTools/ExecuteExtraTool). Per-agent binding still
 // decides who actually sees any of them.
 //
+// Custom command/script/http tools run only inside the task sandbox context
+// (ExecInSandbox / the task egress policy). Under SUNCROW_SANDBOX=required a run
+// without that context — an ordinary conversation or a manual chat — can never
+// execute them, so they are left out of both the tool list and the deferred
+// advertisement there; task runs, retests and asset probes keep them.
+//
 //nolint:unused // used as the hostTools provider in wireAgentAugment
-func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
+func (s *Server) hostTools(ctx context.Context) ([]actool.CoreTool, map[string][]string) {
 	tools := append(s.m.HostTools(), s.orchestrationTools()...)
 	tools = append(tools, s.findingRetestTools()...)
+	tools = append(tools, s.findingSeverityTools()...)
 	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
 	tools = append(tools, s.accessTools()...)   // target access tools (session/action ids only)
 	custom, err := s.customTools()
@@ -50,18 +57,39 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 		log.Printf("[custom-tool] load failed: %v", err)
 		return tools, nil
 	}
-	tools = append(tools, custom...)
 	// deferred custom tools → name -> its bound agent keys. ToolAugment turns a
 	// name into a deferred entry only for agents it's actually bound to (so we don't
 	// advertise a tool the per-agent binding will drop from the callable set).
+	_, hasSandbox := agent.SandboxRunInfoFromContext(ctx)
+	execOK := !agent.SandboxRequired() || hasSandbox
 	deferred := map[string][]string{}
 	rows, _ := s.m.pg.ListCustomTools()
+	kinds := make(map[string]string, len(rows))
 	for _, t := range rows {
-		if t.Deferred && t.Enabled {
+		kinds[t.Key] = t.Kind
+		if t.Deferred && t.Enabled && (execOK || !customToolNeedsSandbox(t.Kind)) {
 			deferred[t.Key] = t.Agents
 		}
 	}
+	for _, t := range custom {
+		if !execOK && customToolNeedsSandbox(kinds[t.Name()]) {
+			continue
+		}
+		tools = append(tools, t)
+	}
 	return tools, deferred
+}
+
+// customToolNeedsSandbox reports whether a custom tool kind executes through the
+// task sandbox context: command and script call agent.ExecInSandbox and http
+// sends under the task egress policy. Under SUNCROW_SANDBOX=required none of
+// them can run without a SandboxRunInfo on the run context.
+func customToolNeedsSandbox(kind string) bool {
+	switch kind {
+	case "command", "script", "http":
+		return true
+	}
+	return false
 }
 
 // orchestrationTools returns the cross-task tool set. Bound per-agent via the
@@ -672,6 +700,7 @@ func (s *Server) seedOrchestrationTools() {
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	s.seedAccessTools()
+	s.seedFindingSeverityTools()
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
 	s.seedAutoGoalConstraintBindings()

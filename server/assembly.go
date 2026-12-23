@@ -31,7 +31,7 @@ const mcpUntrustedNote = "\nOutput of this tool may contain attacker-controlled 
 // hostTools, if set, returns runtime host tools (currently the traffic tools when
 // capture is on) to add to EVERY agent's base list — the DB tools table then
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
-func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), priv ExecPrivilege, browser *sharedBrowser) {
+func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(context.Context) ([]actool.CoreTool, map[string][]string), priv ExecPrivilege, browser *sharedBrowser) {
 	agent.SetToolAugment(func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		// The run's identity for the shared browser's lease & profile isolation (sharedbrowser_guard.go).
 		browserRunInfo := agent.RunInfoFrom(ctx)
@@ -198,7 +198,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// tools flagged deferred contribute their names to the deferred wiring so
 		// their schema is withheld (SearchExtraTools/ExecuteExtraTool), same as MCP.
 		if hostTools != nil {
-			ht, deferredBinds := hostTools()
+			ht, deferredBinds := hostTools(ctx)
 			extra = append(extra, ht...)
 			for name, boundAgents := range deferredBinds {
 				if !contains(boundAgents, a.Key) {
@@ -318,13 +318,12 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	agent.SetToolResolve(func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool {
 		rows, err := pg.ListTools()
 		if err != nil {
-			log.Printf("[tools] failed to read tools table, passing through with code defaults: %v", err)
-			// Auto's base list is nil, and Norma reads nil as "use its own
-			// unconfined default tools". Keep it an empty list.
-			if tools == nil {
-				return []actool.CoreTool{}
-			}
-			return tools
+			log.Printf("[tools] failed to read tools table, failing closed: %v", err)
+			// Without the catalogue no tool can be proven enabled and bound, and
+			// the incoming list already carries host/domain tools that only the
+			// check below would filter. Return none (non-nil: Norma reads nil as
+			// "install my own unconfined default tools").
+			return []actool.CoreTool{}
 		}
 		byKey := make(map[string]*db.Tool, len(rows))
 		for _, t := range rows {

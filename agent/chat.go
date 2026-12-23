@@ -129,11 +129,53 @@ func chatBaseTools(agentKey, workDir string) []actool.CoreTool {
 	return defaultTools(workDir) // file tools confined to sessionWorkDir (filetools.go)
 }
 
-// assembleChatTools builds the final tool list for a chat agent run.
+// chatSandboxExecAvailable reports whether this chat run can execute commands or
+// reach targets at all. Under SUNCROW_SANDBOX=required that needs a task sandbox
+// context (SandboxRunInfo), which only task runs, retests and asset probes
+// attach. A standalone conversation carries none, so Bash, WebFetch and
+// sandbox-backed custom tools would fail closed on every call; such a run leaves
+// them out of its tool list instead of offering tools that can only fail.
+func chatSandboxExecAvailable(ctx context.Context) bool {
+	if !SandboxRequired() {
+		return true
+	}
+	_, ok := SandboxRunInfoFromContext(ctx)
+	return ok
+}
+
+// withoutToolNamed returns tools without the named ones, preserving order. The
+// input slice is not modified.
+func withoutToolNamed(tools []actool.CoreTool, names ...string) []actool.CoreTool {
+	drop := make(map[string]bool, len(names))
+	for _, n := range names {
+		drop[n] = true
+	}
+	out := make([]actool.CoreTool, 0, len(tools))
+	for _, t := range tools {
+		if !drop[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// chatNoSandboxExecNote is appended to a standalone conversation's system
+// prompt when SUNCROW_SANDBOX=required leaves Bash/WebFetch out of its tool
+// list: the prompt says why they are absent so the model does not hunt for
+// another way to run commands or fetch URLs.
+const chatNoSandboxExecNote = "\n\n**No execution context**: this conversation has no task sandbox context (SUNCROW_SANDBOX=required), so Bash, WebFetch and sandbox-backed custom tools are not available here. Do not try to run shell commands or fetch URLs through other tools; if the work needs command execution or target access, tell the user to run it as a task."
+
+// assembleChatTools builds the final tool list for a chat agent run. In
+// SUNCROW_SANDBOX=required mode a chat without a task sandbox context gets no
+// Bash or WebFetch: both would refuse every call (see chatSandboxExecAvailable).
 func assembleChatTools(ctx context.Context, agentKey, workDir, proxyAddr, proxyCACert string) ([]actool.CoreTool, DeferredInfo, func()) {
+	execOK := !isOrchestrationChatAgent(agentKey) && chatSandboxExecAvailable(ctx)
 	base := chatBaseTools(agentKey, workDir)
+	if !isOrchestrationChatAgent(agentKey) && !execOK {
+		base = withoutToolNamed(base, "Bash")
+	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
-	if !isOrchestrationChatAgent(agentKey) {
+	if execOK {
 		tools = withWebFetch(ctx, tools, proxyAddr, proxyCACert) // WebFetch: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
 	}
 	return tools, def, cleanup
@@ -231,6 +273,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	systemPrompt := chatSystem(agentKey, c.workDir, sessionWorkDir)
 	if info, ok := SandboxRunInfoFromContext(ctx); ok && strings.HasPrefix(info.TaskID, "retest-") {
 		systemPrompt += "\n**Sandbox paths**: Bash runs in /workspace, which is the same directory as the file-tool working directory above. Prefer relative paths when sharing files between Bash and file tools; their absolute path prefixes differ."
+	}
+	if !isOrchestrationChatAgent(agentKey) && !chatSandboxExecAvailable(ctx) {
+		systemPrompt += chatNoSandboxExecNote
 	}
 	system, boundary := deferredSystem(systemPrompt, def)
 	opts := agentcore.Options{
