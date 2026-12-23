@@ -88,6 +88,7 @@ python skills/crypto-secrets-review/scripts/check_secret_hygiene.py --path setti
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果，命中值一律脱敏。
+- `.env` 忽略状态会沿最近 3 级父目录合并 `.gitignore` 规则；父目录忽略、子目录 `!` 反选、带前导 `/` 的锚定规则按相对路径判断，避免只看最近一个 `.gitignore` 造成误报。
 - 输出只是**启发式候选**（占位符与测试夹具可能仍需人工排除），确认后按密钥轮换流程处理；单元测试 `tests/test_check_secret_hygiene.py` 在仓库夹具上离线实跑通过，**未在真实仓库 / 真实凭据上实跑**。
 
 ## References

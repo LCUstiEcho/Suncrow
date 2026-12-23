@@ -126,6 +126,7 @@ python skills/web-injection-review/scripts/check_source_sinks.py --path app.py -
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 模板与反序列化 sink 使用 balanced 调用扫描：能识别跨行 `render_template_string(request.get_json()...)` 和 `pickle.loads(...)`；静态 `Template("literal").render(...)` 不再误报，跨行 `yaml.load(..., Loader=yaml.SafeLoader)` 不算不安全反序列化。
 - 输出只是**启发式候选**（例如同一行出现 SQL 与拼接并不等于一定可利用），必须结合数据流与上下文人工确认；单元测试 `tests/test_check_source_sinks.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
 
 ## References

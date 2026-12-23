@@ -140,6 +140,7 @@ python skills/web-ssrf-review/scripts/check_url_allowlist.py --path fetcher.py -
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 输入识别覆盖 `request.get_json()` / `request.get_data()`、Flask / Express / Go / Java 常见参数入口；fetch 调用支持 `session` / `client` / `http_client` 以及跨行 balanced 调用，不只匹配单行 `requests.get(...)`。
 - 输出只是**启发式候选**，必须结合出站网络策略、解析后的 IP 校验等实际控制人工确认；单元测试 `tests/test_check_url_allowlist.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
 
 ## References

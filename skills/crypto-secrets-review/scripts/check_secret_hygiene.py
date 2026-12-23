@@ -22,6 +22,7 @@ import json
 import re
 import sys
 from dataclasses import asdict, dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 SEVERITIES = ("high", "medium", "low", "info")
@@ -122,15 +123,41 @@ def collect_files(paths: list[str]) -> tuple[list[Path], list[str]]:
 
 
 def _env_ignored(env_path: Path) -> bool:
+    def matches(pattern: str, relative_path: str) -> bool:
+        anchored = pattern.startswith("/")
+        candidate = pattern[1:] if anchored else pattern
+        variants = [candidate]
+        if candidate.startswith("**/"):
+            variants.append(candidate[3:])
+        for variant in variants:
+            if "/" not in variant:
+                target = relative_path if anchored else relative_path.rsplit("/", 1)[-1]
+            else:
+                target = relative_path
+            if fnmatchcase(target, variant):
+                return True
+        return False
+
     for directory in [env_path.parent, *env_path.parent.parents][:3]:
         gitignore = directory / ".gitignore"
-        if gitignore.is_file():
-            try:
-                text = gitignore.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                return False
-            lines = {line.strip() for line in text.splitlines()}
-            return ".env" in lines or ".env*" in lines or "*.env" in lines
+        if not gitignore.is_file():
+            continue
+        try:
+            text = gitignore.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        relative = env_path.relative_to(directory).as_posix()
+        decision: bool | None = None
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            negated = line.startswith("!")
+            pattern = line[1:].strip() if negated else line
+            if matches(pattern, relative):
+                decision = not negated
+        if decision is not None:
+            return decision
     return False
 
 

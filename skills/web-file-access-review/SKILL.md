@@ -141,6 +141,7 @@ python skills/web-file-access-review/scripts/check_path_join.py --path handler.p
 
 - 退出码：`0` 正常（没有候选达到 `--fail-on`，默认 `none`）；`1` 存在达到阈值的候选；`2` 用法错误或输入不可读。
 - `--list-rules` 打印全部规则与默认级别；`--json` 输出机器可读结果。
+- 用户输入识别包含 `request.get_json()` / `request.get_data()`，避免 JSON body 直接进入 `open(...)` / `send_file(...)` 时漏报。
 - 输出只是**启发式候选**（如请求输入是否真的可控、是否另有中间件规范化），必须回到源码上下文人工确认；单元测试 `tests/test_check_path_join.py` 在仓库夹具上离线实跑通过，**未在真实目标实跑**。
 
 ## References

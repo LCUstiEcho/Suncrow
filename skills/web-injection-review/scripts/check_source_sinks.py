@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Offline heuristic scan for injection-prone sinks in source code (no payloads).
 
-Line-based candidates for SQL string building, shell invocation, dynamic code execution,
-server-side template construction from user input and unsafe deserialization. It only greps
-local source text; it never sends a probe, never runs target code and never modifies files.
+Line-based candidates for SQL string building, shell invocation and dynamic code execution, plus
+balanced call scanning for server-side template construction from user input and unsafe
+deserialization. It only greps local source text; it never sends a probe, never runs target code
+and never modifies files.
 
 Usage:
     python check_source_sinks.py --path ./src
@@ -32,6 +33,7 @@ USER_INPUT_RE = re.compile(
     r"(?i)(request\.(?:args|form|json|values|GET|POST|query|params|files|data)|req\.(?:query|params|body)"
     r"|c\.(?:Query|Param|PostForm)|r\.URL\.Query|@RequestParam|@PathVariable|GetQuery|params\[|query\.get\("
     r"|ctx\.query|request\.getParameter|\$_GET|\$_POST|context\.Request)"
+    r"|request\.get_(?:json|data)\s*\("
 )
 SQL_RE = re.compile(r"(?i)\b(select\b[^\n]*\bfrom\b|insert\s+into\b|update\s+[a-z0-9_.\"`]+\s+set\b|delete\s+from\b)")
 SQL_CONCAT_RE = re.compile(r"(f[\"']|\+\s*[\"'A-Za-z_]|\.format\s*\(|%\s*\(|\$\{|\|\|\s*[\"'A-Za-z_])")
@@ -40,8 +42,8 @@ SHELL_RE = re.compile(
     r"|child_process\.exec\s*\(|Runtime\.getRuntime\(\)\.exec\s*\()"
 )
 CODE_EXEC_RE = re.compile(r"(?i)(?:\beval\s*\(|\bexec\s*\()")
-TEMPLATE_RE = re.compile(r"(?i)(render_template_string\s*\(|jinja2\.Template\s*\(|Template\s*\(|from_string\s*\()")
-DESER_RE = re.compile(r"(?i)(pickle\.loads?\s*\(|marshal\.loads\s*\(|\.unserialize\s*\(|yaml\.load\s*\()")
+TEMPLATE_CALL_RE = re.compile(r"(?i)(?:render_template_string|(?:jinja2\.)?Template|from_string)\s*\(")
+DESER_CALL_RE = re.compile(r"(?i)(?:pickle\.loads?|marshal\.loads|\.unserialize|yaml\.load)\s*\(")
 
 RULES = {
     "INJ-SQL-CONCAT": ("high", "SQL keyword with string concatenation / formatting on the same line"),
@@ -88,6 +90,40 @@ def collect_files(paths: list[str]) -> tuple[list[Path], list[str]]:
     return unique, errors
 
 
+def _iter_calls(text: str, pattern: re.Pattern[str]):
+    for match in pattern.finditer(text):
+        open_index = match.end() - 1
+        depth = 0
+        quote: str | None = None
+        escaped = False
+        close_index = open_index
+        for index in range(open_index, len(text)):
+            char = text[index]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+                continue
+            if char in "\"'`":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    close_index = index + 1
+                    break
+        yield match.start(), text[match.start() : close_index]
+
+
+def _is_comment(text: str, offset: int) -> bool:
+    line_start = text.rfind("\n", 0, offset) + 1
+    return text[line_start:].lstrip().startswith(("#", "//", "/*", "*"))
+
+
 def scan_text(text: str, path: str) -> list[Finding]:
     findings: list[Finding] = []
     for index, line in enumerate(text.splitlines()):
@@ -102,10 +138,24 @@ def scan_text(text: str, path: str) -> list[Finding]:
             findings.append(Finding("INJ-CMD-SHELL", "high", source, line.strip()[:140]))
         if CODE_EXEC_RE.search(line) and user_input:
             findings.append(Finding("INJ-CODE-EXEC", "high", source, line.strip()[:140]))
-        if TEMPLATE_RE.search(line) and user_input:
-            findings.append(Finding("INJ-TEMPLATE-INJECTION", "high", source, line.strip()[:140]))
-        if DESER_RE.search(line) and "SafeLoader" not in line:
-            findings.append(Finding("INJ-UNSAFE-DESERIALIZATION", "high", source, line.strip()[:140]))
+    for offset, call in _iter_calls(text, TEMPLATE_CALL_RE):
+        if not _is_comment(text, offset) and USER_INPUT_RE.search(call):
+            line_no = text.count("\n", 0, offset) + 1
+            findings.append(
+                Finding("INJ-TEMPLATE-INJECTION", "high", f"{path}:{line_no}", call.replace("\n", " ")[:140])
+            )
+    for offset, call in _iter_calls(text, DESER_CALL_RE):
+        if _is_comment(text, offset) or re.search(r"(?i)\bC?SafeLoader\b", call):
+            continue
+        line_no = text.count("\n", 0, offset) + 1
+        findings.append(
+            Finding(
+                "INJ-UNSAFE-DESERIALIZATION",
+                "high",
+                f"{path}:{line_no}",
+                call.replace("\n", " ")[:140],
+            )
+        )
     return findings
 
 

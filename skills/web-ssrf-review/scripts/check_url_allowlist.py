@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Offline heuristic scan for SSRF-prone fetch calls and weak URL allow-list logic.
 
-Line-based candidates: request / user input passed to an HTTP client on the same line, allow-list
-values containing a wildcard, ``startswith('http')`` used as validation, block-list-only checks
-of loopback / metadata addresses and explicit ``allow_redirects=True``. It never sends a request,
-never resolves a host and never modifies files.
+Line-based candidates plus balanced call scanning for multi-line fetch calls: request / user input
+passed to an HTTP client, allow-list values containing a wildcard, ``startswith('http')`` used as
+validation, block-list-only checks of loopback / metadata addresses and explicit
+``allow_redirects=True``. It never sends a request, never resolves a host and never modifies files.
 
 Usage:
     python check_url_allowlist.py --path ./src
@@ -33,12 +33,19 @@ USER_INPUT_RE = re.compile(
     r"(?i)(request\.(?:args|form|json|values|GET|POST|query|params|files|data)|req\.(?:query|params|body)"
     r"|c\.(?:Query|Param|PostForm)|r\.URL\.Query|@RequestParam|@PathVariable|GetQuery|params\[|query\.get\("
     r"|ctx\.query|request\.getParameter|\$_GET|\$_POST|context\.Request"
+    r"|request\.get_(?:json|data)\s*\("
     r"|\b(?:user|input|req|request|target|dest|next|callback|image|feed|webhook|remote|external)_?(?:url|uri)\b)"
 )
 FETCH_RE = re.compile(
     r"(?i)(requests\.(?:get|post|put|patch|delete|head|request)\s*\(|httpx\.\w+\s*\(|urlopen\s*\("
     r"|http\.(?:Get|Post|NewRequest)\s*\(|axios\.(?:get|post|put|request)\s*\(|\bfetch\s*\(|curl_exec\s*\("
-    r"|file_get_contents\s*\(|RestTemplate|WebClient|Net::HTTP)"
+    r"|file_get_contents\s*\(|(?:session|client|http_client)\.(?:get|post|put|patch|delete|head|request)\s*\("
+    r"|RestTemplate|WebClient|Net::HTTP)"
+)
+MULTILINE_FETCH_RE = re.compile(
+    r"(?i)(requests\.(?:get|post|put|patch|delete|head|request)\s*\(|httpx\.\w+\s*\(|urlopen\s*\("
+    r"|http\.(?:Get|Post|NewRequest)\s*\(|axios\.(?:get|post|put|request)\s*\(|\bfetch\s*\(|curl_exec\s*\("
+    r"|file_get_contents\s*\(|(?:session|client|http_client)\.(?:get|post|put|patch|delete|head|request)\s*\()"
 )
 ALLOWLIST_WILDCARD_RE = re.compile(
     r"(?i)(allow(?:ed)?[_ -]?(?:hosts?|domains?|urls?|origins?)|whitelist)[^\n]{0,40}([\"']\*[\"']|\.\*|\^https?\?://\.\*)"
@@ -95,6 +102,7 @@ def collect_files(paths: list[str]) -> tuple[list[Path], list[str]]:
 
 def scan_text(text: str, path: str) -> list[Finding]:
     findings: list[Finding] = []
+    reported_fetch_lines: set[int] = set()
     for index, line in enumerate(text.splitlines()):
         source = f"{path}:{index + 1}"
         stripped = line.lstrip()
@@ -104,6 +112,7 @@ def scan_text(text: str, path: str) -> list[Finding]:
             continue
         if FETCH_RE.search(line) and USER_INPUT_RE.search(line):
             findings.append(Finding("SSRF-FETCH-INPUT", "medium", source, line.strip()[:140]))
+            reported_fetch_lines.add(index + 1)
         if ALLOWLIST_WILDCARD_RE.search(line):
             findings.append(Finding("SSRF-ALLOWLIST-WILDCARD", "high", source, line.strip()[:140]))
         if STARTSWITH_RE.search(line):
@@ -112,6 +121,42 @@ def scan_text(text: str, path: str) -> list[Finding]:
             findings.append(Finding("SSRF-BLOCKLIST-ONLY", "medium", source, line.strip()[:140]))
         if REDIRECTS_ON_RE.search(line):
             findings.append(Finding("SSRF-REDIRECTS-ON", "low", source, line.strip()[:140]))
+    for match in MULTILINE_FETCH_RE.finditer(text):
+        open_index = match.end() - 1
+        depth = 0
+        quote: str | None = None
+        escaped = False
+        close_index = open_index
+        for index in range(open_index, len(text)):
+            char = text[index]
+            if quote is not None:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+                continue
+            if char in "\"'`":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    close_index = index + 1
+                    break
+        call = text[match.start() : close_index]
+        line_no = text.count("\n", 0, match.start()) + 1
+        if "\n" in call and line_no not in reported_fetch_lines and USER_INPUT_RE.search(call):
+            findings.append(
+                Finding(
+                    "SSRF-FETCH-INPUT",
+                    "medium",
+                    f"{path}:{line_no}",
+                    call.replace("\n", " ")[:140],
+                )
+            )
     return findings
 
 

@@ -31,7 +31,7 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "bu
 USER_INPUT_RE = re.compile(
     r"(?i)(request\.(?:args|form|json|values|GET|POST|query|params|files)|req\.(?:query|params|body)"
     r"|c\.(?:Query|Param|PostForm)|r\.URL\.Query|@RequestParam|@PathVariable|GetQuery|params\[|query\.get\("
-    r"|ctx\.query|request\.getParameter|\$_GET|\$_POST|context\.Request)"
+    r"|ctx\.query|request\.getParameter|\$_GET|\$_POST|context\.Request|request\.get_(?:json|data)\s*\()"
 )
 JOIN_RE = re.compile(r"(?i)(os\.path\.join\s*\(|path\.join\s*\(|filepath\.Join\s*\(|new\s+File\s*\(|Paths\.get\s*\(|Path\.Combine\s*\()")
 OPEN_RE = re.compile(
