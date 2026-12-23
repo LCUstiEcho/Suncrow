@@ -25,6 +25,7 @@ import (
 	"github.com/LCUstiEcho/suncrow/intercept"
 	"github.com/LCUstiEcho/suncrow/llmrec"
 	"github.com/LCUstiEcho/suncrow/sandbox"
+	"github.com/LCUstiEcho/suncrow/server/perm"
 )
 
 // judgeWorkerLane is the usage-ledger "worker" label for intercept fallback-judge
@@ -883,6 +884,10 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, err.Error())
 		return
 	}
+	if err := s.checkL5AccessApproval(id, s.requestPrincipal(r).Permissions(), req.Decision == "allowed"); err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
 	// On a target request "allowed" pins the addresses the request displayed.
 	// Every human decision records who took it and from where.
 	if err := s.m.interceptor.DecideWithActor(id, req.Decision == "allowed", actor); err != nil {
@@ -990,6 +995,7 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := s.approvalActor(r, clientIP(r, s.trustedProxies))
 	approver := actor.Username
+	approverRole := s.requestPrincipal(r).Permissions()
 	if req.Decision == "allowed" && s.m != nil && s.m.pg != nil {
 		var pendingRows []db.InterceptPending
 		var highRisk []batchHighRiskItem
@@ -1071,6 +1077,8 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 		res := batchDecideResult{ID: id, OK: true}
 		if err := s.rejectAccessSelfApproval(id, approver); err != nil {
 			res.OK, res.Error = false, err.Error()
+		} else if err := s.checkL5AccessApproval(id, approverRole, req.Decision == "allowed"); err != nil {
+			res.OK, res.Error = false, err.Error()
 		} else if err := s.m.interceptor.DecideWithActor(id, req.Decision == "allowed", actor); err != nil {
 			res.OK, res.Error = false, err.Error()
 		} else {
@@ -1107,6 +1115,30 @@ func (s *Server) rejectAccessSelfApproval(pendingID int64, approver string) erro
 	}
 	if in.Requester != "" && in.Requester == approver {
 		return errors.New("requester cannot approve their own Access action")
+	}
+	return nil
+}
+
+// checkL5AccessApproval enforces the design's L5 ApprovePolicy gate. Denials
+// need only the base approval capability.
+// shortcut: explicit reason and typed confirmation remain UI-only; DecideWithActor takes no reason yet.
+func (s *Server) checkL5AccessApproval(pendingID int64, role perm.Perm, allow bool) error {
+	if !allow || s == nil || s.m == nil || s.m.pg == nil {
+		return nil
+	}
+	p, err := s.m.pg.GetInterceptPending(pendingID)
+	if err != nil || p == nil || !strings.HasPrefix(p.ToolName, "access_") {
+		return nil
+	}
+	var in struct {
+		ApprovalL5 bool   `json:"approval_l5"`
+		RiskTier   string `json:"risk_tier"`
+	}
+	if len(p.ToolInput) > 0 {
+		_ = json.Unmarshal(p.ToolInput, &in)
+	}
+	if (in.ApprovalL5 || strings.EqualFold(in.RiskTier, "L5")) && !role.Has(perm.ApprovePolicy) {
+		return errors.New("L5 Access approval requires ApprovePolicy")
 	}
 	return nil
 }
