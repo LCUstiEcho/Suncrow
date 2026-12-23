@@ -92,10 +92,11 @@ const (
 )
 
 const (
-	NodePlacementLocalOnly  = "local_only"
-	NodePlacementLocalFirst = "local_first"
-	NodePlacementAuto       = "auto"
-	NodePlacementPinned     = "pinned"
+	NodePlacementLocalOnly       = "local_only"
+	NodePlacementLocalFirst      = "local_first"
+	NodePlacementAuto            = "auto"
+	NodePlacementRemoteOptimized = "remote_optimized"
+	NodePlacementPinned          = "pinned"
 )
 
 const (
@@ -241,13 +242,27 @@ type JobFilter struct {
 // JobProgress is the display rollup for a job list. It is computed from the
 // work-item, observation and candidate tables, not from a stored counter.
 type JobProgress struct {
-	WorkItems     int      `json:"work_items"`
-	WorkDone      int      `json:"work_done"`
-	WorkSucceeded int      `json:"work_succeeded"`
-	WorkFailed    int      `json:"work_failed"`
-	Observations  int      `json:"observations"`
-	Candidates    int      `json:"candidates"`
-	Engines       []string `json:"engines"`
+	WorkItems     int            `json:"work_items"`
+	WorkDone      int            `json:"work_done"`
+	WorkSucceeded int            `json:"work_succeeded"`
+	WorkFailed    int            `json:"work_failed"`
+	Observations  int            `json:"observations"`
+	Candidates    int            `json:"candidates"`
+	Engines       []string       `json:"engines"`
+	Nodes         []JobNodeUsage `json:"nodes,omitempty"`
+}
+
+// JobNodeUsage is the computed node placement history for one job. Runs are
+// immutable execution snapshots, so this reflects where work actually ran
+// rather than the schedule's placement choice.
+type JobNodeUsage struct {
+	NodeID    int64  `json:"node_id"`
+	NodeName  string `json:"node_name"`
+	NodeKind  string `json:"node_kind"`
+	Runs      int    `json:"runs"`
+	Running   int    `json:"running"`
+	Succeeded int    `json:"succeeded"`
+	Failed    int    `json:"failed"`
 }
 
 // AssetDiffSnapshot is the newest normalized observation for one asset in a
@@ -392,8 +407,17 @@ type Node struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	// Health and LastCommand are computed by the HTTP layer from the last
 	// heartbeat and the command queue. They are not stored columns.
-	Health      *NodeHealth  `json:"health,omitempty"`
-	LastCommand *NodeCommand `json:"last_command,omitempty"`
+	Health      *NodeHealth   `json:"health,omitempty"`
+	LastCommand *NodeCommand  `json:"last_command,omitempty"`
+	Workload    *NodeWorkload `json:"workload,omitempty"`
+}
+
+// NodeWorkload is the node's active lease load, computed from scan_work_items.
+type NodeWorkload struct {
+	ActiveWorkItems int `json:"active_work_items"`
+	Running         int `json:"running"`
+	Leased          int `json:"leased"`
+	ActiveJobs      int `json:"active_jobs"`
 }
 
 // NodeEvent is append-only node lifecycle history.
@@ -639,7 +663,7 @@ func ValidTargetSource(v string) bool {
 func ValidNodePlacement(v string) bool {
 	switch v {
 	case NodePlacementLocalOnly, NodePlacementLocalFirst,
-		NodePlacementAuto, NodePlacementPinned:
+		NodePlacementAuto, NodePlacementRemoteOptimized, NodePlacementPinned:
 		return true
 	}
 	return false

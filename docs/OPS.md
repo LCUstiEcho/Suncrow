@@ -335,6 +335,11 @@ healthy and persists the fallback, so an HTTPS/DNS/certificate failure does not
 leave the node in a permanent retry loop. If the panel later re-advertises the
 new URL and its probe succeeds, the node migrates again automatically.
 
+The same six-failure fallback probe runs during startup while the node is
+waiting for the control plane, so a stale persisted endpoint cannot keep
+restarting the container against a dead address once
+`SUNCROW_SCAN_CONTROL_PLANE` points at a reachable control plane.
+
 Rollback is the same operation in reverse: point `SUNCROW_SCAN_PUBLIC_URL` back
 at the old reachable URL. If a node is stranded, set
 `SUNCROW_SCAN_CONTROL_PLANE_FORCE=1` (and the desired
@@ -358,6 +363,32 @@ deduplicated alert per drift/resource episode on the channel that opts into
 "scan node health". CPU, memory, disk and NIC telemetry also bounds effective
 concurrency and engine eligibility, so a saturated node idles instead of
 failing work.
+
+#### Automatic concurrency
+
+With `SUNCROW_SCAN_CONCURRENCY=0` (the default) a node reports
+`concurrency_mode: auto` together with its hardware telemetry and the engine
+resource envelope (`capacity_envelope`: docker `--cpus`, `--memory` and 2 GiB
+of disk per slot, defaults 2 CPUs / 1 GiB). The control plane derives the
+configured ceiling from those numbers on every heartbeat:
+
+- CPU: `floor((cores - reserved) * 2 / engine_cpus)`; two slots per core is a
+  deliberate oversubscription upper bound for I/O-bound scanners, while live
+  load pressure still halves or pauses a node that bursts.
+- Memory: `floor((mem_total - reserved) / engine_memory)`.
+- Disk: `floor(disk_free / disk_per_slot)`.
+- The result is clamped to 1..32 slots; a node without telemetry falls back
+  to one slot.
+
+Remote nodes reserve an eighth of the cores (at least one) and a quarter of
+memory (at least 1 GiB) for the OS, Docker daemon and node process. The
+built-in local node reserves half of both (at least 1 core / 2 GiB) because it
+shares the host with the panel, PostgreSQL and sandbox workers. That is why
+the same numbers yield different capacities per node kind. The formula lives
+in `scan/capacity.go` and is shared by the node process (semaphore sizing) and
+the control plane (claim limit and UI health). Setting a positive
+`SUNCROW_SCAN_CONCURRENCY` reports `concurrency_mode: fixed`; the operator
+ceiling is then still bounded by the same engine envelope and live pressure.
 
 Upgrading a remote node is a pinned-digest operation: `POST
 /api/scan/nodes/{id}/upgrade` accepts a repository and `sha256:` digest (or the

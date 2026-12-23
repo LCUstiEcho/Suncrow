@@ -5,8 +5,6 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   DatabaseIcon,
   FingerprintIcon,
   ListTreeIcon,
@@ -20,6 +18,7 @@ import {
 import { toast } from "sonner";
 
 import { RefreshButton } from "@/components/refresh-button";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -37,6 +36,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
@@ -83,6 +83,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
   const [view, setView] = React.useState<"custom" | "bundled">("custom");
   const [packQuery, setPackQuery] = React.useState("");
   const [packPage, setPackPage] = React.useState(1);
+  const [packPageSize, setPackPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [packCategory, setPackCategory] = React.useState("");
   const [packCompany, setPackCompany] = React.useState("");
   const [packFacets, setPackFacets] = React.useState<ExpressionFacets>(emptyFacets);
@@ -102,7 +103,6 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
   const [importFile, setImportFile] = React.useState<File | null>(null);
   const [importName, setImportName] = React.useState("");
   const [importVersion, setImportVersion] = React.useState("");
-  const packPageSize = 50;
   const bundledPack = packages.find((pack) => pack.source === "scopesentry-bundled") ?? packages[0] ?? null;
   const importedPacks = bundledPack ? packages.filter((pack) => pack !== bundledPack) : packages;
 
@@ -168,7 +168,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [view, packCategory, packCompany, packPage, packQuery]);
+  }, [view, packCategory, packCompany, packPage, packPageSize, packQuery]);
 
   const openPack = (query = "") => {
     setPackQuery(query);
@@ -178,7 +178,6 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
       document.getElementById("fingerprint-rule-browser")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   };
-  const packPages = Math.max(1, Math.ceil(packTotal / packPageSize));
   const hasPackFilters = Boolean(packQuery.trim() || packCategory || packCompany);
   const clearPackFilters = () => {
     setPackQuery("");
@@ -221,6 +220,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
         .some((value) => String(value).toLowerCase().includes(needle));
     });
   }, [rules, query, sourceFilter]);
+  const customPagination = useClientPagination(filteredRules, `${query}\u0000${sourceFilter}`);
 
   const localizeSummary = React.useCallback(
     (summary: string) =>
@@ -529,9 +529,9 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   </Select>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border">
                 <Table containerClassName="overflow-visible">
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead className="w-16">{t("Enabled")}</TableHead>
                       <TableHead>{t("Name")}</TableHead>
@@ -545,7 +545,7 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredRules.map((rule) => (
+                    {customPagination.pageItems.map((rule) => (
                       <TableRow key={rule.id} className="hover:bg-muted/30">
                         <TableCell>
                           <Badge variant={rule.enabled ? "default" : "secondary"} className="text-[10px]">
@@ -608,6 +608,14 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   </TableBody>
                 </Table>
               </div>
+              <TablePagination
+                page={customPagination.page}
+                pageSize={customPagination.pageSize}
+                total={customPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={customPagination.setPage}
+                onPageSizeChange={customPagination.onPageSizeChange}
+              />
             </>
           ) : (
             <>
@@ -682,9 +690,9 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   ) : null}
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border">
                 <Table className="table-fixed" containerClassName="overflow-visible">
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead className="w-12">#</TableHead>
                       <TableHead>{t("Name")}</TableHead>
@@ -746,31 +754,17 @@ export function WebFingerprintsView({ embedded = false }: { embedded?: boolean }
                   </TableBody>
                 </Table>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground text-xs">
-                  {t("Page {page} of {pages}", { page: packPage, pages: packPages })}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={packLoading || packPage <= 1}
-                    onClick={() => setPackPage((value) => Math.max(1, value - 1))}
-                  >
-                    <ChevronLeftIcon className="size-4" />
-                    {t("Previous")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={packLoading || packPage >= packPages}
-                    onClick={() => setPackPage((value) => Math.min(packPages, value + 1))}
-                  >
-                    {t("Next")}
-                    <ChevronRightIcon className="size-4" />
-                  </Button>
-                </div>
-              </div>
+              <TablePagination
+                page={packPage}
+                pageSize={packPageSize}
+                total={packTotal}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={setPackPage}
+                onPageSizeChange={(nextSize) => {
+                  setPackPageSize(nextSize);
+                  setPackPage(1);
+                }}
+              />
             </>
           )}
         </CardContent>

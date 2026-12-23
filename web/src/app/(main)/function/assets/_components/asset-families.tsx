@@ -5,8 +5,6 @@ import * as React from "react";
 import {
   ArrowRightIcon,
   BoxesIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   GlobeIcon,
   LinkIcon,
   NetworkIcon,
@@ -16,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,8 +25,6 @@ import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import type { Asset, AssetFamilyDetail, AssetFamilySummary, AssetSourceKind, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const PAGE_SIZE = 25;
 
 const SOURCE_LABEL: Record<AssetSourceKind, string> = {
   manual: t("Manual"),
@@ -207,7 +204,8 @@ export function AssetFamiliesPanel({
 }) {
   const [query, setQuery] = React.useState("");
   const [search, setSearch] = React.useState("");
-  const [page, setPage] = React.useState(0);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [families, setFamilies] = React.useState<AssetFamilySummary[]>([]);
   const [total, setTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(true);
@@ -224,14 +222,14 @@ export function AssetFamiliesPanel({
   }, [query]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a scope or search change resets paging.
-  React.useEffect(() => setPage(0), [search, companyId, unassigned]);
+  React.useEffect(() => setPage(1), [search, companyId, unassigned]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey is an explicit manual-refresh trigger.
   React.useEffect(() => {
     const request = ++requestRef.current;
     setLoading(true);
     api
-      .assetFamilies(search, PAGE_SIZE, page * PAGE_SIZE, companyId, unassigned)
+      .assetFamilies(search, pageSize, (page - 1) * pageSize, companyId, unassigned)
       .then((result) => {
         if (requestRef.current !== request) return;
         setFamilies(result.families);
@@ -248,7 +246,7 @@ export function AssetFamiliesPanel({
     return () => {
       if (requestRef.current === request) requestRef.current++;
     };
-  }, [search, page, companyId, unassigned, reloadKey]);
+  }, [search, page, pageSize, companyId, unassigned, reloadKey]);
 
   React.useEffect(() => {
     if (!selected) {
@@ -276,7 +274,6 @@ export function AssetFamiliesPanel({
     };
   }, [selected, companyId, unassigned]);
 
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const allSources = React.useMemo(() => {
     const counts = new Map<string, number>();
     for (const family of families) {
@@ -460,36 +457,17 @@ export function AssetFamiliesPanel({
             </TableBody>
           </Table>
         </div>
-        {total > 0 && (
-          <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
-            <span className="tabular-nums">
-              {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} / {total}
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-7"
-                disabled={page <= 0 || loading}
-                onClick={() => setPage((value) => Math.max(0, value - 1))}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <span className="tabular-nums">
-                {page + 1} / {pageCount}
-              </span>
-              <Button
-                variant="outline"
-                size="icon"
-                className="size-7"
-                disabled={page + 1 >= pageCount || loading}
-                onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </div>
-          </div>
-        )}
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+        />
       </Card>
 
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>

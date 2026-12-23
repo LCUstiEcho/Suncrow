@@ -166,6 +166,23 @@ func (d *DB) tableExists(table string) (bool, error) {
 	return exists, err
 }
 
+// columnExists reports whether a relation reachable through search_path has the
+// named live column. Startup seeding uses it before touching columns introduced
+// by a migration that compatibility tests may intentionally omit.
+func (d *DB) columnExists(table, column string) (bool, error) {
+	var exists bool
+	err := d.QueryRow(`
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_attribute a
+    WHERE a.attrelid = to_regclass($1)
+      AND a.attname = $2
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+)`, table, column).Scan(&exists)
+	return exists, err
+}
+
 // ensureDatabase connects to the postgres system database and creates the target
 // database if it does not exist. dsn must be a postgres:// URL.
 func ensureDatabase(dsn string) error {

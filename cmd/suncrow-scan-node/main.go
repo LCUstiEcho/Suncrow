@@ -52,6 +52,8 @@ type config struct {
 	heartbeatInterval    time.Duration
 	leaseHeartbeat       time.Duration
 	maxConcurrency       int
+	concurrencyMode      string
+	capacityEnvelope     scan.CapacityEnvelope
 	docker               string
 	engineImage          string
 	allowUnpinned        bool
@@ -89,7 +91,7 @@ func main() {
 	flag.DurationVar(&cfg.pollInterval, "poll", 3*time.Second, "claim poll interval")
 	flag.DurationVar(&cfg.heartbeatInterval, "heartbeat", 10*time.Second, "node heartbeat interval")
 	flag.DurationVar(&cfg.leaseHeartbeat, "lease-heartbeat", 15*time.Second, "work item heartbeat interval")
-	flag.IntVar(&cfg.maxConcurrency, "concurrency", envInt("SUNCROW_SCAN_CONCURRENCY", 0), "maximum concurrent engines (0 = auto from host CPU/memory)")
+	flag.IntVar(&cfg.maxConcurrency, "concurrency", envInt("SUNCROW_SCAN_CONCURRENCY", 0), "maximum concurrent engines (0 = auto from reported hardware and engine envelope)")
 	flag.StringVar(&cfg.docker, "docker", "docker", "docker CLI path")
 	flag.StringVar(&cfg.engineImage, "engine-image", os.Getenv("SUNCROW_SCAN_ENGINE_IMAGE"), "fallback engine image when the pack has none")
 	flag.BoolVar(&cfg.allowUnpinned, "allow-unpinned", os.Getenv("SUNCROW_SCAN_ALLOW_UNPINNED") == "1", "allow a local image without a sha256 digest")
@@ -143,8 +145,20 @@ func main() {
 	if cfg.instanceID == "" {
 		cfg.instanceID = randomID()
 	}
-	if cfg.maxConcurrency <= 0 {
-		cfg.maxConcurrency = autoConcurrency(runtime.NumCPU(), hostMemoryMiB())
+	cfg.capacityEnvelope = scan.CapacityEnvelope{
+		EngineCPUs:        scan.ParseEngineCPUs(cfg.engineCPUs),
+		EngineMemoryBytes: scan.ParseByteSize(cfg.engineMemory),
+		DiskPerSlotBytes:  scan.DefaultDiskPerSlotBytes,
+	}
+	if cfg.maxConcurrency > 0 {
+		cfg.concurrencyMode = scan.ConcurrencyModeFixed
+	} else {
+		cfg.concurrencyMode = scan.ConcurrencyModeAuto
+		// The node only knows its own hardware, not whether it runs on the
+		// control-plane host, so it sizes its local semaphore with the
+		// dedicated-host reserve. The control plane applies the stricter
+		// shared-host reserve for local nodes when it computes claims.
+		cfg.maxConcurrency = scan.AutoCapacity(scan.CollectHardware(cfg.workRoot), cfg.capacityEnvelope, "")
 	}
 	if cfg.nodeToken == "" && cfg.tokenFile != "" {
 		if b, err := os.ReadFile(cfg.tokenFile); err == nil {
@@ -191,20 +205,6 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
-}
-
-// autoConcurrency leaves CPU and memory headroom for the panel, PostgreSQL and
-// the Docker daemon. Two concurrent engines at two CPUs each can otherwise
-// saturate a four-core host, which delays lease heartbeats and makes a healthy
-// job look stuck.
-func autoConcurrency(cpus, memMiB int) int {
-	if cpus > 0 && cpus <= 4 {
-		return 1
-	}
-	if memMiB > 0 && memMiB < 8192 {
-		return 1
-	}
-	return 2
 }
 
 func envDuration(key string, fallback time.Duration) time.Duration {
@@ -423,9 +423,11 @@ func capabilities(cfg config) json.RawMessage {
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"arch": runtime.GOARCH, "runtime": "docker", "engines": engines,
-		"max_concurrency": cfg.maxConcurrency,
-		"egress_mode":     egressMode(cfg),
-		"hardware":        scan.CollectHardware(cfg.workRoot),
+		"max_concurrency":   cfg.maxConcurrency,
+		"concurrency_mode":  cfg.concurrencyMode,
+		"capacity_envelope": cfg.capacityEnvelope,
+		"egress_mode":       egressMode(cfg),
+		"hardware":          scan.CollectHardware(cfg.workRoot),
 	})
 	return raw
 }
@@ -490,7 +492,7 @@ var controlPlaneRetryInterval = 5 * time.Second
 // first EOF would burn a restart and discard a freshly leased work item.
 func (c *nodeClient) awaitControlPlane(ctx context.Context) error {
 	deadline := time.Now().Add(controlPlaneStartupTimeout)
-	for {
+	for attempt := 1; ; attempt++ {
 		err := c.heartbeat(ctx)
 		if err == nil {
 			return nil
@@ -499,6 +501,14 @@ func (c *nodeClient) awaitControlPlane(ctx context.Context) error {
 			return err
 		}
 		log.Printf("[scan-node] waiting for control plane: %v", err)
+		// A persisted endpoint from an earlier migration must not wedge
+		// startup after the operator re-points the container at a reachable
+		// control plane: the heartbeat loop's fallback never runs when the
+		// process exits on the startup timeout, so Docker would keep
+		// restarting the node against the same dead persisted URL.
+		if attempt%controlPlaneFallbackAfter == 0 {
+			c.tryFallbackControlPlane(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

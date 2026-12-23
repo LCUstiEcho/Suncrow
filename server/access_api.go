@@ -529,9 +529,15 @@ func (s *Server) listAccessSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	total, err := s.accessDB().CountPostexSessions(r.Context(), f)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessions": sessions,
 		"count":    len(sessions),
+		"total":    total,
 		"limit":    f.Limit,
 		"offset":   f.Offset,
 	})

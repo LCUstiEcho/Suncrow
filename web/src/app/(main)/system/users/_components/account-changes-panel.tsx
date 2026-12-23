@@ -4,7 +4,6 @@ import * as React from "react";
 
 import {
   Ban,
-  ChevronDown,
   Download,
   KeyRound,
   Link2,
@@ -21,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { RefreshButton } from "@/components/refresh-button";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -136,34 +136,40 @@ function eventMeta(action: string) {
 
 export function AccountChangesPanel() {
   const [events, setEvents] = React.useState<UserAuditEvent[]>([]);
-  const [next, setNext] = React.useState<{ cursor: number; before: string } | null>(null);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [total, setTotal] = React.useState(0);
   const [query, setQuery] = React.useState("");
   const [action, setAction] = React.useState("all");
   const [loading, setLoading] = React.useState(true);
-  const [loadingMore, setLoadingMore] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
   const seqRef = React.useRef(0);
 
   const hasFilters = query.trim() !== "" || action !== "all";
 
-  const fetchPage = React.useCallback(
-    async (cursor?: { cursor: number; before: string }) => {
-      const seq = ++seqRef.current;
-      const out = await api.adminAudit({
-        scope: "user",
-        query: query.trim(),
-        action: action === "all" ? "" : action,
-        before: cursor?.before,
-        cursor: cursor?.cursor,
-        limit: 50,
-      });
-      if (seq !== seqRef.current) return;
-      setEvents((current) => (cursor ? [...current, ...out.events] : out.events));
-      const last = out.events[out.events.length - 1];
-      setNext(out.nextCursor && last ? { cursor: out.nextCursor, before: last.occurred_at } : null);
-    },
-    [action, query],
-  );
+  const fetchPage = React.useCallback(async () => {
+    const seq = ++seqRef.current;
+    const out = await api.adminAudit({
+      scope: "user",
+      query: query.trim(),
+      action: action === "all" ? "" : action,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    });
+    if (seq !== seqRef.current) return;
+    if (out.total === 0 && page > 1) {
+      setPage(1);
+    } else if (out.total > 0 && (page - 1) * pageSize >= out.total) {
+      setPage(Math.max(1, Math.ceil(out.total / pageSize)));
+    }
+    setEvents(out.events);
+    setTotal(out.total);
+  }, [action, query, page, pageSize]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters reset pagination.
+  React.useEffect(() => {
+    setPage(1);
+  }, [action, query]);
 
   React.useEffect(() => {
     let alive = true;
@@ -214,18 +220,6 @@ export function AccountChangesPanel() {
     }
   }
 
-  async function loadMore() {
-    if (!next || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      await fetchPage(next);
-    } catch (err) {
-      toast.error((err as Error).message);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
   return (
     <div className="flex w-full flex-col gap-4 md:gap-5">
       <div className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
@@ -264,7 +258,7 @@ export function AccountChangesPanel() {
               </Select>
               <span className="ml-auto inline-flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
                 <UserCog className="size-3.5" />
-                {t("{count} loaded", { count: events.length })}
+                {t("{total} total", { total })}
               </span>
               <Button size="sm" variant="outline" onClick={() => void exportCSV()} disabled={exporting}>
                 {exporting ? <RefreshCw className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -275,105 +269,110 @@ export function AccountChangesPanel() {
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4 md:pl-6">{t("Time")}</TableHead>
-                <TableHead>{t("Changed by")}</TableHead>
-                <TableHead>{t("Change")}</TableHead>
-                <TableHead>{t("Account")}</TableHead>
-                <TableHead className="pr-4 md:pr-6">{t("Details")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading &&
-                events.length === 0 &&
-                [0, 1, 2, 3, 4].map((i) => (
-                  <TableRow key={i} className="hover:bg-transparent">
-                    <TableCell className="pl-4 md:pl-6">
-                      <div className="space-y-1.5">
-                        <Skeleton className="h-4 w-16" />
-                        <Skeleton className="h-3 w-20" />
+          <div className="scrollbar-soft max-h-[60vh] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-4 md:pl-6">{t("Time")}</TableHead>
+                  <TableHead>{t("Changed by")}</TableHead>
+                  <TableHead>{t("Change")}</TableHead>
+                  <TableHead>{t("Account")}</TableHead>
+                  <TableHead className="pr-4 md:pr-6">{t("Details")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading &&
+                  events.length === 0 &&
+                  [0, 1, 2, 3, 4].map((i) => (
+                    <TableRow key={i} className="hover:bg-transparent">
+                      <TableCell className="pl-4 md:pl-6">
+                        <div className="space-y-1.5">
+                          <Skeleton className="h-4 w-16" />
+                          <Skeleton className="h-3 w-20" />
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-24" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-5 w-28 rounded-full" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-24" />
+                      </TableCell>
+                      <TableCell className="pr-4 md:pr-6">
+                        <Skeleton className="h-4 w-56" />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                {events.map((event) => {
+                  const meta = eventMeta(event.action);
+                  const Icon = meta.icon;
+                  const occurred = new Date(event.occurred_at);
+                  return (
+                    <TableRow key={event.id}>
+                      <TableCell className="whitespace-nowrap pl-4 align-top md:pl-6">
+                        <div className="font-medium tabular-nums">{occurred.toLocaleTimeString(intlLocale)}</div>
+                        <div className="text-muted-foreground text-xs">{occurred.toLocaleDateString(intlLocale)}</div>
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <div className="font-medium">{event.actor_id || t("System")}</div>
+                        <div className="mt-0.5 font-mono text-muted-foreground text-xs">{event.remote_addr || "—"}</div>
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <Badge variant="outline" className={cn("gap-1.5", meta.className)}>
+                          <Icon className="size-3" />
+                          {meta.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="align-top font-medium">{event.target || "—"}</TableCell>
+                      <TableCell className="pr-4 align-top md:pr-6">
+                        <p className="line-clamp-2 text-muted-foreground text-xs" title={accountAuditDetailText(event)}>
+                          {accountAuditDetailText(event)}
+                        </p>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+                {!loading && events.length === 0 && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={5} className="p-0">
+                      <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+                        <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+                          <UserCog className="size-5" />
+                        </span>
+                        <p className="font-medium text-sm">{t("No account changes match the filters")}</p>
+                        {hasFilters && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="mt-1"
+                            onClick={() => {
+                              setQuery("");
+                              setAction("all");
+                            }}
+                          >
+                            {t("Clear filters")}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-5 w-28 rounded-full" />
-                    </TableCell>
-                    <TableCell>
-                      <Skeleton className="h-4 w-24" />
-                    </TableCell>
-                    <TableCell className="pr-4 md:pr-6">
-                      <Skeleton className="h-4 w-56" />
-                    </TableCell>
                   </TableRow>
-                ))}
-              {events.map((event) => {
-                const meta = eventMeta(event.action);
-                const Icon = meta.icon;
-                const occurred = new Date(event.occurred_at);
-                return (
-                  <TableRow key={event.id}>
-                    <TableCell className="whitespace-nowrap pl-4 align-top md:pl-6">
-                      <div className="font-medium tabular-nums">{occurred.toLocaleTimeString(intlLocale)}</div>
-                      <div className="text-muted-foreground text-xs">{occurred.toLocaleDateString(intlLocale)}</div>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <div className="font-medium">{event.actor_id || t("System")}</div>
-                      <div className="mt-0.5 font-mono text-muted-foreground text-xs">{event.remote_addr || "—"}</div>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <Badge variant="outline" className={cn("gap-1.5", meta.className)}>
-                        <Icon className="size-3" />
-                        {meta.label}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="align-top font-medium">{event.target || "—"}</TableCell>
-                    <TableCell className="pr-4 align-top md:pr-6">
-                      <p className="line-clamp-2 text-muted-foreground text-xs" title={accountAuditDetailText(event)}>
-                        {accountAuditDetailText(event)}
-                      </p>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-              {!loading && events.length === 0 && (
-                <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={5} className="p-0">
-                    <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
-                      <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
-                        <UserCog className="size-5" />
-                      </span>
-                      <p className="font-medium text-sm">{t("No account changes match the filters")}</p>
-                      {hasFilters && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="mt-1"
-                          onClick={() => {
-                            setQuery("");
-                            setAction("all");
-                          }}
-                        >
-                          {t("Clear filters")}
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-          {next && (
-            <div className="border-t p-3">
-              <Button variant="outline" className="w-full" onClick={() => void loadMore()} disabled={loadingMore}>
-                {loadingMore ? <RefreshCw className="size-4 animate-spin" /> : <ChevronDown className="size-4" />}
-                {loadingMore ? t("Loading…") : t("Load more")}
-              </Button>
-            </div>
-          )}
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </CardContent>
       </Card>
     </div>

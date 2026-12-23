@@ -86,11 +86,21 @@ type Asset struct {
 	// asset is loaded for the asset inventory UI. It is derived from
 	// asset_entry_scores and is not stored on the assets row itself.
 	Priority *AssetPrioritySummary `json:"priority,omitempty"`
+	// ExportRaw keeps the original JSON text for structured columns so export
+	// can decode large integers with UseNumber instead of losing precision
+	// through the display-oriented map fields.
+	ExportRaw map[string]json.RawMessage `json:"-"`
 	// Archive state lives on the mirrored asset_refs row (0142). Only the
 	// detail handler attaches it, and only for archived rows.
 	ArchivedAt    *time.Time `json:"archived_at,omitempty"`
 	ArchivedBy    string     `json:"archived_by,omitempty"`
 	ArchiveReason string     `json:"archive_reason,omitempty"`
+	// Export-only ownership context. Listing and detail callers may leave these
+	// empty; export builders attach them in batches before serialization.
+	OwnerScopeID   *int64 `json:"owner_scope_id,omitempty"`
+	OwnerScopeKind string `json:"owner_scope_kind,omitempty"`
+	CompanyName    string `json:"company_name,omitempty"`
+	Unassigned     bool   `json:"unassigned,omitempty"`
 }
 
 // AssetPrioritySummary is the compact asset-facing view of the highest
@@ -2360,6 +2370,21 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 		}
 		if len(tagsRaw) > 0 {
 			_ = json.Unmarshal(tagsRaw, &a.Tags)
+		}
+		rawFields := map[string]json.RawMessage{}
+		for key, value := range map[string][]byte{
+			"task_ids": taskIDsRaw, "bound_domains": boundDomainsRaw,
+			"open_ports": openPortsRaw, "record_value": recordValueRaw,
+			"technologies": techsRaw, "service_cpe": serviceCPERaw,
+			"auth": authRaw, "params": paramsRaw, "extra": extraRaw,
+			"tls": tlsRaw, "tags": tagsRaw,
+		} {
+			if len(value) > 0 {
+				rawFields[key] = append(json.RawMessage(nil), value...)
+			}
+		}
+		if len(rawFields) > 0 {
+			a.ExportRaw = rawFields
 		}
 		out = append(out, a)
 	}

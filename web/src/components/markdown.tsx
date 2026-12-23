@@ -96,11 +96,13 @@ const components: Components = {
     );
   },
   table: ({ node, ...p }) => (
-    <div className="my-1.5 overflow-x-auto">
+    <div className="scrollbar-soft my-1.5 max-h-96 overflow-auto">
       <table className="w-full border-collapse text-xs" {...p} />
     </div>
   ),
-  th: ({ node, ...p }) => <th className="border border-border bg-muted/60 px-2 py-1 text-left font-medium" {...p} />,
+  th: ({ node, ...p }) => (
+    <th className="sticky top-0 z-10 border border-border bg-muted px-2 py-1 text-left font-medium" {...p} />
+  ),
   td: ({ node, ...p }) => <td className="border border-border px-2 py-1 align-top" {...p} />,
 };
 

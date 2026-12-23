@@ -8,7 +8,6 @@ import {
   FolderIcon,
   FolderPlusIcon,
   HardDriveIcon,
-  RefreshCwIcon,
   SaveIcon,
   Trash2Icon,
   UploadIcon,
@@ -17,6 +16,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -52,6 +53,7 @@ export default function WorkspacePage() {
   );
   const { list } = state;
   const { items: entries } = list;
+  const entriesPagination = useClientPagination(entries, path);
   // Counts as loading until the first listing settles (the list starts out idle).
   const loading = list.loading || !list.loaded;
   const { editor: edit, mkdir } = state;
@@ -158,7 +160,7 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader title={t("Workspace")} description={t("Browse, upload, and manage files in the shared workspace.")} />
       {/* Header: breadcrumb + actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -192,82 +194,92 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("Name")}</TableHead>
-                <TableHead className="w-28 text-right">{t("Size")}</TableHead>
-                <TableHead className="w-40">{t("Modified")}</TableHead>
-                <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {entries.length === 0 && (
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
-                  <TableCell colSpan={4} className="text-muted-foreground py-10 text-center text-sm">
-                    {loading ? t("Loading…") : t("Empty directory")}
-                  </TableCell>
+                  <TableHead>{t("Name")}</TableHead>
+                  <TableHead className="w-28 text-right">{t("Size")}</TableHead>
+                  <TableHead className="w-40">{t("Modified")}</TableHead>
+                  <TableHead className="w-24 text-right">{t("Actions")}</TableHead>
                 </TableRow>
-              )}
-              {entries.map((e) => (
-                <TableRow key={e.path}>
-                  <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => (e.dir ? navigateTo(e.path) : openFile(e))}
-                      className="flex items-center gap-2 text-left hover:underline"
-                    >
-                      {e.dir ? (
-                        <FolderIcon className="size-4 shrink-0 text-blue-500" />
-                      ) : (
-                        <FileIcon className="text-muted-foreground size-4 shrink-0" />
-                      )}
-                      <span className="truncate font-mono text-sm">{e.name}</span>
-                    </button>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-right font-mono text-xs">
-                    {e.dir ? "—" : formatBytes(e.size)}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">
-                    {formatShortDateTime(e.mtime, { year: true, seconds: false })}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      {!e.dir && (
+              </TableHeader>
+              <TableBody>
+                {entries.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-muted-foreground py-10 text-center text-sm">
+                      {loading ? t("Loading…") : t("Empty directory")}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {entriesPagination.pageItems.map((e) => (
+                  <TableRow key={e.path}>
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() => (e.dir ? navigateTo(e.path) : openFile(e))}
+                        className="flex items-center gap-2 text-left hover:underline"
+                      >
+                        {e.dir ? (
+                          <FolderIcon className="size-4 shrink-0 text-blue-500" />
+                        ) : (
+                          <FileIcon className="text-muted-foreground size-4 shrink-0" />
+                        )}
+                        <span className="truncate font-mono text-sm">{e.name}</span>
+                      </button>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-right font-mono text-xs">
+                      {e.dir ? "—" : formatBytes(e.size)}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      {formatShortDateTime(e.mtime, { year: true, seconds: false })}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-1">
+                        {!e.dir && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            title={t("Download")}
+                            onClick={() =>
+                              api
+                                .workspaceDownload(e.path)
+                                .catch((err) =>
+                                  toast.error(t("Download failed: {error}", { error: (err as Error).message })),
+                                )
+                            }
+                          >
+                            <DownloadIcon className="size-3.5" />
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7"
-                          title={t("Download")}
-                          onClick={() =>
-                            api
-                              .workspaceDownload(e.path)
-                              .catch((err) =>
-                                toast.error(t("Download failed: {error}", { error: (err as Error).message })),
-                              )
-                          }
+                          className="text-destructive size-7"
+                          title={t("Delete")}
+                          onClick={() => del(e)}
                         >
-                          <DownloadIcon className="size-3.5" />
+                          <Trash2Icon className="size-3.5" />
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive size-7"
-                        title={t("Delete")}
-                        onClick={() => del(e)}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
+        <TablePagination
+          page={entriesPagination.page}
+          pageSize={entriesPagination.pageSize}
+          total={entriesPagination.total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={entriesPagination.setPage}
+          onPageSizeChange={entriesPagination.onPageSizeChange}
+        />
       </Card>
 
       {/* File view / edit */}

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -27,6 +28,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
@@ -125,6 +127,7 @@ export function AssetInterceptPanel({ onCountChange }: { onCountChange?: (count:
     () => filterAssetRules(rules, { query, kind: kindFilter, status: statusFilter, source: sourceFilter }),
     [rules, query, kindFilter, statusFilter, sourceFilter],
   );
+  const rulesPagination = useClientPagination(rows, `${query}|${kindFilter}|${statusFilter}|${sourceFilter}`);
   const queryActive = query.trim() !== "";
   const filtersActive = queryActive || kindFilter !== "all" || statusFilter !== "all" || sourceFilter !== "all";
 
@@ -235,7 +238,7 @@ export function AssetInterceptPanel({ onCountChange }: { onCountChange?: (count:
   const placeholder = KIND_OPTIONS.find((o) => o.value === form.kind)?.placeholder ?? "";
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl space-y-1">
           <p className="text-xs text-muted-foreground">
@@ -349,8 +352,8 @@ export function AssetInterceptPanel({ onCountChange }: { onCountChange?: (count:
         )}
       </div>
 
-      <Card>
-        <CardContent className="p-0">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <CardContent className="flex min-h-0 flex-1 flex-col p-0">
           {loading ? (
             <p className="p-6 text-sm text-muted-foreground">{t("Loading…")}</p>
           ) : rules.length === 0 ? (
@@ -371,86 +374,98 @@ export function AssetInterceptPanel({ onCountChange }: { onCountChange?: (count:
               </Button>
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[44px] text-right">#</TableHead>
-                  <TableHead className="w-[130px]">{t("Type")}</TableHead>
-                  <TableHead>{t("Match content")}</TableHead>
-                  <TableHead>{t("Note")}</TableHead>
-                  <TableHead className="w-[64px] text-center">{t("Enabled")}</TableHead>
-                  <TableHead className="w-[80px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map(({ rule, index }) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
-                    <TableCell className="text-right">
-                      <span className="font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
-                    </TableCell>
-                    <TableCell>
-                      <KindBadge kind={rule.kind} />
-                    </TableCell>
-                    <TableCell className="max-w-[280px]">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(rule)}
-                        className="block max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-left text-xs font-mono hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                        title={t("Edit rule")}
-                      >
-                        {rule.pattern}
-                      </button>
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      <div className="flex items-center gap-1.5">
-                        {rule.builtin && (
-                          <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
-                            {t("Built-in")}
-                          </Badge>
-                        )}
-                        <span className="truncate">{rule.note}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <Switch
-                          checked={rule.enabled}
-                          disabled={pendingToggleIds.has(rule.id)}
-                          onCheckedChange={() => handleToggle(rule)}
-                        />
-                        {pendingToggleIds.has(rule.id) && (
-                          <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-0.5">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7"
-                          onClick={() => openEdit(rule)}
-                          title={t("Edit rule")}
-                          aria-label={t("Edit rule")}
-                        >
-                          <PencilIcon className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => setDeleteTarget(rule)}
-                          title={t("Delete")}
-                          aria-label={t("Delete")}
-                        >
-                          <Trash2Icon className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <>
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-[44px] text-right">#</TableHead>
+                      <TableHead className="w-[130px]">{t("Type")}</TableHead>
+                      <TableHead>{t("Match content")}</TableHead>
+                      <TableHead>{t("Note")}</TableHead>
+                      <TableHead className="w-[64px] text-center">{t("Enabled")}</TableHead>
+                      <TableHead className="w-[80px]" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rulesPagination.pageItems.map(({ rule, index }) => (
+                      <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
+                        <TableCell className="text-right">
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+                        </TableCell>
+                        <TableCell>
+                          <KindBadge kind={rule.kind} />
+                        </TableCell>
+                        <TableCell className="max-w-[280px]">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(rule)}
+                            className="block max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-left text-xs font-mono hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                            title={t("Edit rule")}
+                          >
+                            {rule.pattern}
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          <div className="flex items-center gap-1.5">
+                            {rule.builtin && (
+                              <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
+                                {t("Built-in")}
+                              </Badge>
+                            )}
+                            <span className="truncate">{rule.note}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Switch
+                              checked={rule.enabled}
+                              disabled={pendingToggleIds.has(rule.id)}
+                              onCheckedChange={() => handleToggle(rule)}
+                            />
+                            {pendingToggleIds.has(rule.id) && (
+                              <Loader2Icon className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              onClick={() => openEdit(rule)}
+                              title={t("Edit rule")}
+                              aria-label={t("Edit rule")}
+                            >
+                              <PencilIcon className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive hover:text-destructive"
+                              onClick={() => setDeleteTarget(rule)}
+                              title={t("Delete")}
+                              aria-label={t("Delete")}
+                            >
+                              <Trash2Icon className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={rulesPagination.page}
+                pageSize={rulesPagination.pageSize}
+                total={rulesPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={rulesPagination.setPage}
+                onPageSizeChange={rulesPagination.onPageSizeChange}
+              />
+            </>
           )}
         </CardContent>
       </Card>

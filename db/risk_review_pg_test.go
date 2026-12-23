@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestRiskReviewFactsDigestStableAndFactScoped(t *testing.T) {
@@ -317,6 +318,57 @@ func TestRiskReviewRunLifecycleBudgetAndIdempotency(t *testing.T) {
 	ok3, err := store.ClaimRiskReviewDailyBudget(ctx, 2)
 	if err != nil || ok3 {
 		t.Fatalf("budget 3 must be denied: %v %v", ok3, err)
+	}
+	used, err := store.RiskReviewDailyCallsUsed(ctx)
+	if err != nil || used != 2 {
+		t.Fatalf("daily calls used=%d err=%v, want 2", used, err)
+	}
+}
+
+func TestRiskReviewAutoRunGateStopsRetryLoop(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_review_auto_gate"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	run, err := store.CreateRiskReviewRun(ctx, RiskReviewRunInput{
+		Trigger: "auto", Mode: "pending", Language: "zh-CN",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().UTC().Add(-time.Minute)
+	reason, err := store.RiskReviewAutoRunGate(ctx, since)
+	if err != nil || reason != "active" {
+		t.Fatalf("active gate=%q err=%v", reason, err)
+	}
+	if _, err := store.ClaimNextRiskReviewRun(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishRiskReviewRun(ctx, run.ID, "failed", RiskReviewRunCounts{}, "budget_exhausted", "daily budget exhausted"); err != nil {
+		t.Fatal(err)
+	}
+	reason, err = store.RiskReviewAutoRunGate(ctx, since)
+	if err != nil || reason != "cooldown" {
+		t.Fatalf("cooldown gate=%q err=%v", reason, err)
+	}
+	if _, err := d.ExecContext(ctx, `
+UPDATE risk_review_runs SET created_at = now() - interval '2 hours' WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	reason, err = store.RiskReviewAutoRunGate(ctx, since)
+	if err != nil || reason != "recent_failure" {
+		t.Fatalf("recent failure gate=%q err=%v", reason, err)
+	}
+	if _, err := d.ExecContext(ctx, `
+UPDATE risk_review_runs SET finished_at = now() - interval '2 hours' WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	reason, err = store.RiskReviewAutoRunGate(ctx, since)
+	if err != nil || reason != "" {
+		t.Fatalf("released gate=%q err=%v", reason, err)
 	}
 }
 

@@ -4,12 +4,13 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { CircleAlertIcon, CrosshairIcon, RadarIcon, RefreshCwIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react";
+import { CircleAlertIcon, CrosshairIcon, RadarIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,11 +27,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Company, CompanyAuthorization, ProxyCoverageResponse, ProxyNode } from "@/lib/types";
+import type { Company, ProxyCoverageResponse, ProxyNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const EMPTY: ProxyCoverageResponse = {
@@ -47,6 +48,7 @@ export default function ProxyCoveragePage() {
   const [probeOpen, setProbeOpen] = React.useState(false);
   const [authorizationOpen, setAuthorizationOpen] = React.useState(false);
   const [authorizeRequested, setAuthorizeRequested] = useQueryState("authorize", "0");
+  const pagination = useClientPagination(data.items, companyId);
 
   React.useEffect(() => {
     if (authorizeRequested !== "1") return;
@@ -117,37 +119,39 @@ export default function ProxyCoveragePage() {
     );
   } else {
     content = (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("Company")}</TableHead>
-            <TableHead>{t("Authorized scope")}</TableHead>
-            <TableHead>{t("Probe port")}</TableHead>
-            <TableHead>{t("Reachable nodes")}</TableHead>
-            <TableHead>{t("Last verified")}</TableHead>
-            <TableHead>{t("Status")}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {data.items.map((item) => (
-            <TableRow key={`${item.company_id}-${item.scope}-${item.port ?? ""}`}>
-              <TableCell>{item.company_name}</TableCell>
-              <TableCell className="font-mono text-xs">{item.scope}</TableCell>
-              <TableCell>{item.port ?? "—"}</TableCell>
-              <TableCell>{item.nodes.join(", ") || "—"}</TableCell>
-              <TableCell className="text-xs">{item.last_verified_at ?? "—"}</TableCell>
-              <TableCell>
-                <CoverageBadge status={item.status} />
-              </TableCell>
+      <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+        <Table>
+          <TableHeader className="sticky top-0 z-10 bg-card">
+            <TableRow>
+              <TableHead>{t("Company")}</TableHead>
+              <TableHead>{t("Authorized scope")}</TableHead>
+              <TableHead>{t("Probe port")}</TableHead>
+              <TableHead>{t("Reachable nodes")}</TableHead>
+              <TableHead>{t("Last verified")}</TableHead>
+              <TableHead>{t("Status")}</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {pagination.pageItems.map((item) => (
+              <TableRow key={`${item.company_id}-${item.scope}-${item.port ?? ""}`}>
+                <TableCell>{item.company_name}</TableCell>
+                <TableCell className="font-mono text-xs">{item.scope}</TableCell>
+                <TableCell>{item.port ?? "—"}</TableCell>
+                <TableCell>{item.nodes.join(", ") || "—"}</TableCell>
+                <TableCell className="text-xs">{item.last_verified_at ?? "—"}</TableCell>
+                <TableCell>
+                  <CoverageBadge status={item.status} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     );
   }
 
   return (
-    <div>
+    <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         className="mb-5"
         title={t("Network coverage")}
@@ -197,14 +201,26 @@ export default function ProxyCoveragePage() {
         ))}
       </div>
 
-      <Card>
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
         <CardHeader className="border-b">
           <CardTitle className="text-base">{t("Coverage matrix")}</CardTitle>
         </CardHeader>
-        <CardContent className="p-0">{content}</CardContent>
+        <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+          {content}
+          {!loading && data.items.length > 0 && (
+            <TablePagination
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              total={pagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.onPageSizeChange}
+            />
+          )}
+        </CardContent>
       </Card>
 
-      <p className="mt-3 text-muted-foreground text-xs">
+      <p className="mt-3 shrink-0 text-muted-foreground text-xs">
         {t(
           "This view never creates or edits network ranges. Company scope remains the source of truth for ownership; authorizations gate task launch.",
         )}

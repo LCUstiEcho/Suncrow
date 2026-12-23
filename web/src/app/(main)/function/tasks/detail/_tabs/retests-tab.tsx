@@ -4,13 +4,14 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { StatusBadge } from "@/components/status-badge";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,7 +19,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Finding } from "@/lib/types";
 
-import { initialRetestsTabState, PAGE_SIZE, retestsTabReducer } from "../_state/retests-tab.reducer";
+import { initialRetestsTabState, retestsTabReducer } from "../_state/retests-tab.reducer";
 
 function findingLabel(finding: Finding) {
   return finding.name?.trim() || finding.vulnclass.trim() || t("Uncategorized");
@@ -27,7 +28,7 @@ function findingLabel(finding: Finding) {
 export function RetestsTab({ taskId }: { taskId: string }) {
   const [state, dispatch] = React.useReducer(retestsTabReducer, initialRetestsTabState);
   const { selectedId, refreshVersion } = state;
-  const { page } = state.pagination;
+  const { page, size } = state.pagination;
   const { data, error } = state.list;
   const refresh = React.useCallback(() => dispatch({ type: "refreshRequested" }), []);
 
@@ -38,9 +39,9 @@ export function RetestsTab({ taskId }: { taskId: string }) {
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const result = await api.findingsPage({ task: taskId, page, pageSize: PAGE_SIZE, sort: "time" });
+        const result = await api.findingsPage({ task: taskId, page, pageSize: size, sort: "time" });
         if (disposed) return;
-        const lastPage = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
+        const lastPage = Math.max(1, Math.ceil(result.total / size));
         if (page > lastPage) {
           dispatch({ type: "pagination/pageChanged", page: lastPage });
           return;
@@ -58,7 +59,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [taskId, page, refreshVersion]);
+  }, [taskId, page, size, refreshVersion]);
 
   const loaded = data?.page === page;
   const findings = loaded ? data.items : [];
@@ -118,30 +119,15 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               </Empty>
             ) : null}
           </CardContent>
-          {data && data.total > PAGE_SIZE ? (
-            <CardFooter className="justify-between gap-2">
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("Previous page of vulnerabilities")}
-                disabled={page === 1}
-                onClick={() => dispatch({ type: "pagination/pageChanged", page: page - 1 })}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <span className="text-muted-foreground text-xs">
-                {t("Page {page} / {total}", { page, total: Math.ceil(data.total / PAGE_SIZE) })}
-              </span>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("Next page of vulnerabilities")}
-                disabled={page * PAGE_SIZE >= data.total}
-                onClick={() => dispatch({ type: "pagination/pageChanged", page: page + 1 })}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </CardFooter>
+          {data && data.total > 0 ? (
+            <TablePagination
+              page={page}
+              pageSize={size}
+              total={data.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage })}
+              onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+            />
           ) : null}
         </Card>
         {selected ? (

@@ -23,6 +23,7 @@ import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
+import { TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,7 +42,9 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { taskScopeDomainError } from "@/lib/company-scope";
@@ -534,6 +537,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     },
     { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 },
   );
+  const modelTokenPagination = useClientPagination(modelTokens, taskId);
 
   return (
     <div className="flex flex-col gap-4">
@@ -933,35 +937,50 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 </span>
               </div>
               {/* Per-model detail table */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-muted-foreground border-b text-left text-xs">
-                      <th className="py-1.5 pr-3 font-medium">{t("Model")}</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">{t("Calls")}</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">{t("Input")}</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">{t("Output")}</th>
-                      <th className="py-1.5 pr-3 text-right font-medium">{t("Cache read")}</th>
-                      <th className="py-1.5 text-right font-medium">{t("Hit rate")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {modelTokens.map((m) => (
-                      <tr key={m.model} className="border-b last:border-0">
-                        <td className="max-w-[16rem] truncate py-1.5 pr-3 font-mono text-xs" title={m.model}>
-                          {m.model}
-                        </td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{m.calls}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.input_tokens)}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.output_tokens)}</td>
-                        <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(m.cache_read_tokens)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-emerald-500">
-                          {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="overflow-hidden rounded-md border">
+                <div className="scrollbar-soft max-h-72 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                  <Table className="text-sm">
+                    <TableHeader className="sticky top-0 z-10 bg-card text-muted-foreground [&_th]:h-auto [&_th]:px-3 [&_th]:py-2 [&_th]:text-xs">
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>{t("Model")}</TableHead>
+                        <TableHead className="text-right">{t("Calls")}</TableHead>
+                        <TableHead className="text-right">{t("Input")}</TableHead>
+                        <TableHead className="text-right">{t("Output")}</TableHead>
+                        <TableHead className="text-right">{t("Cache read")}</TableHead>
+                        <TableHead className="text-right">{t("Hit rate")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {modelTokenPagination.pageItems.map((m) => (
+                        <TableRow key={m.model}>
+                          <TableCell className="max-w-[16rem] truncate px-3 py-1.5 font-mono text-xs" title={m.model}>
+                            {m.model}
+                          </TableCell>
+                          <TableCell className="px-3 py-1.5 text-right tabular-nums">{m.calls}</TableCell>
+                          <TableCell className="px-3 py-1.5 text-right tabular-nums">
+                            {formatTokens(m.input_tokens)}
+                          </TableCell>
+                          <TableCell className="px-3 py-1.5 text-right tabular-nums">
+                            {formatTokens(m.output_tokens)}
+                          </TableCell>
+                          <TableCell className="px-3 py-1.5 text-right tabular-nums">
+                            {formatTokens(m.cache_read_tokens)}
+                          </TableCell>
+                          <TableCell className="px-3 py-1.5 text-right tabular-nums text-emerald-500">
+                            {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <TablePagination
+                  page={modelTokenPagination.page}
+                  pageSize={modelTokenPagination.pageSize}
+                  total={modelTokenPagination.total}
+                  onPageChange={modelTokenPagination.setPage}
+                  onPageSizeChange={modelTokenPagination.onPageSizeChange}
+                />
               </div>
             </>
           ) : (

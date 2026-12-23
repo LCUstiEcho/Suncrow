@@ -7,7 +7,6 @@ import {
   ArrowUpIcon,
   ArrowUpToLineIcon,
   BugIcon,
-  ChevronLeftIcon,
   ChevronRightIcon,
   CompassIcon,
   FlagIcon,
@@ -23,11 +22,11 @@ import {
 
 import { AssetRefBadges } from "@/components/asset-ref-badges";
 import { StatusBadge } from "@/components/status-badge";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -43,7 +42,6 @@ import {
   initialBroadcastTabState,
 } from "../_state/broadcast-tab.reducer";
 
-const PAGE_SIZES = [20, 50, 100];
 const POLL_MS = 8000;
 
 type KindMeta = { label: string; icon: LucideIcon; dot: string; chip: string };
@@ -583,8 +581,6 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   }, [refs, items]);
 
   const pageCount = Math.max(1, Math.ceil(total / size));
-  const start = total === 0 ? 0 : (page - 1) * size + 1;
-  const end = (page - 1) * size + items.length;
 
   // When switching tasks or filters shrinks the count, pull the page number back in bounds.
   React.useEffect(() => {
@@ -723,53 +719,14 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         )}
       </CardContent>
 
-      <CardFooter className="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
-        <Select
-          value={String(size)}
-          onValueChange={(v) => {
-            dispatch({ type: "pagination/sizeChanged", size: Number(v) });
-          }}
-        >
-          <SelectTrigger size="sm" className="h-7 w-24">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {PAGE_SIZES.map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {t("{count} / page", { count: n })}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <span className="tabular-nums">
-          {start}–{end} / {total}
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon-sm"
-            disabled={page <= 1}
-            onClick={() => dispatch({ type: "previousPage" })}
-            aria-label={t("Previous page")}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page} / {pageCount}
-          </span>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            disabled={page >= pageCount}
-            onClick={() => dispatch({ type: "nextPage", pageCount })}
-            aria-label={t("Next page")}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </CardFooter>
+      <TablePagination
+        page={page}
+        pageSize={size}
+        total={total}
+        pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+        onPageChange={(nextPage) => dispatch({ type: "pagination/pageChanged", page: nextPage })}
+        onPageSizeChange={(nextSize) => dispatch({ type: "pagination/sizeChanged", size: nextSize })}
+      />
     </Card>
   );
 }

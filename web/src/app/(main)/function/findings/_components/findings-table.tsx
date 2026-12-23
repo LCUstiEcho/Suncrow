@@ -308,7 +308,7 @@ export function FindingsTable({
   onDeepen,
   onDelete,
   selectAllLabel = t("Select all on this page"),
-  containerClassName = "max-h-[65vh] overflow-y-auto overscroll-contain",
+  containerClassName = "scrollbar-soft max-h-[65vh] overflow-y-auto overscroll-contain",
 }: FindingsTableProps) {
   const selectableIds = items.map((finding) => finding.finding_id).filter((id): id is string => Boolean(id));
   const selectedCount = selectableIds.filter((id) => selectedIds.has(id)).length;

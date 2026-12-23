@@ -278,12 +278,22 @@ type UserListFilter struct {
 	Status string // "active" or "disabled"
 	Limit  int
 	Cursor int64
+	Offset int
 }
 
 // UserSummary is one admin-list row: the account plus its number of active
 // sessions.
 type UserSummary struct {
 	User
+	ActiveSessions int `json:"active_sessions"`
+}
+
+// UserListSummary aggregates the whole filtered user list, independent of the
+// current page. It backs the header counters of the user management page.
+type UserListSummary struct {
+	Total          int `json:"total"`
+	Administrators int `json:"administrators"`
+	Disabled       int `json:"disabled"`
 	ActiveSessions int `json:"active_sessions"`
 }
 
@@ -319,7 +329,7 @@ WHERE ($1 = '' OR username ILIKE '%' || $1 || '%'
                  OR ($3 = 'disabled' AND disabled_at IS NOT NULL))
   AND ($4 = 0 OR id > $4)
 ORDER BY id
-LIMIT $5`, query, role, status, f.Cursor, limit)
+LIMIT $5 OFFSET $6`, query, role, status, f.Cursor, limit, max(f.Offset, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -336,6 +346,42 @@ LIMIT $5`, query, role, status, f.Cursor, limit)
 		out = append(out, UserSummary{User: u, ActiveSessions: active})
 	}
 	return out, rows.Err()
+}
+
+// SummarizeUsers counts the filtered user list regardless of paging.
+func (d *DB) SummarizeUsers(f UserListFilter) (UserListSummary, error) {
+	query := strings.TrimSpace(f.Query)
+	role := strings.TrimSpace(f.Role)
+	status := strings.TrimSpace(f.Status)
+	if role != "" && !validUserRole(role) {
+		return UserListSummary{}, fmt.Errorf("%w: role must be viewer, operator or admin", ErrUserInvalid)
+	}
+	if status != "" && status != "active" && status != "disabled" {
+		return UserListSummary{}, fmt.Errorf("%w: status must be active or disabled", ErrUserInvalid)
+	}
+	var s UserListSummary
+	err := d.QueryRow(`
+WITH filtered AS (
+  SELECT id, role, disabled_at
+  FROM users
+  WHERE ($1 = '' OR username ILIKE '%' || $1 || '%'
+         OR display_name ILIKE '%' || $1 || '%'
+         OR COALESCE(email, '') ILIKE '%' || $1 || '%')
+    AND ($2 = '' OR role = $2)
+    AND ($3 = '' OR ($3 = 'active' AND disabled_at IS NULL)
+                   OR ($3 = 'disabled' AND disabled_at IS NOT NULL))
+)
+SELECT (SELECT count(*) FROM filtered),
+       (SELECT count(*) FROM filtered WHERE role = 'admin'),
+       (SELECT count(*) FROM filtered WHERE disabled_at IS NOT NULL),
+       (SELECT count(*) FROM user_sessions s
+          JOIN filtered u ON u.id = s.user_id
+         WHERE s.revoked_at IS NULL AND s.expires_at > now())`, query, role, status).
+		Scan(&s.Total, &s.Administrators, &s.Disabled, &s.ActiveSessions)
+	if err != nil {
+		return UserListSummary{}, err
+	}
+	return s, nil
 }
 
 // UpdateUserProfile changes the display name and email. The username, role,

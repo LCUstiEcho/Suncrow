@@ -22,8 +22,8 @@ export type Dimension = "project" | "task";
 
 export type SyncResultData = Awaited<ReturnType<typeof api.ssSync>>;
 
-/** The upstream list endpoints take a fixed page size of 50. */
-export const SYNC_PAGE_SIZE = 50;
+/** Matches the shared table default; the upstream accepts this page size directly. */
+export const SYNC_PAGE_SIZE = 20;
 
 /** What the list shows: dimension and search text. */
 export type SyncBrowse = {
@@ -65,8 +65,6 @@ export type SyncWorkbenchAction =
   | { type: "dimensionChanged"; dimension: Dimension }
   | { type: "searchChanged"; search: string }
   | { type: "searchSubmitted" }
-  /** Previous / next relative to the current page (the slice keeps it at or above page 1). */
-  | { type: "pageStepped"; delta: number }
   | { type: "listLoadStarted" }
   | { type: "projectsLoaded"; projects: SSProject[] }
   | { type: "tasksLoaded"; tasks: SSTask[] }
@@ -102,15 +100,6 @@ export function syncWorkbenchReducer(state: SyncWorkbenchState, action: SyncWork
       return { ...state, browse: { ...state.browse, search: action.search } };
     case "searchSubmitted":
       return setSlice(state, "pagination", toFirstPage(state.pagination));
-    case "pageStepped":
-      return setSlice(
-        state,
-        "pagination",
-        paginationReducer(state.pagination, {
-          type: "pagination/pageChanged",
-          page: state.pagination.page + action.delta,
-        }),
-      );
     case "listLoadStarted":
       // Every reload drops the selection.
       return {

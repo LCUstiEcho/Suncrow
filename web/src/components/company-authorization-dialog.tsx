@@ -22,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Company, CompanyAuthorization } from "@/lib/types";
+import { useAuth } from "@/providers/auth-provider";
 
 export function localInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -71,6 +72,10 @@ export function CompanyAuthorizationDialog({
   onDone: () => void;
 }) {
   const isRisk = context === "risk";
+  const { user } = useAuth();
+  // Default the authorizer to the signed-in operator; the field stays editable
+  // for recording a delegation.
+  const operatorName = (user?.display_name || user?.username || "").trim();
   const durationLabels: Record<DurationPreset, string> = {
     "7": t("7 days"),
     "30": t("30 days"),
@@ -83,7 +88,7 @@ export function CompanyAuthorizationDialog({
   const [loading, setLoading] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const [authorizedBy, setAuthorizedBy] = React.useState("");
+  const [authorizedBy, setAuthorizedBy] = React.useState<string | null>(null);
   const [reference, setReference] = React.useState("");
   const [startsAt, setStartsAt] = React.useState(() => localInputValue(new Date()));
   const [endsAt, setEndsAt] = React.useState(() => localInputValue(new Date(Date.now() + 30 * 86400 * 1000)));
@@ -133,6 +138,7 @@ export function CompanyAuthorizationDialog({
     const selected = defaultCompany ? String(defaultCompany) : firstCompanyID ? String(firstCompanyID) : "";
     setCompany(selected);
     setCreating(startCreating);
+    setAuthorizedBy(null);
     setReference("");
     setDocumentURL("");
     setDomains("");
@@ -163,7 +169,8 @@ export function CompanyAuthorizationDialog({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const companyID = Number(company);
-    if (!companyID || !authorizedBy.trim() || !startsAt || !endsAt) {
+    const authorizer = (authorizedBy ?? operatorName).trim();
+    if (!companyID || !authorizer || !startsAt || !endsAt) {
       toast.error(t("Company, authorizer and both times are required"));
       return;
     }
@@ -176,7 +183,7 @@ export function CompanyAuthorizationDialog({
     setBusy(true);
     try {
       await api.companyCreateAuthorization(companyID, {
-        authorized_by: authorizedBy.trim(),
+        authorized_by: authorizer,
         authorization_ref: reference.trim(),
         starts_at: start.toISOString(),
         ends_at: end.toISOString(),
@@ -273,7 +280,7 @@ export function CompanyAuthorizationDialog({
                 <Label htmlFor="auth-by">{t("Authorized by")}</Label>
                 <Input
                   id="auth-by"
-                  value={authorizedBy}
+                  value={authorizedBy ?? operatorName}
                   onChange={(e) => setAuthorizedBy(e.target.value)}
                   placeholder="Security lead"
                 />

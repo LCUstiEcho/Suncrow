@@ -4,7 +4,7 @@ import * as React from "react";
 
 import { usePathname } from "next/navigation";
 
-import { NAVIGATION_EVENT, readQuery, updateQuery } from "@/lib/navigation";
+import { NAVIGATION_EVENT, queryValueAccepted, readQuery, updateQuery } from "@/lib/navigation";
 
 function subscribe(notify: () => void) {
   window.addEventListener("popstate", notify);
@@ -28,7 +28,7 @@ export function useQueryState(key: string, fallback: string, allowed?: readonly 
     (next: React.SetStateAction<string>) => {
       const current = readQuery(window.location.search, key, fallback, allowed);
       const resolved = typeof next === "function" ? next(current) : next;
-      if (resolved !== current && (!allowed || allowed.includes(resolved))) updateQuery({ [key]: resolved });
+      if (resolved !== current && queryValueAccepted(resolved, fallback, allowed)) updateQuery({ [key]: resolved });
     },
     [key, fallback, allowed],
   );

@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 
 import { CompanyAuthorizationDialog } from "@/components/company-authorization-dialog";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -445,6 +446,8 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   ]);
   const [exploitScore, setExploitScore] = React.useState("all");
   const [page, setPage] = React.useState<RiskIntelQueuePage | null>(null);
+  const [pageIndex, setPageIndex] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(20);
   const [summary, setSummary] = React.useState<RiskReviewSummary | null>(null);
   const [reviewBusy, setReviewBusy] = React.useState(false);
   const [rerunning, setRerunning] = React.useState(false);
@@ -492,9 +495,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   const [falsePositiveNote, setFalsePositiveNote] = React.useState("");
   const [falsePositiveBusy, setFalsePositiveBusy] = React.useState(false);
 
+  const loadSeq = React.useRef(0);
   const reload = React.useCallback(() => setReloadTick((value) => value + 1), []);
 
   const load = React.useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const next = await api.riskMatches({
         companyId,
@@ -508,22 +513,39 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         reviewVerdict: reviewVerdict === "all" ? "" : reviewVerdict,
         reviewStatus: reviewStatus === "all" ? "" : reviewStatus,
         query: query.trim(),
-        limit: 100,
+        limit: pageSize,
+        offset: (pageIndex - 1) * pageSize,
       });
+      if (seq !== loadSeq.current) return;
       setPage(next);
       try {
-        setSummary(await api.riskReviewSummary(companyId));
+        const nextSummary = await api.riskReviewSummary(companyId);
+        if (seq === loadSeq.current) setSummary(nextSummary);
       } catch {
         // The review summary is optional when the feature is disabled.
       }
     } catch (error) {
+      if (seq !== loadSeq.current) return;
       toast.error(t("Failed to load the risk queue"), {
         description: error instanceof Error ? error.message : undefined,
       });
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [companyId, evidence, exploitScore, linked, query, reviewStatus, reviewVerdict, severity, state, strength]);
+  }, [
+    companyId,
+    evidence,
+    exploitScore,
+    linked,
+    pageIndex,
+    pageSize,
+    query,
+    reviewStatus,
+    reviewVerdict,
+    severity,
+    state,
+    strength,
+  ]);
 
   React.useEffect(() => {
     void reloadTick;
@@ -548,6 +570,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
   React.useEffect(() => {
     void selectionScope;
     setSelectedIDs([]);
+    setPageIndex(1);
   }, [selectionScope]);
 
   const openDetail = React.useCallback(async (id: number) => {
@@ -1868,10 +1891,21 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </div>
           )}
         </div>
-        <div className="flex items-center justify-between border-t px-3 py-2 text-[10px] text-muted-foreground">
-          <span>{t("{count} matches", { count: page?.total ?? 0 })}</span>
-          <span>{t("Human disposition and evidence are independent fields")}</span>
-        </div>
+        <TablePagination
+          page={pageIndex}
+          pageSize={pageSize}
+          total={page?.total ?? 0}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={(next) => {
+            setSelectedIDs([]);
+            setPageIndex(next);
+          }}
+          onPageSizeChange={(nextSize) => {
+            setSelectedIDs([]);
+            setPageSize(nextSize);
+            setPageIndex(1);
+          }}
+        />
       </Card>
 
       <Dialog
@@ -1907,7 +1941,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             <div className="rounded-md border bg-muted/20 p-2.5 text-[11px] text-muted-foreground">
               {batchLevel === "poc"
                 ? t(
-                    "Each external match gets one isolated scan job using its CVE template. Internal and cloud assets are skipped. POC jobs are never created automatically.",
+                    "External matches for the same asset share one isolated scan job with their CVE templates. Internal and cloud assets are skipped. POC jobs are never created automatically.",
                   )
                 : t(
                     "The server derives checks and targets from each match's normalized verification plan. Clients cannot submit checks or targets.",
@@ -1982,7 +2016,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </div>
             <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5 text-[11px] text-muted-foreground">
               {t(
-                "This creates an explicit scan-plane job with one CVE template. It queues behind the POC concurrency limit and only writes evidence after the job completes.",
+                "This queues the CVE template for an explicit scan-plane job on the authorized target; templates for the same asset share one job. It queues behind the POC concurrency limit and only writes evidence after the job completes.",
               )}
             </div>
             <label className="flex items-start gap-2 rounded-md border px-2.5 py-2">

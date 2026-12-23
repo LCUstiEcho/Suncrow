@@ -1,9 +1,11 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -113,9 +115,40 @@ VALUES ('service', $1, $1, $2, 'http', 200, $3, 'explicit')`,
 	if rec.Code != http.StatusOK {
 		t.Fatalf("csv company export: %d %s", rec.Code, rec.Body.String())
 	}
-	for _, want := range []string{rootDomain, serviceDomain} {
-		if !strings.Contains(rec.Body.String(), want) {
-			t.Fatalf("csv company export missing %q", want)
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/zip") {
+		t.Fatalf("csv company export content type = %q", ct)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatalf("open csv company export zip: %v", err)
+	}
+	wantEntries := map[string]string{
+		"assets-external-root_domain.csv": rootDomain,
+		"assets-external-service.csv":     serviceDomain,
+	}
+	foundEntries := map[string]bool{}
+	for _, entry := range zr.File {
+		want, ok := wantEntries[entry.Name]
+		if !ok {
+			continue
+		}
+		reader, err := entry.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %q: %v", entry.Name, err)
+		}
+		body, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			t.Fatalf("read zip entry %q: %v", entry.Name, err)
+		}
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("csv company export entry %q missing %q", entry.Name, want)
+		}
+		foundEntries[entry.Name] = true
+	}
+	for name := range wantEntries {
+		if !foundEntries[name] {
+			t.Fatalf("csv company export missing %q", name)
 		}
 	}
 

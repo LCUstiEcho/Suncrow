@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source srcset="web/public/logo.svg" type="image/svg+xml">
-    <img src="web/public/logo.png" alt="Suncrow" width="128" height="128">
+    <source srcset="docs/assets/readme-hero-scope.webp" type="image/webp">
+    <img src="docs/assets/readme-hero-scope.png" alt="Suncrow — evidence-backed autonomous pentesting, from external surface to intranet and cloud." width="1280">
   </picture>
 </p>
 
@@ -384,7 +384,7 @@ deployment target.
 
 | Scenario | vCPU | Memory | Disk | Notes |
 | --- | --- | --- | --- | --- |
-| Evaluation / single operator | 4 | 8 GiB + 4 GiB swap | 80 GiB SSD | One local scan node at the default concurrency of 1; swap absorbs the first build peak |
+| Evaluation / single operator | 4 | 8 GiB + 4 GiB swap | 80 GiB SSD | Built-in local scan node derives its capacity from hardware; swap absorbs the first build peak |
 | Small team / production (recommended) | 8 | 16 GiB | 160 GiB SSD | Several concurrent tasks, local and remote scan nodes, risk-calendar sync and AI review |
 | Heavy / multi-node | 16 | 32 GiB or more | 320 GiB SSD | Panel and PostgreSQL stay here; offload scan engines to remote nodes as task volume grows |
 
@@ -393,8 +393,11 @@ deployment target.
   and rely on swap; `install.sh` warns but keeps running.
 - **Per-task cost:** the Docker sandbox caps each task worker at 2 GiB RAM and 512 PIDs, and each
   local scan engine defaults to `1g` memory / 2 CPUs. `SUNCROW_SCAN_CONCURRENCY=0` (the default)
-  resolves to 1 on hosts with 4 vCPU or less, or less than 8 GiB RAM; raise it only after adding
-  resources.
+  derives slots from the node's reported hardware and that engine envelope: remote nodes keep an
+  eighth of the cores (at least one) and a quarter of memory (at least 1 GiB) for the host, while
+  the built-in local node keeps half because it shares the host with the panel and PostgreSQL.
+  A 4 vCPU / 4 GiB remote node gets 2 slots and 8 vCPU / 16 GiB gets 7. Set a positive
+  `SUNCROW_SCAN_CONCURRENCY` only to pin a fixed ceiling.
 - **Disk:** container images are large (panel ≈ 6 GB, scan engine ≈ 1.5 GB, worker, runner, Sliver
   and PostgreSQL ≈ 1.5 GB together). Keep at least 20 GiB free for rebuilds and image updates, on
   top of `./data`, `./keys` and the PostgreSQL volume. The Kali deploy script refuses to start a

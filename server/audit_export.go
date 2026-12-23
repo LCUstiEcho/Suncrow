@@ -52,6 +52,10 @@ func parseUserAuditFilter(r *http.Request, defaultLimit int) (db.UserAuditFilter
 		filter.Before = t
 	}
 	filter.BeforeID, _ = strconv.ParseInt(q.Get("cursor"), 10, 64)
+	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
 	return filter, limit, nil
 }
 
@@ -98,6 +102,10 @@ func parseAuthAuditFilter(r *http.Request, defaultLimit int) (db.UserAuditFilter
 		filter.Before = t
 	}
 	filter.BeforeID, _ = strconv.ParseInt(q.Get("cursor"), 10, 64)
+	filter.Offset, _ = strconv.Atoi(q.Get("offset"))
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
 	return filter, limit, nil
 }
 

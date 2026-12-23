@@ -27,6 +27,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,6 +46,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, locale } from "@/i18n";
 import { apiFetch, errorMessage } from "@/lib/api-fetch";
 
@@ -456,6 +458,15 @@ export default function CollectionPluginsPage() {
     () => catalog.filter((entry) => catalogStatus === "all" || entry.status === catalogStatus),
     [catalog, catalogStatus],
   );
+  const inventoryPagination = useClientPagination(filtered, `${query}|${trustFilter}`);
+  const catalogPagination = useClientPagination(filteredCatalog, catalogStatus);
+  const sourcesPagination = useClientPagination(sources, "");
+  const revocationsPagination = useClientPagination(revocations, "");
+  const runRowsPagination = useClientPagination(
+    result?.rows ?? [],
+    `${runTarget?.id ?? ""}:${result?.rows?.length ?? 0}`,
+  );
+  const historyPagination = useClientPagination(history, `${historyTarget?.id ?? ""}:${history.length}`);
 
   const manifestPreview = React.useMemo(() => {
     if (!manifestText.trim()) return null;
@@ -1047,7 +1058,7 @@ export default function CollectionPluginsPage() {
         </TabsList>
 
         <TabsContent value="inventory" className="m-0 flex min-h-0 flex-1 flex-col">
-          <Card className="min-h-0 flex-1 overflow-hidden">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <CardHeader className="gap-1 border-b px-4 py-3">
               <CardTitle className="text-sm">{tx("插件清单", "Plugin inventory")}</CardTitle>
               <CardDescription className="text-xs">
@@ -1057,7 +1068,7 @@ export default function CollectionPluginsPage() {
                 )}
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex h-full min-h-0 flex-col gap-3 p-4">
+            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary" className="h-6 px-2 tabular-nums">
                   {filtered.length} / {plugins.length}
@@ -1084,9 +1095,9 @@ export default function CollectionPluginsPage() {
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead>{tx("插件", "Plugin")}</TableHead>
                       <TableHead className="w-28">{tx("版本", "Version")}</TableHead>
@@ -1118,7 +1129,7 @@ export default function CollectionPluginsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filtered.map((plugin) => (
+                      inventoryPagination.pageItems.map((plugin) => (
                         <TableRow key={plugin.id}>
                           <TableCell>
                             <div className="flex max-w-[360px] flex-col gap-1">
@@ -1214,11 +1225,19 @@ export default function CollectionPluginsPage() {
                 </Table>
               </div>
             </CardContent>
+            <TablePagination
+              page={inventoryPagination.page}
+              pageSize={inventoryPagination.pageSize}
+              total={inventoryPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={inventoryPagination.setPage}
+              onPageSizeChange={inventoryPagination.onPageSizeChange}
+            />
           </Card>
         </TabsContent>
 
         <TabsContent value="catalog" className="m-0 flex min-h-0 flex-1 flex-col">
-          <Card className="min-h-0 flex-1 overflow-hidden">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <CardHeader className="gap-1 border-b px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1252,10 +1271,10 @@ export default function CollectionPluginsPage() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="h-full min-h-0 p-4">
-              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-4">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead>{tx("插件", "Plugin")}</TableHead>
                       <TableHead className="w-40">{tx("注册源", "Source")}</TableHead>
@@ -1285,7 +1304,7 @@ export default function CollectionPluginsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredCatalog.map((entry) => (
+                      catalogPagination.pageItems.map((entry) => (
                         <TableRow key={entry.id}>
                           <TableCell>
                             <div className="flex max-w-[320px] flex-col gap-1">
@@ -1351,11 +1370,19 @@ export default function CollectionPluginsPage() {
                 </Table>
               </div>
             </CardContent>
+            <TablePagination
+              page={catalogPagination.page}
+              pageSize={catalogPagination.pageSize}
+              total={catalogPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={catalogPagination.setPage}
+              onPageSizeChange={catalogPagination.onPageSizeChange}
+            />
           </Card>
         </TabsContent>
 
         <TabsContent value="sources" className="m-0 flex min-h-0 flex-1 flex-col">
-          <Card className="min-h-0 flex-1 overflow-hidden">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <CardHeader className="gap-1 border-b px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1373,10 +1400,10 @@ export default function CollectionPluginsPage() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="h-full min-h-0 p-4">
-              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-4">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead>{tx("名称", "Name")}</TableHead>
                       <TableHead>{tx("索引 / 撤销地址", "Index / revocation URL")}</TableHead>
@@ -1407,7 +1434,7 @@ export default function CollectionPluginsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      sources.map((source) => (
+                      sourcesPagination.pageItems.map((source) => (
                         <TableRow key={source.id}>
                           <TableCell>
                             <div className="flex flex-col gap-1">
@@ -1555,11 +1582,19 @@ export default function CollectionPluginsPage() {
                 </Table>
               </div>
             </CardContent>
+            <TablePagination
+              page={sourcesPagination.page}
+              pageSize={sourcesPagination.pageSize}
+              total={sourcesPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={sourcesPagination.setPage}
+              onPageSizeChange={sourcesPagination.onPageSizeChange}
+            />
           </Card>
         </TabsContent>
 
         <TabsContent value="revocations" className="m-0 flex min-h-0 flex-1 flex-col">
-          <Card className="min-h-0 flex-1 overflow-hidden">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <CardHeader className="gap-1 border-b px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1577,10 +1612,10 @@ export default function CollectionPluginsPage() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="h-full min-h-0 p-4">
-              <div className="h-full min-h-[320px] overflow-auto rounded-lg border">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-4">
+              <div className="scrollbar-soft min-h-0 flex-1 overflow-auto rounded-lg border [&>[data-slot=table-container]]:overflow-visible">
                 <Table>
-                  <TableHeader className="sticky top-0 z-10 bg-background">
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                       <TableHead>{tx("目标", "Target")}</TableHead>
                       <TableHead className="w-28">{tx("严重性", "Severity")}</TableHead>
@@ -1603,7 +1638,7 @@ export default function CollectionPluginsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      revocations.map((item) => (
+                      revocationsPagination.pageItems.map((item) => (
                         <TableRow key={item.id}>
                           <TableCell>
                             <div className="flex flex-col gap-1">
@@ -1632,6 +1667,14 @@ export default function CollectionPluginsPage() {
                 </Table>
               </div>
             </CardContent>
+            <TablePagination
+              page={revocationsPagination.page}
+              pageSize={revocationsPagination.pageSize}
+              total={revocationsPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={revocationsPagination.setPage}
+              onPageSizeChange={revocationsPagination.onPageSizeChange}
+            />
           </Card>
         </TabsContent>
       </Tabs>
@@ -1880,28 +1923,39 @@ export default function CollectionPluginsPage() {
                       </TabsTrigger>
                     </TabsList>
                   </div>
-                  <TabsContent value="rows" className="m-0 min-h-0 flex-1 overflow-auto">
+                  <TabsContent value="rows" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
                     {result.rows?.length ? (
-                      <Table>
-                        <TableHeader className="sticky top-0 bg-background">
-                          <TableRow>
-                            {Object.keys(result.rows[0]).map((key) => (
-                              <TableHead key={key}>{key}</TableHead>
-                            ))}
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {result.rows.slice(0, 200).map((row, index) => (
-                            <TableRow key={index}>
-                              {Object.keys(result.rows?.[0] ?? {}).map((key) => (
-                                <TableCell key={key} className="max-w-[260px] truncate font-mono text-[11px]">
-                                  {row[key] ?? ""}
-                                </TableCell>
+                      <>
+                        <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                          <Table>
+                            <TableHeader className="sticky top-0 z-10 bg-card">
+                              <TableRow>
+                                {Object.keys(result.rows[0]).map((key) => (
+                                  <TableHead key={key}>{key}</TableHead>
+                                ))}
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {runRowsPagination.pageItems.map((row, index) => (
+                                <TableRow key={index}>
+                                  {Object.keys(result.rows?.[0] ?? {}).map((key) => (
+                                    <TableCell key={key} className="max-w-[260px] truncate font-mono text-[11px]">
+                                      {row[key] ?? ""}
+                                    </TableCell>
+                                  ))}
+                                </TableRow>
                               ))}
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
+                            </TableBody>
+                          </Table>
+                        </div>
+                        <TablePagination
+                          page={runRowsPagination.page}
+                          pageSize={runRowsPagination.pageSize}
+                          total={runRowsPagination.total}
+                          onPageChange={runRowsPagination.setPage}
+                          onPageSizeChange={runRowsPagination.onPageSizeChange}
+                        />
+                      </>
                     ) : (
                       <div className="flex h-full min-h-40 items-center justify-center text-sm text-muted-foreground">
                         {tx("没有可展示的映射结果", "No mapped rows returned")}
@@ -1946,49 +2000,58 @@ export default function CollectionPluginsPage() {
               {historyTarget?.name} · {historyTarget?.slug}@{historyTarget?.version}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-            <Table>
-              <TableHeader className="sticky top-0 bg-background">
-                <TableRow>
-                  <TableHead className="w-24">{tx("状态", "Status")}</TableHead>
-                  <TableHead className="w-24 text-right">{tx("目标", "Targets")}</TableHead>
-                  <TableHead className="w-24 text-right">{tx("导入", "Imported")}</TableHead>
-                  <TableHead className="w-24 text-right">{tx("跳过", "Skipped")}</TableHead>
-                  <TableHead className="w-44">{tx("开始", "Started")}</TableHead>
-                  <TableHead className="w-44">{tx("结束", "Finished")}</TableHead>
-                  <TableHead>{tx("错误", "Error")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {historyLoading ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+            <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
-                    <TableCell colSpan={7} className="h-28 text-center text-muted-foreground">
-                      {tx("加载中…", "Loading…")}
-                    </TableCell>
+                    <TableHead className="w-24">{tx("状态", "Status")}</TableHead>
+                    <TableHead className="w-24 text-right">{tx("目标", "Targets")}</TableHead>
+                    <TableHead className="w-24 text-right">{tx("导入", "Imported")}</TableHead>
+                    <TableHead className="w-24 text-right">{tx("跳过", "Skipped")}</TableHead>
+                    <TableHead className="w-44">{tx("开始", "Started")}</TableHead>
+                    <TableHead className="w-44">{tx("结束", "Finished")}</TableHead>
+                    <TableHead>{tx("错误", "Error")}</TableHead>
                   </TableRow>
-                ) : history.length ? (
-                  history.map((run) => (
-                    <TableRow key={run.id}>
-                      <TableCell>{runBadge(run.status)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{run.targets}</TableCell>
-                      <TableCell className="text-right tabular-nums">{run.imported}</TableCell>
-                      <TableCell className="text-right tabular-nums">{run.skipped}</TableCell>
-                      <TableCell className="text-xs">{fmtTime(run.started_at)}</TableCell>
-                      <TableCell className="text-xs">{fmtTime(run.finished_at)}</TableCell>
-                      <TableCell className="max-w-[360px] truncate text-xs text-destructive" title={run.error}>
-                        {run.error || "—"}
+                </TableHeader>
+                <TableBody>
+                  {historyLoading ? (
+                    <TableRow>
+                      <TableCell colSpan={7} className="h-28 text-center text-muted-foreground">
+                        {tx("加载中…", "Loading…")}
                       </TableCell>
                     </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                      {tx("还没有正式运行记录", "No formal runs yet")}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                  ) : history.length ? (
+                    historyPagination.pageItems.map((run) => (
+                      <TableRow key={run.id}>
+                        <TableCell>{runBadge(run.status)}</TableCell>
+                        <TableCell className="text-right tabular-nums">{run.targets}</TableCell>
+                        <TableCell className="text-right tabular-nums">{run.imported}</TableCell>
+                        <TableCell className="text-right tabular-nums">{run.skipped}</TableCell>
+                        <TableCell className="text-xs">{fmtTime(run.started_at)}</TableCell>
+                        <TableCell className="text-xs">{fmtTime(run.finished_at)}</TableCell>
+                        <TableCell className="max-w-[360px] truncate text-xs text-destructive" title={run.error}>
+                          {run.error || "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                        {tx("还没有正式运行记录", "No formal runs yet")}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <TablePagination
+              page={historyPagination.page}
+              pageSize={historyPagination.pageSize}
+              total={historyPagination.total}
+              onPageChange={historyPagination.setPage}
+              onPageSizeChange={historyPagination.onPageSizeChange}
+            />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setHistoryTarget(null)}>

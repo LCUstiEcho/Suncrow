@@ -83,6 +83,23 @@ env_value(){
   printf '%s\n' "$value"
 }
 
+# Preserve the identity of a runner created by an older build before Compose
+# replaces its container. Those builds derived the ID from the container
+# hostname (the container ID), so a recreate would otherwise change ownership
+# of every existing task network and worker label.
+ensure_runner_id(){
+  [ -z "$(env_value SUNCROW_RUNNER_ID '')" ] || return 0
+  local id=""
+  id="$(docker compose exec -T suncrow-runner sh -lc \
+    'curl -fsS --max-time 8 -H "Authorization: Bearer $SUNCROW_RUNNER_TOKEN" http://127.0.0.1:8789/v1/sandbox' \
+    2>/dev/null | sed -n 's/.*"runner_id":"\([^"]*\)".*/\1/p' | head -n1 || true)"
+  case "$id" in
+    ''|*[!A-Za-z0-9._:-]*) return 0 ;;
+  esac
+  set_env SUNCROW_RUNNER_ID "$id"
+  echo "preserved runner identity: $id"
+}
+
 build_version="dev"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   build_version="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
@@ -95,6 +112,8 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "build identity: ${build_version} $(printf '%.12s' "$build_revision")"
   fi
 fi
+
+ensure_runner_id
 
 scan_node=0
 if docker compose --profile scan ps -a --format '{{.Service}}' 2>/dev/null | grep -qx 'suncrow-scan-node'; then

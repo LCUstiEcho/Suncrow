@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { toast } from "sonner";
 
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { CapturedTrafficViewer } from "@/components/traffic-evidence-viewer";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -43,7 +44,8 @@ export function TrafficPickerDialog({
   const [host, setHost] = React.useState("");
   const [method, setMethod] = React.useState("all");
   const [query, setQuery] = React.useState("");
-  const [page, setPage] = React.useState(0);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [data, setData] = React.useState<TrafficResp | null>(null);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [preview, setPreview] = React.useState<string | null>(null);
@@ -57,7 +59,7 @@ export function TrafficPickerDialog({
     setError("");
     const timer = setTimeout(() => {
       api
-        .traffic(page, 25, host, method === "all" ? "" : method, query)
+        .traffic((page - 1) * pageSize, pageSize, host, method === "all" ? "" : method, query)
         .then((d) => {
           if (active) setData(d);
         })
@@ -72,7 +74,12 @@ export function TrafficPickerDialog({
       active = false;
       clearTimeout(timer);
     };
-  }, [page, host, method, query]);
+  }, [page, pageSize, host, method, query]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filter changes reset to the first page.
+  React.useEffect(() => {
+    setPage(1);
+  }, [host, method, query]);
 
   const rows = data?.exchanges ?? [];
   const selectable = rows.filter((e) => !alreadyBound.has(e.id));
@@ -175,9 +182,12 @@ export function TrafficPickerDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-          <div className="max-h-[45vh] overflow-auto rounded-md border" aria-busy={loading}>
+          <div
+            className="scrollbar-soft max-h-[45vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible"
+            aria-busy={loading}
+          >
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead>
                     <Checkbox
@@ -240,30 +250,18 @@ export function TrafficPickerDialog({
               </TableBody>
             </Table>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm">
-              {t("{selected} selected · {total} total", { selected: selected.size, total: data?.total ?? 0 })}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loading || page === 0}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {t("Previous")}
-              </Button>
-              <span className="text-xs">{t("Page {page}", { page: page + 1 })}</span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loading || (page + 1) * 25 >= (data?.total ?? 0)}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {t("Next")}
-              </Button>
-            </div>
-          </div>
+          <div className="text-sm">{t("{count} selected", { count: selected.size })}</div>
+          <TablePagination
+            page={page}
+            pageSize={pageSize}
+            total={data?.total ?? 0}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
           <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={onClose}>
               {t("Cancel")}

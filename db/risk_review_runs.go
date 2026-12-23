@@ -592,6 +592,50 @@ SELECT EXISTS (SELECT 1 FROM risk_review_runs WHERE trigger = 'auto' AND status 
 	return exists, err
 }
 
+// RiskReviewDailyCallsUsed returns how many model calls have been consumed
+// from the current UTC day's global budget. A missing row means zero.
+func (s *RiskCalendarStore) RiskReviewDailyCallsUsed(ctx context.Context) (int, error) {
+	var used int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE((
+    SELECT calls_used FROM risk_review_daily_usage
+    WHERE day = (now() AT TIME ZONE 'UTC')::date AND company_id = 0
+), 0)`).Scan(&used)
+	return used, err
+}
+
+// RiskReviewAutoRunGate reports whether the sweeper may create a new automatic
+// AI review run. The returned reason is empty when creation is allowed, or one
+// of "active", "cooldown", "recent_failure" when it must wait:
+//   - active: an automatic run is already queued or running;
+//   - cooldown: an automatic run was created within the since window;
+//   - recent_failure: an automatic run finished within the window without a
+//     clean completion (failed, budget_exhausted, partial_failures).
+//
+// The cooldown stops a finished run from immediately waking the sweeper into
+// recreating the same candidates in a tight loop.
+func (s *RiskCalendarStore) RiskReviewAutoRunGate(ctx context.Context, since time.Time) (string, error) {
+	var reason string
+	err := s.db.QueryRowContext(ctx, `
+SELECT CASE
+  WHEN EXISTS (
+      SELECT 1 FROM risk_review_runs
+      WHERE trigger = 'auto' AND status IN ('queued', 'running')
+  ) THEN 'active'
+  WHEN EXISTS (
+      SELECT 1 FROM risk_review_runs
+      WHERE trigger = 'auto' AND created_at > $1
+  ) THEN 'cooldown'
+  WHEN EXISTS (
+      SELECT 1 FROM risk_review_runs
+      WHERE trigger = 'auto' AND finished_at > $1
+        AND (status <> 'completed' OR error_code <> '')
+  ) THEN 'recent_failure'
+  ELSE ''
+END`, since).Scan(&reason)
+	return reason, err
+}
+
 // ClaimRiskReviewDailyBudget atomically takes one call slot from the UTC day's
 // global budget. It returns false when the limit has already been reached.
 func (s *RiskCalendarStore) ClaimRiskReviewDailyBudget(ctx context.Context, limit int) (bool, error) {

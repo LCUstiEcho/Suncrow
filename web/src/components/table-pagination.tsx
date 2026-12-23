@@ -12,11 +12,15 @@ import { t } from "@/i18n";
 interface TablePaginationProps {
   page: number; // 1-based
   pageSize: number;
-  total: number; // total (after filtering)
+  total?: number; // total (after filtering); omit when the upstream only reports has-more
+  hasNextPage?: boolean;
   onPageChange: (p: number) => void;
   onPageSizeChange: (s: number) => void;
   pageSizeOptions?: number[];
 }
+
+export const DEFAULT_TABLE_PAGE_SIZE = 20;
+export const TABLE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 // pageWindows returns the sequence of page numbers / ellipsis to render.
 function pageWindows(page: number, total: number): (number | "...")[] {
@@ -35,20 +39,26 @@ export function TablePagination({
   page,
   pageSize,
   total,
+  hasNextPage,
   onPageChange,
   onPageSizeChange,
-  pageSizeOptions = [10, 20, 50],
+  pageSizeOptions = TABLE_PAGE_SIZE_OPTIONS,
 }: TablePaginationProps) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const from = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const to = Math.min(safePage * pageSize, total);
+  const totalKnown = typeof total === "number";
+  const numericTotal = totalKnown ? total : 0;
+  const totalPages = totalKnown ? Math.max(1, Math.ceil(numericTotal / pageSize)) : undefined;
+  const safePage = totalKnown ? Math.min(Math.max(1, page), totalPages ?? 1) : Math.max(1, page);
+  const from = numericTotal === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const to = Math.min(safePage * pageSize, numericTotal);
+  const canGoNext = totalKnown ? safePage < (totalPages ?? 1) : Boolean(hasNextPage);
+  const shouldRenderPager = totalKnown ? (totalPages ?? 1) > 1 : safePage > 1 || Boolean(hasNextPage);
+  const pages = totalKnown ? pageWindows(safePage, totalPages ?? 1) : [safePage];
   const onPageChangeRef = useRef(onPageChange);
   onPageChangeRef.current = onPageChange;
 
   useEffect(() => {
-    if (page !== safePage) onPageChangeRef.current(safePage);
-  }, [page, safePage]);
+    if (totalKnown && page !== safePage) onPageChangeRef.current(safePage);
+  }, [page, safePage, totalKnown]);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 lg:px-6">
@@ -66,14 +76,16 @@ export function TablePagination({
           </SelectContent>
         </Select>
         <span>{t("per page")}</span>
-        {total > 0 ? (
-          <span className="tabular-nums">{t("{from}–{to} / {total} total", { from, to, total })}</span>
-        ) : (
+        {totalKnown && numericTotal > 0 ? (
+          <span className="tabular-nums">{t("{from}–{to} / {total} total", { from, to, total: numericTotal })}</span>
+        ) : totalKnown ? (
           <span>{t("{total} total", { total: 0 })}</span>
+        ) : (
+          <span>{t("Page {page}", { page: safePage })}</span>
         )}
       </div>
 
-      {totalPages > 1 && (
+      {shouldRenderPager && (
         <Pagination className="mx-0 w-auto justify-end">
           <PaginationContent>
             <PaginationItem>
@@ -87,7 +99,7 @@ export function TablePagination({
                 <ChevronLeftIcon className="size-4" />
               </Button>
             </PaginationItem>
-            {pageWindows(safePage, totalPages).map((p, i) =>
+            {pages.map((p, i) =>
               p === "..." ? (
                 <PaginationItem key={`el-${i}`}>
                   <PaginationEllipsis />
@@ -109,7 +121,7 @@ export function TablePagination({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                disabled={safePage === totalPages}
+                disabled={!canGoNext}
                 onClick={() => onPageChange(safePage + 1)}
                 aria-label={t("Next page")}
               >

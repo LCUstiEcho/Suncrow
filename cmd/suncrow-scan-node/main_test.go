@@ -250,6 +250,46 @@ func TestAwaitControlPlaneRetriesUntilReady(t *testing.T) {
 	}
 }
 
+func TestAwaitControlPlaneFallsBackFromDeadPersistedEndpoint(t *testing.T) {
+	oldTimeout, oldInterval := controlPlaneStartupTimeout, controlPlaneRetryInterval
+	controlPlaneStartupTimeout = 5 * time.Second
+	controlPlaneRetryInterval = 5 * time.Millisecond
+	t.Cleanup(func() {
+		controlPlaneStartupTimeout = oldTimeout
+		controlPlaneRetryInterval = oldInterval
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write([]byte(`{"commands":[],"control_plane_url":""}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	if err := writeControlPlaneState(dir, "http://127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+	c := &nodeClient{
+		cfg:                  config{controlPlane: "http://127.0.0.1:1", stateDir: dir, instanceID: "test", nodeToken: "token"},
+		fallbackControlPlane: srv.URL,
+		http:                 &http.Client{Timeout: time.Second},
+	}
+	if err := c.awaitControlPlane(context.Background()); err != nil {
+		t.Fatalf("awaitControlPlane: %v", err)
+	}
+	if got := c.controlPlaneURL(); got != srv.URL {
+		t.Fatalf("control plane = %q, want fallback %q", got, srv.URL)
+	}
+	if got, err := readControlPlaneState(dir); err != nil {
+		t.Fatal(err)
+	} else if got != srv.URL {
+		t.Fatalf("persisted endpoint = %q, want %q", got, srv.URL)
+	}
+}
+
 func TestHeartbeatLoopToleratesTransientPanelStalls(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -280,24 +320,6 @@ func TestHeartbeatLoopToleratesTransientPanelStalls(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("heartbeat loop did not stop after cancel")
-	}
-}
-
-func TestAutoConcurrencyLeavesControlPlaneHeadroom(t *testing.T) {
-	cases := []struct {
-		cpus, memMiB, want int
-	}{
-		{2, 2048, 1},
-		{4, 7700, 1},
-		{4, 16384, 1},
-		{8, 7700, 1},
-		{8, 16384, 2},
-		{16, 32768, 2},
-	}
-	for _, tc := range cases {
-		if got := autoConcurrency(tc.cpus, tc.memMiB); got != tc.want {
-			t.Errorf("autoConcurrency(%d, %d) = %d, want %d", tc.cpus, tc.memMiB, got, tc.want)
-		}
 	}
 }
 

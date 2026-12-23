@@ -59,7 +59,6 @@ func TestCreateCompanyWithAuthorizationPG(t *testing.T) {
 	}{
 		{"unconfirmed", map[string]any{"confirmed": false, "authorized_by": "x", "authorization_ref": "r"}},
 		{"missing authorizer", map[string]any{"confirmed": true, "authorization_ref": "r"}},
-		{"missing reference", map[string]any{"confirmed": true, "authorized_by": "x"}},
 		{"duration out of range", map[string]any{"confirmed": true, "authorized_by": "x", "authorization_ref": "r", "duration_days": 400}},
 	}
 	for index, tc := range invalidCases {

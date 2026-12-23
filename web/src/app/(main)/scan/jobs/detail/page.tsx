@@ -22,6 +22,7 @@ import { toast } from "sonner";
 
 import { BackLink } from "@/components/back-link";
 import { StatCard } from "@/components/stat-card";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +33,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
@@ -43,6 +45,7 @@ import type {
   ScanCandidate,
   ScanJob,
   ScanJobAssetDiff,
+  ScanJobNodeUsage,
   ScanObservation,
   ScanStep,
   ScanWorkItem,
@@ -72,10 +75,8 @@ const OBSERVATION_VIEWS = [
 
 type ObservationView = (typeof OBSERVATION_VIEWS)[number]["value"];
 
-const OBSERVATION_PAGE_SIZE = 200;
-
-async function fetchScanObservations(jobID: number, view: ObservationView, offset: number) {
-  const sp = new URLSearchParams({ limit: String(OBSERVATION_PAGE_SIZE), offset: String(offset) });
+async function fetchScanObservations(jobID: number, view: ObservationView, offset: number, limit: number) {
+  const sp = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   const selected = OBSERVATION_VIEWS.find((item) => item.value === view);
   for (const [key, value] of Object.entries(selected?.params ?? {})) {
     sp.set(key, String(value));
@@ -96,10 +97,12 @@ export default function ScanJobDetailPage() {
   const [job, setJob] = React.useState<ScanJob | null>(null);
   const [steps, setSteps] = React.useState<ScanStep[]>([]);
   const [items, setItems] = React.useState<ScanWorkItem[]>([]);
+  const [jobNodes, setJobNodes] = React.useState<ScanJobNodeUsage[]>([]);
   const [observations, setObservations] = React.useState<ScanObservation[]>([]);
   const [obsTotal, setObsTotal] = React.useState(0);
   const [obsView, setObsView] = React.useState<ObservationView>("all");
-  const [obsOffset, setObsOffset] = React.useState(0);
+  const [obsPage, setObsPage] = React.useState(1);
+  const [obsPageSize, setObsPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const [candidates, setCandidates] = React.useState<ScanCandidate[]>([]);
   const [candidateCategory, setCandidateCategory] = React.useState("all");
   const [showDuplicates, setShowDuplicates] = React.useState(false);
@@ -129,21 +132,40 @@ export default function ScanJobDetailPage() {
       ),
     [candidates, candidateCategory, showDuplicates],
   );
+  const itemsPagination = useClientPagination(items, String(jobID));
+  const diffPagination = useClientPagination(diff?.items ?? [], `${diffFilter}|${diffField}|${baseJobID}`);
+  const candidatesPagination = useClientPagination(visibleCandidates, `${candidateCategory}|${showDuplicates}`);
+  const nodeNameByID = React.useMemo(() => new Map(jobNodes.map((node) => [node.node_id, node.node_name])), [jobNodes]);
+  const nodeName = React.useCallback(
+    (id?: number | null) => (id ? (nodeNameByID.get(id) ?? `#${id}`) : "—"),
+    [nodeNameByID],
+  );
+  const dataChangesPagination = useClientPagination(
+    selectedData?.changes ?? [],
+    `${selectedData?.title ?? ""}:${selectedData?.changes?.length ?? 0}`,
+  );
 
   const load = React.useCallback(async () => {
     if (!jobID) return;
     try {
       const [detail, obs, cand, art] = await Promise.all([
         api.scanJob(jobID),
-        fetchScanObservations(jobID, obsView, obsOffset),
+        fetchScanObservations(jobID, obsView, (obsPage - 1) * obsPageSize, obsPageSize),
         api.scanJobCandidates(jobID, 200, true),
         api.scanJobArtifacts(jobID),
       ]);
       setJob(detail.job);
       setSteps(detail.steps ?? []);
       setItems(detail.work_items ?? []);
+      setJobNodes(detail.nodes ?? []);
+      const nextObsTotal = obs.total ?? 0;
+      if (nextObsTotal === 0 && obsPage > 1) {
+        setObsPage(1);
+      } else if (nextObsTotal > 0 && (obsPage - 1) * obsPageSize >= nextObsTotal) {
+        setObsPage(Math.max(1, Math.ceil(nextObsTotal / obsPageSize)));
+      }
       setObservations(obs.observations ?? []);
-      setObsTotal(obs.total ?? 0);
+      setObsTotal(nextObsTotal);
       setCandidates(cand.candidates ?? []);
       setArtifacts(art.artifacts ?? []);
     } catch (err) {
@@ -151,7 +173,7 @@ export default function ScanJobDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [jobID, obsView, obsOffset]);
+  }, [jobID, obsView, obsPage, obsPageSize]);
 
   React.useEffect(() => {
     setLoading(true);
@@ -453,6 +475,23 @@ export default function ScanJobDetailPage() {
             <span className="font-medium tabular-nums">{pct}%</span>
           </div>
           <Progress value={pct} className="h-2" />
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-muted-foreground">{t("Actual nodes")}:</span>
+            {jobNodes.length > 0 ? (
+              jobNodes.map((node) => (
+                <Badge key={node.node_id} variant="secondary" className="text-[10px]" title={node.node_kind}>
+                  {node.node_name}
+                  <span className="ml-1 opacity-70">
+                    {node.running > 0
+                      ? t("{count} running", { count: node.running })
+                      : t("{count} runs", { count: node.runs })}
+                  </span>
+                </Badge>
+              ))
+            ) : (
+              <span className="text-muted-foreground">{t("Not assigned yet")}</span>
+            )}
+          </div>
           <div className="flex flex-wrap gap-1.5 pt-1">
             {targets.slice(0, 8).map((target) => (
               <Badge key={target} variant="secondary" className="max-w-full font-mono text-[10px]">
@@ -499,53 +538,70 @@ export default function ScanJobDetailPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-16">{t("ID")}</TableHead>
-                    <TableHead>{t("Engine")}</TableHead>
-                    <TableHead>{t("State")}</TableHead>
-                    <TableHead>{t("Attempt")}</TableHead>
-                    <TableHead>{t("Input")}</TableHead>
-                    <TableHead>{t("Error")}</TableHead>
-                    <TableHead className="w-16" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((item) => (
-                    <TableRow key={item.id} className="cursor-pointer" onClick={() => setSelectedItem(item)}>
-                      <TableCell className="font-mono text-xs">{item.id}</TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="font-mono text-[10px]">
-                          {item.engine}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <WorkState state={item.state} />
-                      </TableCell>
-                      <TableCell className="text-xs tabular-nums">
-                        {item.attempt}/{item.max_attempts}
-                      </TableCell>
-                      <TableCell className="max-w-[280px] truncate font-mono text-[10px]">{item.input_key}</TableCell>
-                      <TableCell className="max-w-[240px] truncate text-destructive text-xs" title={item.error}>
-                        {item.error || "—"}
-                      </TableCell>
-                      <TableCell>
-                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">
-                          {t("Open")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {items.length === 0 && (
+              <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
-                        {t("No work items have been materialized yet.")}
-                      </TableCell>
+                      <TableHead className="w-16">{t("ID")}</TableHead>
+                      <TableHead>{t("Engine")}</TableHead>
+                      <TableHead>{t("State")}</TableHead>
+                      <TableHead>{t("Attempt")}</TableHead>
+                      <TableHead>{t("Node")}</TableHead>
+                      <TableHead>{t("Input")}</TableHead>
+                      <TableHead>{t("Error")}</TableHead>
+                      <TableHead className="w-16" />
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {itemsPagination.pageItems.map((item) => (
+                      <TableRow key={item.id} className="cursor-pointer" onClick={() => setSelectedItem(item)}>
+                        <TableCell className="font-mono text-xs">{item.id}</TableCell>
+                        <TableCell>
+                          <Badge variant="secondary" className="font-mono text-[10px]">
+                            {item.engine}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <WorkState state={item.state} />
+                        </TableCell>
+                        <TableCell className="text-xs tabular-nums">
+                          {item.attempt}/{item.max_attempts}
+                        </TableCell>
+                        <TableCell
+                          className="max-w-[150px] truncate font-mono text-[10px]"
+                          title={item.lease_node_id ? nodeName(item.lease_node_id) : undefined}
+                        >
+                          {nodeName(item.lease_node_id)}
+                        </TableCell>
+                        <TableCell className="max-w-[280px] truncate font-mono text-[10px]">{item.input_key}</TableCell>
+                        <TableCell className="max-w-[240px] truncate text-destructive text-xs" title={item.error}>
+                          {item.error || "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">
+                            {t("Open")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {items.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={8} className="py-8 text-center text-muted-foreground text-sm">
+                          {t("No work items have been materialized yet.")}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={itemsPagination.page}
+                pageSize={itemsPagination.pageSize}
+                total={itemsPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={itemsPagination.setPage}
+                onPageSizeChange={itemsPagination.onPageSizeChange}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -684,56 +740,66 @@ export default function ScanJobDetailPage() {
 
           <Card>
             <CardContent className="pt-4">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Asset")}</TableHead>
-                    <TableHead>{t("Change type")}</TableHead>
-                    <TableHead>{t("Changed fields")}</TableHead>
-                    <TableHead>{t("Baseline kind")}</TableHead>
-                    <TableHead>{t("Current kind")}</TableHead>
-                    <TableHead className="w-20" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredDiffItems.map((item) => (
-                    <TableRow key={`${item.change}:${item.asset_key}`}>
-                      <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
-                      <TableCell>
-                        <ChangeBadge change={item.change} />
-                      </TableCell>
-                      <TableCell>
-                        <DiffFieldSummary changes={item.changes ?? []} total={item.changes_total ?? 0} />
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{item.base?.kind ?? "—"}</TableCell>
-                      <TableCell className="font-mono text-xs">{item.current?.kind ?? "—"}</TableCell>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() =>
-                            setSelectedData({
-                              title: `${item.asset_key} · ${item.change}`,
-                              value: { base: item.base ?? null, current: item.current ?? null },
-                              changes: item.changes ?? [],
-                            })
-                          }
-                        >
-                          {t("Compare")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!diffLoading && filteredDiffItems.length === 0 && (
+              <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
-                        {diffEmptyMessage}
-                      </TableCell>
+                      <TableHead>{t("Asset")}</TableHead>
+                      <TableHead>{t("Change type")}</TableHead>
+                      <TableHead>{t("Changed fields")}</TableHead>
+                      <TableHead>{t("Baseline kind")}</TableHead>
+                      <TableHead>{t("Current kind")}</TableHead>
+                      <TableHead className="w-20" />
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {diffPagination.pageItems.map((item) => (
+                      <TableRow key={`${item.change}:${item.asset_key}`}>
+                        <TableCell className="max-w-[360px] truncate font-mono text-xs">{item.asset_key}</TableCell>
+                        <TableCell>
+                          <ChangeBadge change={item.change} />
+                        </TableCell>
+                        <TableCell>
+                          <DiffFieldSummary changes={item.changes ?? []} total={item.changes_total ?? 0} />
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{item.base?.kind ?? "—"}</TableCell>
+                        <TableCell className="font-mono text-xs">{item.current?.kind ?? "—"}</TableCell>
+                        <TableCell>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() =>
+                              setSelectedData({
+                                title: `${item.asset_key} · ${item.change}`,
+                                value: { base: item.base ?? null, current: item.current ?? null },
+                                changes: item.changes ?? [],
+                              })
+                            }
+                          >
+                            {t("Compare")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {!diffLoading && filteredDiffItems.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">
+                          {diffEmptyMessage}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={diffPagination.page}
+                pageSize={diffPagination.pageSize}
+                total={diffPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={diffPagination.setPage}
+                onPageSizeChange={diffPagination.onPageSizeChange}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -750,36 +816,13 @@ export default function ScanJobDetailPage() {
                     className="h-7 px-2 text-xs"
                     onClick={() => {
                       setObsView(view.value);
-                      setObsOffset(0);
+                      setObsPage(1);
                     }}
                   >
                     {t(view.label)}
                   </Button>
                 ))}
                 <div className="ml-auto flex items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                    {obsTotal === 0
-                      ? "0"
-                      : `${obsOffset + 1}-${Math.min(obsOffset + OBSERVATION_PAGE_SIZE, obsTotal)} / ${obsTotal}`}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 px-2 text-xs"
-                    disabled={obsOffset === 0}
-                    onClick={() => setObsOffset(Math.max(0, obsOffset - OBSERVATION_PAGE_SIZE))}
-                  >
-                    {t("Previous")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 px-2 text-xs"
-                    disabled={obsOffset + OBSERVATION_PAGE_SIZE >= obsTotal}
-                    onClick={() => setObsOffset(obsOffset + OBSERVATION_PAGE_SIZE)}
-                  >
-                    {t("Next")}
-                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -790,58 +833,71 @@ export default function ScanJobDetailPage() {
                   </Button>
                 </div>
               </div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Kind")}</TableHead>
-                    <TableHead>{t("Asset")}</TableHead>
-                    <TableHead>{t("Engine")}</TableHead>
-                    <TableHead>{t("Observed")}</TableHead>
-                    <TableHead>{t("Run")}</TableHead>
-                    <TableHead>{t("Record hash")}</TableHead>
-                    <TableHead className="w-16" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {observations.map((obs) => (
-                    <TableRow key={obs.id}>
-                      <TableCell>
-                        <Badge variant="outline" className="text-[10px]">
-                          {obs.kind}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-[320px] truncate font-mono text-xs">{obs.asset_key}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {(obs as ScanObservation & { engine?: string }).engine ?? ""}
-                      </TableCell>
-                      <TableCell>
-                        <ScanTime value={obs.observed_at} />
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{obs.run_id}</TableCell>
-                      <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">
-                        {obs.record_hash}
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => setSelectedData({ title: `Observation ${obs.id}`, value: obs.data })}
-                        >
-                          {t("Data")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {observations.length === 0 && (
+              <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
-                        {t("No observations yet.")}
-                      </TableCell>
+                      <TableHead>{t("Kind")}</TableHead>
+                      <TableHead>{t("Asset")}</TableHead>
+                      <TableHead>{t("Engine")}</TableHead>
+                      <TableHead>{t("Observed")}</TableHead>
+                      <TableHead>{t("Run")}</TableHead>
+                      <TableHead>{t("Record hash")}</TableHead>
+                      <TableHead className="w-16" />
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {observations.map((obs) => (
+                      <TableRow key={obs.id}>
+                        <TableCell>
+                          <Badge variant="outline" className="text-[10px]">
+                            {obs.kind}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="max-w-[320px] truncate font-mono text-xs">{obs.asset_key}</TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {(obs as ScanObservation & { engine?: string }).engine ?? ""}
+                        </TableCell>
+                        <TableCell>
+                          <ScanTime value={obs.observed_at} />
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{obs.run_id}</TableCell>
+                        <TableCell className="max-w-[180px] truncate font-mono text-[10px] text-muted-foreground">
+                          {obs.record_hash}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => setSelectedData({ title: `Observation ${obs.id}`, value: obs.data })}
+                          >
+                            {t("Data")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {observations.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
+                          {t("No observations yet.")}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={obsPage}
+                pageSize={obsPageSize}
+                total={obsTotal}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={setObsPage}
+                onPageSizeChange={(nextSize) => {
+                  setObsPageSize(nextSize);
+                  setObsPage(1);
+                }}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -897,67 +953,77 @@ export default function ScanJobDetailPage() {
           </div>
           <Card>
             <CardContent className="pt-4">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Severity")}</TableHead>
-                    <TableHead>{t("Category")}</TableHead>
-                    <TableHead>{t("Title")}</TableHead>
-                    <TableHead>{t("Asset")}</TableHead>
-                    <TableHead>{t("Engine")}</TableHead>
-                    <TableHead>{t("State")}</TableHead>
-                    <TableHead className="w-16" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleCandidates.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>
-                        <SeverityBadge severity={c.severity} />
-                      </TableCell>
-                      <TableCell>
-                        <CandidateCategoryBadge category={c.category} />
-                      </TableCell>
-                      <TableCell className="max-w-[280px] truncate text-sm">{c.title || "—"}</TableCell>
-                      <TableCell className="max-w-[280px] truncate font-mono text-xs">{c.asset_key}</TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="font-mono text-[10px]">
-                          {c.engine}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="outline" className="text-[10px]">
-                            {c.state}
-                          </Badge>
-                          {c.duplicate_of && (
-                            <Badge variant="secondary" className="text-[10px]">
-                              {t("Duplicate of job #{id}", { id: c.canonical_job_id ?? c.duplicate_of })}
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => setSelectedData({ title: c.title || `Candidate ${c.id}`, value: c.data })}
-                        >
-                          {t("Data")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {visibleCandidates.length === 0 && (
+              <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
-                        {t("No candidates yet.")}
-                      </TableCell>
+                      <TableHead>{t("Severity")}</TableHead>
+                      <TableHead>{t("Category")}</TableHead>
+                      <TableHead>{t("Title")}</TableHead>
+                      <TableHead>{t("Asset")}</TableHead>
+                      <TableHead>{t("Engine")}</TableHead>
+                      <TableHead>{t("State")}</TableHead>
+                      <TableHead className="w-16" />
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {candidatesPagination.pageItems.map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell>
+                          <SeverityBadge severity={c.severity} />
+                        </TableCell>
+                        <TableCell>
+                          <CandidateCategoryBadge category={c.category} />
+                        </TableCell>
+                        <TableCell className="max-w-[280px] truncate text-sm">{c.title || "—"}</TableCell>
+                        <TableCell className="max-w-[280px] truncate font-mono text-xs">{c.asset_key}</TableCell>
+                        <TableCell>
+                          <Badge variant="secondary" className="font-mono text-[10px]">
+                            {c.engine}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge variant="outline" className="text-[10px]">
+                              {c.state}
+                            </Badge>
+                            {c.duplicate_of && (
+                              <Badge variant="secondary" className="text-[10px]">
+                                {t("Duplicate of job #{id}", { id: c.canonical_job_id ?? c.duplicate_of })}
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => setSelectedData({ title: c.title || `Candidate ${c.id}`, value: c.data })}
+                          >
+                            {t("Data")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {visibleCandidates.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-8 text-center text-muted-foreground text-sm">
+                          {t("No candidates yet.")}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={candidatesPagination.page}
+                pageSize={candidatesPagination.pageSize}
+                total={candidatesPagination.total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={candidatesPagination.setPage}
+                onPageSizeChange={candidatesPagination.onPageSizeChange}
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1043,7 +1109,7 @@ export default function ScanJobDetailPage() {
                 <FieldBox label={t("Input key")} value={selectedItem.input_key} mono />
                 <FieldBox
                   label={t("Lease")}
-                  value={`epoch ${selectedItem.lease_epoch} · node ${selectedItem.lease_node_id ?? "—"} · ${selectedItem.lease_instance_id || "—"}`}
+                  value={`epoch ${selectedItem.lease_epoch} · node ${nodeName(selectedItem.lease_node_id)} · ${selectedItem.lease_instance_id || "—"}`}
                   mono
                 />
               </div>
@@ -1069,29 +1135,38 @@ export default function ScanJobDetailPage() {
             </DialogDescription>
           </DialogHeader>
           {selectedData?.changes && selectedData.changes.length > 0 && (
-            <div className="max-h-[45vh] overflow-auto rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-40">{t("Field")}</TableHead>
-                    <TableHead>{t("Before")}</TableHead>
-                    <TableHead>{t("After")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {selectedData.changes.map((change) => (
-                    <TableRow key={change.field}>
-                      <TableCell className="font-mono text-xs">{diffFieldLabel(change.field)}</TableCell>
-                      <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
-                        {compactDiffValue(change.before)}
-                      </TableCell>
-                      <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
-                        {compactDiffValue(change.after)}
-                      </TableCell>
+            <div className="overflow-hidden rounded-md border">
+              <div className="scrollbar-soft max-h-[45vh] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow>
+                      <TableHead className="w-40">{t("Field")}</TableHead>
+                      <TableHead>{t("Before")}</TableHead>
+                      <TableHead>{t("After")}</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {dataChangesPagination.pageItems.map((change) => (
+                      <TableRow key={change.field}>
+                        <TableCell className="font-mono text-xs">{diffFieldLabel(change.field)}</TableCell>
+                        <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
+                          {compactDiffValue(change.before)}
+                        </TableCell>
+                        <TableCell className="max-w-[280px] break-all font-mono text-[11px]">
+                          {compactDiffValue(change.after)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={dataChangesPagination.page}
+                pageSize={dataChangesPagination.pageSize}
+                total={dataChangesPagination.total}
+                onPageChange={dataChangesPagination.setPage}
+                onPageSizeChange={dataChangesPagination.onPageSizeChange}
+              />
             </div>
           )}
           <JsonBlock value={selectedData?.value} />

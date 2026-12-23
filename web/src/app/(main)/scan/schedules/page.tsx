@@ -32,6 +32,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -52,6 +53,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
@@ -64,6 +66,7 @@ import {
   ScanPlacementSelect,
   ScanResourcePlaneField,
   scanPlacementDescription,
+  scanPlacementLabel,
   TargetScopeField,
   WorkflowSelect,
 } from "../_components/scan-form";
@@ -248,10 +251,12 @@ export default function ScanSchedulesPage() {
     () => schedules.filter((schedule) => selected.has(schedule.id)),
     [schedules, selected],
   );
+  const pagination = useClientPagination(schedules, "");
+  const pageSchedules = pagination.pageItems;
   const enabledSelected = selectedSchedules.filter((schedule) => schedule.enabled);
   const pausedSelected = selectedSchedules.filter((schedule) => !schedule.enabled);
-  const allSelected = schedules.length > 0 && schedules.every((schedule) => selected.has(schedule.id));
-  const someSelected = schedules.some((schedule) => selected.has(schedule.id));
+  const allSelected = pageSchedules.length > 0 && pageSchedules.every((schedule) => selected.has(schedule.id));
+  const someSelected = pageSchedules.some((schedule) => selected.has(schedule.id));
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
@@ -333,7 +338,7 @@ export default function ScanSchedulesPage() {
   };
 
   return (
-    <div>
+    <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         className="mb-5"
         title={t("Scan schedules")}
@@ -442,58 +447,74 @@ export default function ScanSchedulesPage() {
           </CardContent>
         </Card>
       ) : (
-        <Card className="overflow-hidden py-0">
-          <Table className="min-w-[1220px]">
-            <TableHeader className="bg-muted/35">
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-9 pl-4">
-                  <Checkbox
-                    checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                    onCheckedChange={(checked) =>
-                      setSelected(checked ? new Set(schedules.map((schedule) => schedule.id)) : new Set())
+        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+            <Table className="min-w-[1220px]">
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-9 pl-4">
+                    <Checkbox
+                      checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                      onCheckedChange={(checked) =>
+                        setSelected(checked ? new Set(pageSchedules.map((schedule) => schedule.id)) : new Set())
+                      }
+                      aria-label={t("Select all")}
+                    />
+                  </TableHead>
+                  <TableHead className="w-[230px]">{t("Schedules")}</TableHead>
+                  <TableHead className="w-[100px]">{t("Status")}</TableHead>
+                  <TableHead className="w-[240px]">{t("Run frequency")}</TableHead>
+                  <TableHead className="w-[190px]">{t("Targets")}</TableHead>
+                  <TableHead className="w-[115px]">{t("Next run")}</TableHead>
+                  <TableHead className="w-[115px]">{t("Last run")}</TableHead>
+                  <TableHead className="w-[155px]">{t("Policy")}</TableHead>
+                  <TableHead className="w-[180px] pr-4 text-right">{t("Actions")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pageSchedules.map((sc) => (
+                  <ScheduleRow
+                    key={sc.id}
+                    schedule={sc}
+                    selected={selected.has(sc.id)}
+                    onSelect={() =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (next.has(sc.id)) next.delete(sc.id);
+                        else next.add(sc.id);
+                        return next;
+                      })
                     }
-                    aria-label={t("Select all")}
+                    running={runningId === sc.id}
+                    onEdit={() => setDialog({ open: true, edit: sc })}
+                    onHistory={() => setHistory(sc)}
+                    onRun={() => void runNow(sc)}
+                    onToggle={() =>
+                      act(
+                        () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
+                        sc.enabled ? t("Schedule paused") : t("Schedule resumed"),
+                      )
+                    }
+                    onDelete={() => void remove(sc)}
                   />
-                </TableHead>
-                <TableHead className="w-[230px]">{t("Schedules")}</TableHead>
-                <TableHead className="w-[100px]">{t("Status")}</TableHead>
-                <TableHead className="w-[240px]">{t("Run frequency")}</TableHead>
-                <TableHead className="w-[190px]">{t("Targets")}</TableHead>
-                <TableHead className="w-[115px]">{t("Next run")}</TableHead>
-                <TableHead className="w-[115px]">{t("Last run")}</TableHead>
-                <TableHead className="w-[155px]">{t("Policy")}</TableHead>
-                <TableHead className="w-[180px] pr-4 text-right">{t("Actions")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {schedules.map((sc) => (
-                <ScheduleRow
-                  key={sc.id}
-                  schedule={sc}
-                  selected={selected.has(sc.id)}
-                  onSelect={() =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      if (next.has(sc.id)) next.delete(sc.id);
-                      else next.add(sc.id);
-                      return next;
-                    })
-                  }
-                  running={runningId === sc.id}
-                  onEdit={() => setDialog({ open: true, edit: sc })}
-                  onHistory={() => setHistory(sc)}
-                  onRun={() => void runNow(sc)}
-                  onToggle={() =>
-                    act(
-                      () => (sc.enabled ? api.scanPauseSchedule(sc.id) : api.scanResumeSchedule(sc.id)),
-                      sc.enabled ? t("Schedule paused") : t("Schedule resumed"),
-                    )
-                  }
-                  onDelete={() => void remove(sc)}
-                />
-              ))}
-            </TableBody>
-          </Table>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            total={pagination.total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={(nextPage) => {
+              pagination.setPage(nextPage);
+              setSelected(new Set());
+            }}
+            onPageSizeChange={(nextSize) => {
+              pagination.onPageSizeChange(nextSize);
+              setSelected(new Set());
+            }}
+          />
         </Card>
       )}
 
@@ -559,7 +580,7 @@ function ScheduleRow({
         </div>
         <div className="mt-1 flex items-center gap-1.5">
           <Badge variant="outline" className="text-[10px] text-muted-foreground">
-            {schedule.node_placement}
+            {t(scanPlacementLabel(schedule.node_placement))}
           </Badge>
           <ScanAssetPlaneBadge plane={schedule.asset_plane} networkScopeId={schedule.network_scope_id} />
         </div>
@@ -1365,6 +1386,7 @@ function HistoryDialog({
 }) {
   const [runs, setRuns] = React.useState<ScanScheduleRun[]>([]);
   const [loading, setLoading] = React.useState(false);
+  const historyPagination = useClientPagination(runs, `${schedule?.id ?? ""}:${runs.length}`);
   React.useEffect(() => {
     if (!schedule) return;
     setLoading(true);
@@ -1376,66 +1398,77 @@ function HistoryDialog({
   }, [schedule]);
   return (
     <Dialog open={!!schedule} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("Run history: {name}", { name: schedule?.name ?? "" })}</DialogTitle>
           <DialogDescription>
             {t("Each occurrence is audited once, including skipped and blocked slots.")}
           </DialogDescription>
         </DialogHeader>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("Scheduled for")}</TableHead>
-              <TableHead>{t("State")}</TableHead>
-              <TableHead>{t("Job")}</TableHead>
-              <TableHead>{t("Reason")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {runs.map((run) => (
-              <TableRow key={run.id}>
-                <TableCell>
-                  <ScanTime value={run.scheduled_for} className="text-xs text-foreground" />
-                </TableCell>
-                <TableCell>
-                  <Badge variant={RUN_STATE_META[run.state]?.variant ?? "outline"} className="text-[10px]">
-                    {t(RUN_STATE_META[run.state]?.label ?? run.state)}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  {run.job_id ? (
-                    <Link
-                      href={`/scan/jobs/detail?id=${run.job_id}`}
-                      className="font-mono text-primary text-xs hover:underline"
-                    >
-                      #{run.job_id}
-                    </Link>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
-                <TableCell className="max-w-[260px] truncate text-xs text-muted-foreground" title={run.reason}>
-                  {run.reason || "—"}
-                </TableCell>
-              </TableRow>
-            ))}
-            {!loading && runs.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
-                  {t("No runs yet.")}
-                </TableCell>
-              </TableRow>
-            )}
-            {loading && (
-              <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
-                  {t("Loading…")}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow>
+                  <TableHead>{t("Scheduled for")}</TableHead>
+                  <TableHead>{t("State")}</TableHead>
+                  <TableHead>{t("Job")}</TableHead>
+                  <TableHead>{t("Reason")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {historyPagination.pageItems.map((run) => (
+                  <TableRow key={run.id}>
+                    <TableCell>
+                      <ScanTime value={run.scheduled_for} className="text-xs text-foreground" />
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={RUN_STATE_META[run.state]?.variant ?? "outline"} className="text-[10px]">
+                        {t(RUN_STATE_META[run.state]?.label ?? run.state)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {run.job_id ? (
+                        <Link
+                          href={`/scan/jobs/detail?id=${run.job_id}`}
+                          className="font-mono text-primary text-xs hover:underline"
+                        >
+                          #{run.job_id}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-[260px] truncate text-xs text-muted-foreground" title={run.reason}>
+                      {run.reason || "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!loading && runs.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+                      {t("No runs yet.")}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {loading && (
+                  <TableRow>
+                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground text-sm">
+                      {t("Loading…")}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={historyPagination.page}
+            pageSize={historyPagination.pageSize}
+            total={historyPagination.total}
+            onPageChange={historyPagination.setPage}
+            onPageSizeChange={historyPagination.onPageSizeChange}
+          />
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -49,6 +50,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -116,8 +118,13 @@ export function TamperHooksPanel({ recentExchanges = [] }: { recentExchanges?: T
   const [state, dispatch] = React.useReducer(tamperHooksPanelReducer, initialTamperHooksPanelState);
   const { list, editor, deleteTarget, versionHistory, dryRun, requests } = state;
   const { hooks, enabledByEnv, loading } = list;
+  const hooksPagination = useClientPagination(hooks, "");
   const { hook: versionsHook, items: versions, rollbackTarget } = versionHistory;
   const dryRunTarget = dryRun.target;
+  const dryRunTracePagination = useClientPagination(
+    dryRun.result?.lines ?? [],
+    `${dryRunTarget?.hookId ?? ""}:${dryRun.result?.request.url ?? ""}:${dryRun.result?.response.status ?? ""}`,
+  );
 
   const loadHooks = React.useCallback(async () => {
     dispatch({ type: "hooksLoadStarted" });
@@ -367,131 +374,141 @@ export function TamperHooksPanel({ recentExchanges = [] }: { recentExchanges?: T
         </div>
       </div>
 
-      <Card className="min-h-0 flex-1 overflow-auto p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("Name")}</TableHead>
-              <TableHead className="w-28">{t("Phase")}</TableHead>
-              <TableHead className="w-24">{t("Priority")}</TableHead>
-              <TableHead className="w-24">{t("Version")}</TableHead>
-              <TableHead className="w-24">{t("Enabled")}</TableHead>
-              <TableHead className="w-44">{t("Last error")}</TableHead>
-              <TableHead className="w-48 text-right">{t("Actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading && hooks.length === 0 ? (
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+        <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+          <Table>
+            <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                  <Loader2Icon className="mx-auto mb-2 size-5 animate-spin" />
-                  {t("Loading hooks…")}
-                </TableCell>
+                <TableHead>{t("Name")}</TableHead>
+                <TableHead className="w-28">{t("Phase")}</TableHead>
+                <TableHead className="w-24">{t("Priority")}</TableHead>
+                <TableHead className="w-24">{t("Version")}</TableHead>
+                <TableHead className="w-24">{t("Enabled")}</TableHead>
+                <TableHead className="w-44">{t("Last error")}</TableHead>
+                <TableHead className="w-48 text-right">{t("Actions")}</TableHead>
               </TableRow>
-            ) : hooks.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                  {t("No tampering hooks configured yet.")}
-                </TableCell>
-              </TableRow>
-            ) : (
-              hooks.map((hook) => (
-                <TableRow key={hook.id}>
-                  <TableCell>
-                    <div className="font-medium">{hook.name}</div>
-                    {hook.note && <div className="line-clamp-1 text-xs text-muted-foreground">{hook.note}</div>}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {hook.phase}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs tabular-nums">{hook.priority}</TableCell>
-                  <TableCell className="font-mono text-xs tabular-nums">v{hook.version}</TableCell>
-                  <TableCell>
-                    <Switch
-                      checked={hook.enabled}
-                      disabled={list.togglingId === hook.id}
-                      aria-label={t("Toggle hook {name}", { name: hook.name })}
-                      onCheckedChange={(checked) => void handleToggle(hook, checked)}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    {hook.load_error ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant="destructive" className="gap-1 font-mono text-xs">
-                            <ShieldAlertIcon className="size-3" />
-                            {t("load_error")}
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs font-mono text-xs">{hook.load_error}</TooltipContent>
-                      </Tooltip>
-                    ) : hook.last_error ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant="destructive" className="gap-1 font-mono text-xs">
-                            <AlertTriangleIcon className="size-3" />
-                            {hook.last_error.class} ({hook.last_error.count})
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent className="text-xs">
-                          {t("Last seen at {time}", { time: formatShortDateTime(hook.last_error.at) })}
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Badge variant="outline" className="gap-1 text-xs text-muted-foreground">
-                        <ShieldCheckIcon className="size-3" />
-                        {t("None")}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={t("Dry-run")}
-                        aria-label={t("Dry-run")}
-                        onClick={() => openDryRunForHook(hook)}
-                      >
-                        <PlayIcon className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={t("Versions")}
-                        aria-label={t("Versions")}
-                        onClick={() => void openVersions(hook)}
-                      >
-                        <HistoryIcon className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={t("Edit")}
-                        aria-label={t("Edit")}
-                        onClick={() => dispatch({ type: "editorOpened", form: editorFromHook(hook) })}
-                      >
-                        <PencilIcon className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={t("Delete")}
-                        aria-label={t("Delete")}
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => dispatch({ type: "deleteRequested", hook })}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </Button>
-                    </div>
+            </TableHeader>
+            <TableBody>
+              {loading && hooks.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                    <Loader2Icon className="mx-auto mb-2 size-5 animate-spin" />
+                    {t("Loading hooks…")}
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : hooks.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                    {t("No tampering hooks configured yet.")}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                hooksPagination.pageItems.map((hook) => (
+                  <TableRow key={hook.id}>
+                    <TableCell>
+                      <div className="font-medium">{hook.name}</div>
+                      {hook.note && <div className="line-clamp-1 text-xs text-muted-foreground">{hook.note}</div>}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="font-mono text-xs">
+                        {hook.phase}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs tabular-nums">{hook.priority}</TableCell>
+                    <TableCell className="font-mono text-xs tabular-nums">v{hook.version}</TableCell>
+                    <TableCell>
+                      <Switch
+                        checked={hook.enabled}
+                        disabled={list.togglingId === hook.id}
+                        aria-label={t("Toggle hook {name}", { name: hook.name })}
+                        onCheckedChange={(checked) => void handleToggle(hook, checked)}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      {hook.load_error ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge variant="destructive" className="gap-1 font-mono text-xs">
+                              <ShieldAlertIcon className="size-3" />
+                              {t("load_error")}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-xs font-mono text-xs">{hook.load_error}</TooltipContent>
+                        </Tooltip>
+                      ) : hook.last_error ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge variant="destructive" className="gap-1 font-mono text-xs">
+                              <AlertTriangleIcon className="size-3" />
+                              {hook.last_error.class} ({hook.last_error.count})
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent className="text-xs">
+                            {t("Last seen at {time}", { time: formatShortDateTime(hook.last_error.at) })}
+                          </TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <Badge variant="outline" className="gap-1 text-xs text-muted-foreground">
+                          <ShieldCheckIcon className="size-3" />
+                          {t("None")}
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          title={t("Dry-run")}
+                          aria-label={t("Dry-run")}
+                          onClick={() => openDryRunForHook(hook)}
+                        >
+                          <PlayIcon className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          title={t("Versions")}
+                          aria-label={t("Versions")}
+                          onClick={() => void openVersions(hook)}
+                        >
+                          <HistoryIcon className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          title={t("Edit")}
+                          aria-label={t("Edit")}
+                          onClick={() => dispatch({ type: "editorOpened", form: editorFromHook(hook) })}
+                        >
+                          <PencilIcon className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          title={t("Delete")}
+                          aria-label={t("Delete")}
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => dispatch({ type: "deleteRequested", hook })}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+        <TablePagination
+          page={hooksPagination.page}
+          pageSize={hooksPagination.pageSize}
+          total={hooksPagination.total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={hooksPagination.setPage}
+          onPageSizeChange={hooksPagination.onPageSizeChange}
+        />
       </Card>
 
       {/* Create / Edit Dialog */}
@@ -1099,70 +1116,79 @@ export function TamperHooksPanel({ recentExchanges = [] }: { recentExchanges?: T
                       {t("No trace lines recorded (matcher did not match or hook made no changes).")}
                     </p>
                   ) : (
-                    <div className="overflow-x-auto rounded-md border">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="text-xs">{t("Field")}</TableHead>
-                            <TableHead className="text-xs">{t("Outcome")}</TableHead>
-                            <TableHead className="text-xs">{t("After / Masked")}</TableHead>
-                            <TableHead className="text-xs">{t("Hashes")}</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {dryRun.result.lines.map((line, idx) => {
-                            const masked = isTraceLineMasked(line);
-                            const decodedAfter = decodeTraceAfter(line.After);
-                            return (
-                              <TableRow key={`${line.Field}-${line.Outcome}-${idx}`}>
-                                <TableCell className="font-mono text-xs">
-                                  <div>{line.Field || "—"}</div>
-                                  <div className="text-[11px] text-muted-foreground">
-                                    {line.Phase} · {line.Action}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="text-xs">
-                                  <Badge
-                                    variant={
-                                      line.Outcome === "error"
-                                        ? "destructive"
-                                        : line.Outcome === "applied"
-                                          ? "default"
-                                          : "secondary"
-                                    }
-                                    className="font-mono text-[11px]"
-                                  >
-                                    {line.Outcome}
-                                  </Badge>
-                                  {line.Reason && (
-                                    <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-                                      {line.Reason}
+                    <div className="overflow-hidden rounded-md border">
+                      <div className="scrollbar-soft max-h-80 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                        <Table>
+                          <TableHeader className="sticky top-0 z-10 bg-card">
+                            <TableRow>
+                              <TableHead className="text-xs">{t("Field")}</TableHead>
+                              <TableHead className="text-xs">{t("Outcome")}</TableHead>
+                              <TableHead className="text-xs">{t("After / Masked")}</TableHead>
+                              <TableHead className="text-xs">{t("Hashes")}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {dryRunTracePagination.pageItems.map((line, idx) => {
+                              const masked = isTraceLineMasked(line);
+                              const decodedAfter = decodeTraceAfter(line.After);
+                              return (
+                                <TableRow key={`${line.Field}-${line.Outcome}-${idx}`}>
+                                  <TableCell className="font-mono text-xs">
+                                    <div>{line.Field || "—"}</div>
+                                    <div className="text-[11px] text-muted-foreground">
+                                      {line.Phase} · {line.Action}
                                     </div>
-                                  )}
-                                </TableCell>
-                                <TableCell className="max-w-xs font-mono text-xs">
-                                  {masked ? (
+                                  </TableCell>
+                                  <TableCell className="text-xs">
                                     <Badge
-                                      variant="outline"
-                                      className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+                                      variant={
+                                        line.Outcome === "error"
+                                          ? "destructive"
+                                          : line.Outcome === "applied"
+                                            ? "default"
+                                            : "secondary"
+                                      }
+                                      className="font-mono text-[11px]"
                                     >
-                                      {t("Masked (HMAC)")}
+                                      {line.Outcome}
                                     </Badge>
-                                  ) : decodedAfter !== null ? (
-                                    <span className="break-all">{decodedAfter.slice(0, 160)}</span>
-                                  ) : (
-                                    <span className="text-muted-foreground">—</span>
-                                  )}
-                                </TableCell>
-                                <TableCell className="font-mono text-[11px] text-muted-foreground">
-                                  {line.BeforeHash && <div>{line.BeforeHash.slice(0, 12)}</div>}
-                                  {line.AfterHash && <div>→ {line.AfterHash.slice(0, 12)}</div>}
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })}
-                        </TableBody>
-                      </Table>
+                                    {line.Reason && (
+                                      <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                                        {line.Reason}
+                                      </div>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="max-w-xs font-mono text-xs">
+                                    {masked ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+                                      >
+                                        {t("Masked (HMAC)")}
+                                      </Badge>
+                                    ) : decodedAfter !== null ? (
+                                      <span className="break-all">{decodedAfter.slice(0, 160)}</span>
+                                    ) : (
+                                      <span className="text-muted-foreground">—</span>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="font-mono text-[11px] text-muted-foreground">
+                                    {line.BeforeHash && <div>{line.BeforeHash.slice(0, 12)}</div>}
+                                    {line.AfterHash && <div>→ {line.AfterHash.slice(0, 12)}</div>}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </div>
+                      <TablePagination
+                        page={dryRunTracePagination.page}
+                        pageSize={dryRunTracePagination.pageSize}
+                        total={dryRunTracePagination.total}
+                        onPageChange={dryRunTracePagination.setPage}
+                        onPageSizeChange={dryRunTracePagination.onPageSizeChange}
+                      />
                     </div>
                   )}
                 </div>

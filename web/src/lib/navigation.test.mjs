@@ -2,6 +2,7 @@ import {
   findingReturnHref,
   NAVIGATION_EVENT,
   ownerScopeURLParams,
+  queryValueAccepted,
   readQuery,
   resolveOwnerScopeQuery,
   updateQuery,
@@ -100,6 +101,13 @@ test("restoring a preference replaces only the initial entry", () => {
 test("missing and invalid tabs fall back without a history write", () => {
   assert.equal(readQuery("?tab=unknown", "tab", "sessions", ["sessions", "findings"]), "sessions");
   assert.equal(readQuery("?id=1", "tab", "sessions"), "sessions");
+});
+
+test("an allowed query filter can be cleared back to its empty fallback", () => {
+  const allowed = ["true", "false"];
+  assert.equal(queryValueAccepted("", "", allowed), true);
+  assert.equal(queryValueAccepted("true", "", allowed), true);
+  assert.equal(queryValueAccepted("invalid", "", allowed), false);
 });
 
 test("finding return destinations are local and preserve the task context", () => {

@@ -5,12 +5,14 @@ import * as React from "react";
 import { GaugeIcon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { NoiseProfileName, NoiseStatus } from "@/lib/types";
@@ -55,7 +57,6 @@ export function NoiseProfileCard() {
   const [reading, setReading] = React.useState<NoiseReading>({ state: "loading", status: null });
   const [saving, setSaving] = React.useState(false);
   const [hostQuery, setHostQuery] = React.useState("");
-  const [showAllHosts, setShowAllHosts] = React.useState(false);
   const latestRequest = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
@@ -101,7 +102,7 @@ export function NoiseProfileCard() {
   const hosts = status?.hosts ?? [];
   const hostNeedle = hostQuery.trim().toLowerCase();
   const filteredHosts = hostNeedle ? hosts.filter((host) => host.host.toLowerCase().includes(hostNeedle)) : hosts;
-  const visibleHosts = showAllHosts ? filteredHosts : filteredHosts.slice(0, 8);
+  const hostsPagination = useClientPagination(filteredHosts, hostQuery);
   return (
     <Card>
       <CardHeader>
@@ -170,7 +171,7 @@ export function NoiseProfileCard() {
           <>
             <Table
               aria-label={t("Noise counters per host")}
-              containerClassName="max-h-80 overflow-y-auto overscroll-contain"
+              containerClassName="scrollbar-soft max-h-80 overflow-y-auto overscroll-contain"
             >
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
@@ -182,7 +183,7 @@ export function NoiseProfileCard() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visibleHosts.map((h) => (
+                {hostsPagination.pageItems.map((h) => (
                   <TableRow key={h.host}>
                     <TableCell className="max-w-48 truncate font-mono text-xs" title={h.host}>
                       {h.host}
@@ -195,7 +196,7 @@ export function NoiseProfileCard() {
                     <TableCell className="text-right">{h.duplicates_avoided}</TableCell>
                   </TableRow>
                 ))}
-                {visibleHosts.length === 0 ? (
+                {hostsPagination.pageItems.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-xs">
                       {t("No hosts match this filter.")}
@@ -204,11 +205,14 @@ export function NoiseProfileCard() {
                 ) : null}
               </TableBody>
             </Table>
-            {filteredHosts.length > visibleHosts.length || showAllHosts ? (
-              <Button variant="ghost" size="sm" className="self-start" onClick={() => setShowAllHosts((v) => !v)}>
-                {showAllHosts ? t("Show fewer") : t("Show all {count} hosts", { count: filteredHosts.length })}
-              </Button>
-            ) : null}
+            <TablePagination
+              page={hostsPagination.page}
+              pageSize={hostsPagination.pageSize}
+              total={hostsPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={hostsPagination.setPage}
+              onPageSizeChange={hostsPagination.onPageSizeChange}
+            />
           </>
         ) : reading.state === "ready" ? (
           <p className="text-muted-foreground text-sm">

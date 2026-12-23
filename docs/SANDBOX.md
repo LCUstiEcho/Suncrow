@@ -163,8 +163,16 @@ task-level actions, hidden automatically when `SUNCROW_SANDBOX=off`.
 To allow multiple runners on one Docker daemon without seeing or cleaning each
 other's resources, every managed container and task network now carries the
 label `suncrow.runner_id=<runner id>`. `SUNCROW_RUNNER_ID` overrides the value;
-when unset the runner derives a stable id from hostname, workspace/audit roots
-and the task-network prefix. Inventory, `Purge`, `Recover`,
+the Compose deployments set it from `COMPOSE_PROJECT_NAME` when it is unset, so
+the identity survives container recreation. When running the runner directly
+outside Compose, an unset value is derived from hostname, workspace/audit roots
+and the task-network prefix. Set an explicit, unique value when several runner
+processes share one daemon. Do not change the value while tasks or managed
+resources still exist: resources bearing a different non-empty ID are treated
+as foreign. The install, update and Kali deploy scripts preserve an existing
+runner's derived ID once before recreating it.
+
+Inventory, `Purge`, `Recover`,
 `SweepOrphanNetworks`, `PruneSandboxes` and task-network reuse
 (`validateExistingNetwork`) all filter by this id. Resources created before
 this label existed (empty id) remain reclaimable for upgrade compatibility;

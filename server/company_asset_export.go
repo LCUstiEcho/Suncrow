@@ -48,7 +48,7 @@ func companyExportPlaneTotal(as *db.AssetStore, store *db.AssetPlaneStore, compa
 }
 
 // GET /api/companies/{id}/assets/export?format=xlsx|csv
-func (s *Server) exportCompanyAssets(w http.ResponseWriter, r *http.Request) {
+func (s *Server) exportCompanyAssetsLegacy(w http.ResponseWriter, r *http.Request) {
 	as := s.assetStore()
 	store := s.assetPlaneStore()
 	cs := s.companyStore()

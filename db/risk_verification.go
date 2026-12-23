@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -764,7 +765,19 @@ WHERE r.task_id = $1 ORDER BY r.id DESC LIMIT 1`, taskID))
 func (s *RiskCalendarStore) CountActiveRiskVerificationRequests(ctx context.Context) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `
-SELECT COUNT(*) FROM risk_verification_requests WHERE status = 'running'`).Scan(&count)
+SELECT COUNT(DISTINCT task_id) + COUNT(*) FILTER (WHERE task_id IS NULL)
+FROM risk_verification_requests
+WHERE status = 'running'`).Scan(&count)
+	return count, err
+}
+
+// CountActiveRiskVerificationRequestsForTask reports how many queued/running
+// requests still depend on a shared verification task.
+func (s *RiskCalendarStore) CountActiveRiskVerificationRequestsForTask(ctx context.Context, taskID int64) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM risk_verification_requests
+WHERE task_id = $1 AND status IN ('queued', 'running')`, taskID).Scan(&count)
 	return count, err
 }
 
@@ -844,6 +857,132 @@ RETURNING r.id`, limit)
 		out = append(out, req)
 	}
 	return out, nil
+}
+
+// ClaimRiskVerificationRequestsByGroup claims queued read-only verifications
+// in asset-sized batches: at most maxGroups (company_id, asset_ref_id) groups,
+// with at most maxPerGroup requests per group. Requests in one group share a
+// single verification task so several CVEs against the same asset do not fan
+// out into one task per CVE. A group that already has a running request or one
+// bound to a task is skipped so batches for the same asset run one at a time.
+func (s *RiskCalendarStore) ClaimRiskVerificationRequestsByGroup(ctx context.Context, maxGroups, maxPerGroup int) ([]*RiskVerificationRequest, error) {
+	if maxGroups <= 0 {
+		return []*RiskVerificationRequest{}, nil
+	}
+	if maxPerGroup <= 0 {
+		maxPerGroup = 1
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `
+WITH locked AS (
+    SELECT v.id, COALESCE(v.company_id, 0) AS company_key, v.asset_ref_id
+    FROM risk_verification_requests v
+    WHERE v.status = 'queued'
+      AND (v.deadline_at IS NULL OR v.deadline_at >= now())
+      AND NOT EXISTS (
+          SELECT 1 FROM risk_verification_requests active
+          WHERE active.asset_ref_id = v.asset_ref_id
+            AND COALESCE(active.company_id, 0) = COALESCE(v.company_id, 0)
+            AND active.status IN ('queued', 'running')
+            AND (active.status = 'running' OR active.task_id IS NOT NULL)
+      )
+    ORDER BY v.id
+    FOR UPDATE OF v SKIP LOCKED
+),
+grouped AS (
+    SELECT id, company_key, asset_ref_id,
+           min(id) OVER (PARTITION BY company_key, asset_ref_id) AS group_first_id
+    FROM locked
+),
+ranked AS (
+    SELECT id,
+           dense_rank() OVER (ORDER BY group_first_id) AS group_rank,
+           row_number() OVER (PARTITION BY company_key, asset_ref_id ORDER BY id) AS group_position
+    FROM grouped
+),
+picked AS (
+    SELECT id FROM ranked WHERE group_rank <= $1 AND group_position <= $2
+)
+UPDATE risk_verification_requests r
+SET status = 'running', started_at = COALESCE(r.started_at, now())
+FROM picked
+WHERE r.id = picked.id
+RETURNING r.id`, maxGroups, maxPerGroup)
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	out := make([]*RiskVerificationRequest, 0, len(ids))
+	for _, id := range ids {
+		req, err := s.GetRiskVerificationRequest(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, nil
+}
+
+// AttachTaskToRiskVerificationRequests binds the still-active requests in a
+// claimed batch to one shared verification task and reports how many rows were
+// attached. A request may be cancelled or expired between claim and attach, so
+// a partial attach is valid and the remaining requests continue on the task.
+func (s *RiskCalendarStore) AttachTaskToRiskVerificationRequests(ctx context.Context, ids []int64, taskID int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE risk_verification_requests
+SET task_id = $1, status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,
+    started_at = CASE WHEN status = 'queued' THEN COALESCE(started_at, now()) ELSE started_at END
+WHERE id = ANY($2::bigint[]) AND status IN ('queued', 'running')`, taskID, int64Array(ids))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// ListRiskVerificationRequestsByTaskID returns the still-running requests that
+// share a verification task.
+func (s *RiskCalendarStore) ListRiskVerificationRequestsByTaskID(ctx context.Context, taskID int64) ([]*RiskVerificationRequest, error) {
+	rows, err := s.db.QueryContext(ctx, riskVerificationSelect+`
+WHERE r.task_id = $1 AND r.status = 'running'
+ORDER BY r.id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*RiskVerificationRequest{}
+	for rows.Next() {
+		req, err := scanRiskVerificationRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, rows.Err()
 }
 
 func (s *RiskCalendarStore) RiskVerificationRequestStatus(ctx context.Context, requestID int64) (string, error) {

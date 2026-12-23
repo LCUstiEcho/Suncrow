@@ -17,6 +17,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +35,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { intlLocale, locale } from "@/i18n";
 import { apiFetch, errorMessage } from "@/lib/api-fetch";
 
@@ -170,6 +172,7 @@ export default function AssetIngestHooksPage() {
   const [logTarget, setLogTarget] = React.useState<Hook | null>(null);
   const [deliveries, setDeliveries] = React.useState<Delivery[]>([]);
   const [deliveriesLoading, setDeliveriesLoading] = React.useState(false);
+  const deliveriesPagination = useClientPagination(deliveries, logTarget ? String(logTarget.id) : "");
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -779,9 +782,9 @@ export default function AssetIngestHooksPage() {
             <DialogTitle>{tx("投递记录", "Delivery history")}</DialogTitle>
             <DialogDescription>{logTarget?.name}</DialogDescription>
           </DialogHeader>
-          <div className="max-h-[65vh] overflow-auto rounded-md border">
+          <div className="scrollbar-soft max-h-[65vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
             <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background">
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead className="w-24">{tx("状态", "State")}</TableHead>
                   <TableHead>{tx("资产", "Asset")}</TableHead>
@@ -805,7 +808,7 @@ export default function AssetIngestHooksPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  deliveries.map((delivery) => {
+                  deliveriesPagination.pageItems.map((delivery) => {
                     const meta = stateMeta(delivery.state);
                     return (
                       <TableRow key={delivery.id}>
@@ -837,6 +840,16 @@ export default function AssetIngestHooksPage() {
               </TableBody>
             </Table>
           </div>
+          {deliveries.length > 0 && (
+            <TablePagination
+              page={deliveriesPagination.page}
+              pageSize={deliveriesPagination.pageSize}
+              total={deliveriesPagination.total}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={deliveriesPagination.setPage}
+              onPageSizeChange={deliveriesPagination.onPageSizeChange}
+            />
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setLogTarget(null)}>
               {tx("关闭", "Close")}

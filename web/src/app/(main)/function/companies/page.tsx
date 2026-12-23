@@ -6,13 +6,18 @@ import Link from "next/link";
 
 import {
   BuildingIcon,
+  DownloadIcon,
+  FileArchiveIcon,
+  FileJsonIcon,
   ImageIcon,
   LinkIcon,
   LoaderCircleIcon,
   NetworkIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
+  TablePropertiesIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
@@ -49,11 +54,15 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { useCompanyLogo } from "@/lib/company-logo";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
+import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 const SCOPE_KIND_LABEL: Record<string, string> = {
   domain: t("Domain"),
@@ -285,16 +294,19 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-1.5">
-        <Button variant="outline" size="sm" className="mr-auto h-7" asChild>
-          <Link href={`/function/assets?company_id=${company.id}`}>
-            <NetworkIcon className="size-3.5" />
-            {t("View assets")}
-          </Link>
-        </Button>
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="mr-auto flex flex-wrap items-center gap-1.5">
+          <Button variant="outline" size="sm" className="h-7" asChild>
+            <Link href={`/function/assets?company_id=${company.id}`}>
+              <NetworkIcon className="size-3.5" />
+              {t("View assets")}
+            </Link>
+          </Button>
+          <CompanyExportDialog company={company} />
+        </div>
         <Button variant="outline" size="sm" className="h-7" onClick={() => setAuthorizationOpen(true)}>
           <ShieldCheckIcon className="size-3.5" />
-          {t("Test authorization")}
+          {t("Authorization management")}
         </Button>
         <EditScopeDialog company={company} onSaved={onSaved} />
         <AppendScopeDialog company={company} onSaved={onSaved} />
@@ -317,6 +329,173 @@ function CompanyCard({ company, onSaved, onDelete }: { company: Company; onSaved
         onDone={onSaved}
       />
     </Card>
+  );
+}
+
+const COMPANY_EXPORT_FORMATS = [
+  {
+    value: "xlsx",
+    label: t("Export XLSX"),
+    icon: TablePropertiesIcon,
+    tone: "text-blue-600",
+    description: t("Workbook with external, intranet and cloud sheets"),
+  },
+  {
+    value: "csv",
+    label: t("Export CSV (ZIP)"),
+    icon: FileArchiveIcon,
+    tone: "text-emerald-600",
+    description: t("One CSV per plane, packed into a ZIP archive"),
+  },
+  {
+    value: "json",
+    label: t("Export JSON"),
+    icon: FileJsonIcon,
+    tone: "text-sky-600",
+    description: t("Single JSON file grouped by external, intranet and cloud planes"),
+  },
+] as const;
+
+// CompanyExportDialog exports every asset the company owns across the external,
+// intranet and cloud planes: one workbook, CSV per plane in a ZIP, or grouped JSON.
+function CompanyExportDialog({ company }: { company: Company }) {
+  const [open, setOpen] = React.useState(false);
+  const [format, setFormat] = React.useState<"xlsx" | "csv" | "json">("xlsx");
+  const [exporting, setExporting] = React.useState(false);
+  const limit = format === "xlsx" ? 100000 : 200000;
+  const truncated = company.asset_count > limit;
+
+  const download = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await api.startCompanyAssetExport({ companyId: company.id, format });
+      notifyExportJobsChanged();
+      setOpen(false);
+      toast.success(t("Export queued in background"), {
+        description: t("You can keep working while the export runs. Progress is available in Export history."),
+        action: {
+          label: t("View progress"),
+          onClick: () => {
+            window.location.href = "/profile#exports";
+          },
+        },
+      });
+    } catch (err) {
+      toast.error(t("Failed to export assets: {error}", { error: (err as Error).message }));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!exporting) setOpen(next);
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7" title={t("Export assets")}>
+          <DownloadIcon className="size-3.5" />
+          {t("Export")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <DownloadIcon className="size-4" />
+            </span>
+            {t("Export assets")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("Exports every asset this company owns across the external, intranet and cloud planes.")}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-5 py-1">
+          <div className="grid gap-2">
+            <span className="text-muted-foreground text-xs">{t("Export format")}</span>
+            <RadioGroup
+              value={format}
+              onValueChange={(value) => setFormat(value as "xlsx" | "csv" | "json")}
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
+              {COMPANY_EXPORT_FORMATS.map((item) => (
+                <label
+                  key={item.value}
+                  htmlFor={`company-export-format-${company.id}-${item.value}`}
+                  className={cn(
+                    "flex cursor-pointer flex-col gap-2 rounded-xl border p-3 transition-colors",
+                    format === item.value
+                      ? "border-primary/45 bg-primary/[0.06] shadow-sm"
+                      : "border-border/70 bg-background/40 hover:border-border hover:bg-muted/30",
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                      <item.icon className={cn("size-4 shrink-0", item.tone)} />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <RadioGroupItem id={`company-export-format-${company.id}-${item.value}`} value={item.value} />
+                  </span>
+                  <span className="text-[11px] text-muted-foreground leading-relaxed">{item.description}</span>
+                </label>
+              ))}
+            </RadioGroup>
+          </div>
+
+          <div className="grid gap-2">
+            <span className="text-muted-foreground text-xs">{t("Export scope")}</span>
+            <div className="rounded-xl border border-border/70 bg-background/40 p-3">
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-sm">
+                  <BuildingIcon className="size-4 shrink-0 text-emerald-600" />
+                  <span className="truncate">{t("Entire company")}</span>
+                </span>
+                <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                  {t("{count} assets", { count: company.asset_count })}
+                </span>
+              </span>
+              <span className="mt-1.5 block text-[11px] text-muted-foreground leading-relaxed">
+                {t("All asset types")}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-muted-foreground text-xs">
+            {t("Pagination does not limit the export; every matching row is included, not just the current page.")}
+          </p>
+
+          {truncated ? (
+            <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-amber-800 text-xs dark:text-amber-300">
+              <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+              <p className="leading-relaxed">
+                {t(
+                  "This result set exceeds the export limit; only the first {count} matching assets will be downloaded.",
+                  { count: limit },
+                )}
+              </p>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              {t("Up to {count} assets per export.", { count: limit })}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={exporting}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={() => void download()} disabled={exporting || company.asset_count === 0}>
+            {exporting ? <LoaderCircleIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}
+            {exporting ? t("Exporting…") : t("Export")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -537,11 +716,15 @@ function savedScopeText(company: Company): string {
 }
 
 function CompanyDialog({ onSaved }: { onSaved: () => void }) {
+  const { user } = useAuth();
+  // Default the authorizer to the signed-in operator; the field stays editable
+  // for recording a delegation.
+  const operatorName = (user?.display_name || user?.username || "").trim();
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [scopeText, setScopeText] = React.useState("");
   const [authEnabled, setAuthEnabled] = React.useState(true);
-  const [authorizedBy, setAuthorizedBy] = React.useState("");
+  const [authorizedBy, setAuthorizedBy] = React.useState<string | null>(null);
   const [durationDays, setDurationDays] = React.useState("30");
   const [authConfirmed, setAuthConfirmed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -552,7 +735,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     setName("");
     setScopeText("");
     setAuthEnabled(true);
-    setAuthorizedBy("");
+    setAuthorizedBy(null);
     setDurationDays("30");
     setAuthConfirmed(false);
   }, [open]);
@@ -567,12 +750,13 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       return;
     }
     const days = Number(durationDays);
+    const authorizer = (authorizedBy ?? operatorName).trim();
     if (authEnabled) {
       if (!Number.isInteger(days) || days < 1 || days > 365) {
         toast.error(t("Authorization duration must be between 1 and 365 days"));
         return;
       }
-      if (!authorizedBy.trim()) {
+      if (!authorizer) {
         toast.error(t("Authorizer is required"));
         return;
       }
@@ -589,7 +773,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
         authEnabled
           ? {
               confirmed: true,
-              authorized_by: authorizedBy.trim(),
+              authorized_by: authorizer,
               duration_days: days,
             }
           : undefined,
@@ -676,7 +860,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
                         <FieldLabel htmlFor="company-auth-by">{t("Authorized by")}</FieldLabel>
                         <Input
                           id="company-auth-by"
-                          value={authorizedBy}
+                          value={authorizedBy ?? operatorName}
                           onChange={(event) => setAuthorizedBy(event.target.value)}
                           placeholder="Security lead"
                         />

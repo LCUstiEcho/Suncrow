@@ -308,7 +308,10 @@ function FindingDetailInner() {
       <header className="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur lg:p-4">
         <div className="flex min-w-0 items-center gap-1.5">
           <BackLink compact fallback={backHref} label={t("Findings")} />
-          <Separator orientation="vertical" className="mx-1 h-4" />
+          <Separator
+            orientation="vertical"
+            className="mx-1 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+          />
           <ShieldAlertIcon className="size-4 text-muted-foreground" />
           <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>
             {title}

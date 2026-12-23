@@ -18,7 +18,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
-import { TablePagination } from "@/components/table-pagination";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -1043,7 +1043,7 @@ function ApprovalTable({
   }
   return (
     <Table className="table-fixed" aria-label={label}>
-      <TableHeader className="sticky top-0 z-10 bg-background">
+      <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           {selection ? (
             <TableHead className="w-10">
@@ -1561,7 +1561,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
             {t("Pending ({count})", { count: pending.length })}
             <span className="text-muted-foreground text-xs">{t("expand to allow or deny")}</span>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
             <ApprovalTable
               rows={pending}
               busy={deciding}
@@ -1700,7 +1700,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
           </Empty>
         ) : null}
         {rows.length ? (
-          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
+          <div className="scrollbar-soft min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
             <ApprovalTable
               rows={rows}
               busy={deciding}
@@ -1718,7 +1718,7 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
               total={total}
               onPageChange={setPage}
               onPageSizeChange={changePageSize}
-              pageSizeOptions={[10, 20, 50]}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
             />
           </div>
         ) : null}

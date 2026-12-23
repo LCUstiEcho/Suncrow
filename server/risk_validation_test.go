@@ -146,6 +146,15 @@ func TestRiskPOCDispatchFailureCodeMapping(t *testing.T) {
 	}
 }
 
+func TestRiskPOCJobNameReflectsBatchedTemplates(t *testing.T) {
+	if got := riskPOCJobName([]string{"CVE-2021-41773"}, "app.example.test"); got != "风险 POC · CVE-2021-41773 · app.example.test" {
+		t.Fatalf("single template name=%q", got)
+	}
+	if got := riskPOCJobName([]string{"CVE-2021-41773", "CVE-2022-22965"}, "app.example.test"); got != "风险 POC · 2 个 CVE · app.example.test" {
+		t.Fatalf("batched template name=%q", got)
+	}
+}
+
 func TestRiskVerificationPlanKeepsAllowlistAndDefaults(t *testing.T) {
 	checks := riskAutoVerificationChecks(`{"goal":"x","checks":["http_fingerprint","evil","version_probe"]}`)
 	if strings.Join(checks, ",") != "http_fingerprint,version_probe" {

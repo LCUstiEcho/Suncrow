@@ -33,6 +33,14 @@ func exportJobCreatedBy(r *http.Request) string {
 	return "operator"
 }
 
+func exportJobOwner(r *http.Request) db.ExportJobOwner {
+	owner := db.ExportJobOwner{Name: exportJobCreatedBy(r)}
+	if principal := principalFromContext(r); principal != nil && principal.User != nil {
+		owner.UserID = principal.User.ID
+	}
+	return owner
+}
+
 func writeExportJobError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrExportJobNotFound):
@@ -44,21 +52,35 @@ func writeExportJobError(w http.ResponseWriter, err error) {
 	}
 }
 
-// GET /api/export-jobs?kind=findings&limit=20
+func exportJobID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, errors.New("invalid id")
+	}
+	return id, nil
+}
+
+// GET /api/export-jobs?kind=findings&status=active&limit=20
 func (s *Server) listExportJobs(w http.ResponseWriter, r *http.Request) {
 	if s.m.pg == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
-	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	items, err := s.m.pg.ExportJobs().List(
-		r.Context(), exportJobCreatedBy(r), strings.TrimSpace(r.URL.Query().Get("kind")), limit,
-	)
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	owner := exportJobOwner(r)
+	items, err := s.m.pg.ExportJobs().ListForOwner(r.Context(), owner,
+		strings.TrimSpace(q.Get("kind")), strings.TrimSpace(q.Get("status")), limit)
 	if err != nil {
 		writeExportJobError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	unread, err := s.m.pg.ExportJobs().UnreadCount(r.Context(), owner)
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "unread": unread})
 }
 
 // POST /api/export-jobs/findings
@@ -100,61 +122,123 @@ func (s *Server) createFindingExportJob(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	job, err := s.m.pg.ExportJobs().Create(r.Context(), "findings", body.Format, raw, exportJobCreatedBy(r))
+	job, err := s.m.pg.ExportJobs().CreateForOwner(r.Context(), "findings", body.Format, raw, exportJobOwner(r))
 	if err != nil {
 		writeExportJobError(w, err)
 		return
 	}
-	go s.runFindingExportJob(job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-func (s *Server) runFindingExportJob(jobID int64) {
-	ctx := context.Background()
-	store := s.m.pg.ExportJobs()
-	job, err := store.Get(ctx, jobID, false)
-	if err != nil || job.Status == "cancelled" {
+// POST /api/export-jobs/ack
+func (s *Server) acknowledgeExportJobs(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
-	if err := store.MarkRunning(ctx, jobID, 5, "collecting findings"); err != nil {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if r.ContentLength != 0 && !decodeProxyBody(w, r, &body) {
 		return
 	}
-	var params findingExportJobParams
-	if err := json.Unmarshal(job.Params, &params); err != nil {
-		_ = store.Fail(ctx, jobID, "decode export parameters: "+err.Error())
-		return
-	}
-	var ids []int64
-	var filter db.FindingFilter
-	switch params.Scope {
-	case "selected":
-		ids = params.IDs
-	case "all":
-	case "filtered":
-		values, err := url.ParseQuery(params.FilterQuery)
-		if err != nil {
-			_ = store.Fail(ctx, jobID, "decode export filters: "+err.Error())
-			return
-		}
-		filter = findingFilterFromQuery(values)
-	default:
-		_ = store.Fail(ctx, jobID, "invalid export scope")
-		return
-	}
-	if ok, _ := store.Progress(ctx, jobID, 20, "loading evidence"); !ok {
-		return
-	}
-	result, filename, contentType, err := s.buildFindingsExport(ctx, job, filter, ids)
+	updated, err := s.m.pg.ExportJobs().Acknowledge(r.Context(), exportJobOwner(r), body.IDs)
 	if err != nil {
-		_ = store.Fail(ctx, jobID, err.Error())
+		writeExportJobError(w, err)
 		return
 	}
-	if ok, _ := store.Progress(ctx, jobID, 90, "finalizing download"); !ok {
+	unread, _ := s.m.pg.ExportJobs().UnreadCount(r.Context(), exportJobOwner(r))
+	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": updated, "unread": unread})
+}
+
+// GET /api/export-jobs/{id}
+func (s *Server) getExportJob(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
-	if _, err := store.Succeed(ctx, jobID, filename, contentType, result); err != nil {
-		_ = store.Fail(ctx, jobID, err.Error())
+	id, err := exportJobID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
+	job, err := s.m.pg.ExportJobs().GetForOwner(r.Context(), id, exportJobOwner(r), false)
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+// GET /api/export-jobs/{id}/download
+func (s *Server) downloadExportJob(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, err := exportJobID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := s.m.pg.ExportJobs().GetForOwner(r.Context(), id, exportJobOwner(r), true)
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	if job.Status != "succeeded" {
+		writeErr(w, http.StatusConflict, "export is not ready")
+		return
+	}
+	w.Header().Set("Content-Type", job.ContentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, job.Filename))
+	w.Header().Set("Content-Length", strconv.Itoa(len(job.Result)))
+	var meta struct {
+		FieldSchema string `json:"field_schema"`
+	}
+	if len(job.Meta) > 0 && json.Unmarshal(job.Meta, &meta) == nil && meta.FieldSchema != "" {
+		w.Header().Set("X-Suncrow-Field-Schema", meta.FieldSchema)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(job.Result)
+}
+
+// POST /api/export-jobs/{id}/cancel
+func (s *Server) cancelExportJob(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, err := exportJobID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := s.m.pg.ExportJobs().CancelForOwner(r.Context(), id, exportJobOwner(r))
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+// POST /api/export-jobs/{id}/retry
+func (s *Server) retryExportJob(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, err := exportJobID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	job, err := s.m.pg.ExportJobs().RetryForOwner(r.Context(), id, exportJobOwner(r))
+	if err != nil {
+		writeExportJobError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 func (s *Server) buildFindingsExport(ctx context.Context, job *db.ExportJob, filter db.FindingFilter, ids []int64) ([]byte, string, string, error) {
@@ -170,20 +254,25 @@ func (s *Server) buildFindingsExport(ctx context.Context, job *db.ExportJob, fil
 	if err := s.evidenceStore().StageFindingsExport(ctx, fs, stage, job.Format == "md-zip"); err != nil {
 		return nil, "", "", err
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	stamp := now.Format("20060102-150405")
+	select {
+	case <-ctx.Done():
+		return nil, "", "", ctx.Err()
+	default:
+	}
 	switch job.Format {
 	case "md-single":
-		return []byte(report.FindingsMarkdown(fs, now)), "findings-" + stamp + ".md", "text/markdown; charset=utf-8", nil
+		return []byte(report.FindingsMarkdown(fs, now)), "suncrow-findings-" + stamp + ".md", "text/markdown; charset=utf-8", nil
 	case "md-zip":
 		path := filepath.Join(stage, "findings.zip")
 		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
 			return nil, "", "", err
 		}
 		raw, err := os.ReadFile(path)
-		return raw, "findings-" + stamp + ".zip", "application/zip", err
+		return raw, "suncrow-findings-" + stamp + ".zip", "application/zip", err
 	case "csv":
-		return []byte(report.FindingsCSV(fs)), "findings-" + stamp + ".csv", "text/csv; charset=utf-8", nil
+		return []byte(report.FindingsCSV(fs)), "suncrow-findings-" + stamp + ".csv", "text/csv; charset=utf-8", nil
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
@@ -196,93 +285,29 @@ func (s *Server) buildFindingsExport(ctx context.Context, job *db.ExportJob, fil
 		}
 		s.attachFindingCaseIDs(out)
 		raw, err := json.MarshalIndent(out, "", "  ")
-		return raw, "findings-" + stamp + ".json", "application/json; charset=utf-8", err
+		return raw, "suncrow-findings-" + stamp + ".json", "application/json; charset=utf-8", err
 	default:
 		return nil, "", "", fmt.Errorf("unsupported export format %q", job.Format)
 	}
 }
 
-// GET /api/export-jobs/{id}
-func (s *Server) getExportJob(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
-		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
-		return
+func findingExportParams(job *db.ExportJob) (db.FindingFilter, []int64, error) {
+	var params findingExportJobParams
+	if err := json.Unmarshal(job.Params, &params); err != nil {
+		return db.FindingFilter{}, nil, err
 	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, "invalid id")
-		return
+	switch params.Scope {
+	case "selected":
+		return db.FindingFilter{}, params.IDs, nil
+	case "all":
+		return db.FindingFilter{}, nil, nil
+	case "filtered":
+		values, err := url.ParseQuery(params.FilterQuery)
+		if err != nil {
+			return db.FindingFilter{}, nil, err
+		}
+		return findingFilterFromQuery(values), nil, nil
+	default:
+		return db.FindingFilter{}, nil, errors.New("invalid export scope")
 	}
-	job, err := s.m.pg.ExportJobs().Get(r.Context(), id, false)
-	if err != nil {
-		writeExportJobError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, job)
-}
-
-// GET /api/export-jobs/{id}/download
-func (s *Server) downloadExportJob(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
-		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
-		return
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	job, err := s.m.pg.ExportJobs().Get(r.Context(), id, true)
-	if err != nil {
-		writeExportJobError(w, err)
-		return
-	}
-	if job.Status != "succeeded" {
-		writeErr(w, http.StatusConflict, "export is not ready")
-		return
-	}
-	w.Header().Set("Content-Type", job.ContentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, job.Filename))
-	w.Header().Set("Content-Length", strconv.Itoa(len(job.Result)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(job.Result)
-}
-
-// POST /api/export-jobs/{id}/cancel
-func (s *Server) cancelExportJob(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
-		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
-		return
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	job, err := s.m.pg.ExportJobs().Cancel(r.Context(), id)
-	if err != nil {
-		writeExportJobError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, job)
-}
-
-// POST /api/export-jobs/{id}/retry
-func (s *Server) retryExportJob(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
-		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
-		return
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("id")), 10, 64)
-	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	job, err := s.m.pg.ExportJobs().Retry(r.Context(), id, exportJobCreatedBy(r))
-	if err != nil {
-		writeExportJobError(w, err)
-		return
-	}
-	go s.runFindingExportJob(job.ID)
-	writeJSON(w, http.StatusAccepted, job)
 }

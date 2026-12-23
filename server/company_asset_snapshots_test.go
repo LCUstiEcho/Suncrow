@@ -173,9 +173,9 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" {
 		t.Fatalf("xlsx content-type = %q", ct)
 	}
-	wantXLSX := fmt.Sprintf("company-%d-assets-%s.xlsx", companyID, time.Now().UTC().Format("20060102"))
-	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, wantXLSX) {
-		t.Fatalf("xlsx content-disposition = %q, want filename %s", cd, wantXLSX)
+	filenamePrefix := fmt.Sprintf("suncrow-company-%d-assets-", companyID)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, filenamePrefix) || !strings.Contains(cd, ".xlsx") {
+		t.Fatalf("xlsx content-disposition = %q, want %s<stamp>.xlsx", cd, filenamePrefix)
 	}
 	book, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
 	if err != nil {
@@ -183,8 +183,8 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	}
 	defer book.Close()
 	sheets := book.GetSheetList()
-	if len(sheets) != 3 || sheets[0] != "external" || sheets[1] != "intranet" || sheets[2] != "cloud" {
-		t.Fatalf("xlsx sheets = %v, want [external intranet cloud]", sheets)
+	if len(sheets) != 4 || sheets[0] != "Summary" || sheets[1] != "external" || sheets[2] != "intranet" || sheets[3] != "cloud" {
+		t.Fatalf("xlsx sheets = %v, want [Summary external intranet cloud]", sheets)
 	}
 	rows, err := book.GetRows("external")
 	if err != nil {
@@ -209,9 +209,8 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/zip" {
 		t.Fatalf("zip content-type = %q", ct)
 	}
-	wantZIP := fmt.Sprintf("company-%d-assets-%s.zip", companyID, time.Now().UTC().Format("20060102"))
-	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, wantZIP) {
-		t.Fatalf("zip content-disposition = %q, want filename %s", cd, wantZIP)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, filenamePrefix) || !strings.Contains(cd, ".zip") {
+		t.Fatalf("zip content-disposition = %q, want %s<stamp>.zip", cd, filenamePrefix)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
 	if err != nil {
@@ -245,6 +244,41 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	externalCSV := string(contents["assets-external.csv"])
 	if !strings.HasPrefix(externalCSV[3:], "id,type,company_id") || !strings.Contains(externalCSV, "export."+marker+".test") {
 		t.Fatalf("external csv content = %q", externalCSV)
+	}
+
+	// format=json returns one document grouped by plane, using the shared v2 schema.
+	rec = call(path, "?format=json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("json status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("json content-type = %q", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, filenamePrefix) || !strings.Contains(cd, ".json") {
+		t.Fatalf("json content-disposition = %q, want %s<stamp>.json", cd, filenamePrefix)
+	}
+	var document struct {
+		FieldSchema string                      `json:"field_schema"`
+		CompanyID   int64                       `json:"company_id"`
+		CompanyName string                      `json:"company_name"`
+		GeneratedAt string                      `json:"generated_at"`
+		Planes      map[string][]map[string]any `json:"planes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &document); err != nil {
+		t.Fatalf("decode json export: %v", err)
+	}
+	if document.FieldSchema != assetExportFieldSchema || document.CompanyID != companyID || document.GeneratedAt == "" {
+		t.Fatalf("json header = %+v", document)
+	}
+	if len(document.Planes["external"]) != 1 || len(document.Planes["intranet"]) != 0 || len(document.Planes["cloud"]) != 0 {
+		t.Fatalf("json planes = %+v", document.Planes)
+	}
+	externalJSON := document.Planes["external"][0]
+	if externalJSON["domain"] != "export."+marker+".test" {
+		t.Fatalf("json external record domain = %#v", externalJSON["domain"])
+	}
+	if _, ok := externalJSON["task_ids"]; !ok {
+		t.Fatal("json external record is missing complete v2 field task_ids")
 	}
 
 	// Invalid format -> 400 invalid_format; unknown company -> 404.

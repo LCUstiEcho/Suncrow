@@ -1505,6 +1505,11 @@ export interface ExportJob {
   content_type: string;
   error: string;
   created_by: string;
+  owner_user_id?: number;
+  params?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  attempts?: number;
+  acknowledged_at?: string;
   created_at: string;
   started_at?: string;
   heartbeat_at?: string;
@@ -4368,11 +4373,21 @@ export type ScanJobStatus =
 
 export type ScanWorkItemStatus = "pending" | "leased" | "running" | "succeeded" | "failed" | "expired" | "cancelled";
 
-export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "pinned";
+export type ScanNodePlacement = "local_only" | "local_first" | "auto" | "remote_optimized" | "pinned";
 export type ScanTargetSource = "manual" | "asset_library" | "fofa" | "scopesentry" | "ai";
 export type ScanNodeKind = "local" | "remote";
 export type ScanNodeDesiredState = "active" | "draining" | "maintenance" | "disabled";
 export type ScanNodeStatus = "unknown" | "online" | "degraded" | "offline";
+
+export interface ScanJobNodeUsage {
+  node_id: number;
+  node_name: string;
+  node_kind: ScanNodeKind;
+  runs: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+}
 
 export interface ScanJob {
   id: number;
@@ -5435,6 +5450,14 @@ export interface ScanNode {
   created_at: string;
   health?: ScanNodeHealth;
   last_command?: ScanNodeCommand;
+  workload?: ScanNodeWorkload;
+}
+
+export interface ScanNodeWorkload {
+  active_work_items: number;
+  running: number;
+  leased: number;
+  active_jobs: number;
 }
 
 export interface ScanNodeAutoUpgrade {
@@ -5468,6 +5491,7 @@ export interface ScanNodeHealth {
   version_drift: boolean;
   expected_control_plane_url?: string;
   control_plane_drift: boolean;
+  concurrency_mode?: string;
   effective_concurrency: number;
   configured_concurrency: number;
   resource_state: ScanNodeResourceState;

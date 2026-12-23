@@ -90,6 +90,13 @@ var interceptRuleRiskLevels = map[string]string{
 // whose level was set — by the operator or by a previous run — are left
 // untouched, so editing a built-in rule's level survives restarts.
 func (d *DB) backfillInterceptRiskLevels() error {
+	ok, err := d.columnExists("intercept_rules", "risk_level")
+	if err != nil {
+		return fmt.Errorf("check risk level column: %w", err)
+	}
+	if !ok {
+		return nil
+	}
 	for name, level := range interceptRuleRiskLevels {
 		if _, err := d.Exec(`UPDATE intercept_rules SET risk_level=$1 WHERE name=$2 AND risk_level=''`, level, name); err != nil {
 			return fmt.Errorf("rule %q: %w", name, err)
@@ -108,6 +115,13 @@ func (d *DB) backfillInterceptRiskLevels() error {
 // and simply record the seed as done.
 func (d *DB) seedInterceptRiskLevelsV17() error {
 	const key = "intercept_risk_levels_v17"
+	ok, err := d.columnExists("intercept_rules", "risk_level")
+	if err != nil {
+		return fmt.Errorf("check risk level column: %w", err)
+	}
+	if !ok {
+		return nil
+	}
 	if v, _, _ := d.GetSetting(key); v == "done" {
 		return nil
 	}

@@ -512,6 +512,14 @@ FOR UPDATE`, tokenHash(registrationToken)).Scan(&tokenID, &nameHint, &labels, &m
 		return nil, "", errors.New("instance_id is required")
 	}
 	caps := rawJSONOrObject(req.Capabilities)
+	parsedCaps := scan.ParseNodeCapabilities(caps)
+	maxConcurrency := parsedCaps.MaxConcurrency
+	if parsedCaps.ConcurrencyMode == scan.ConcurrencyModeAuto {
+		maxConcurrency = scan.AutoCapacity(parsedCaps.Hardware, parsedCaps.CapacityEnvelope, scan.NodeKindRemote)
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = 1
+	}
 	nodeToken, err := newOpaqueToken("sn_")
 	if err != nil {
 		return nil, "", err
@@ -519,9 +527,9 @@ FOR UPDATE`, tokenHash(registrationToken)).Scan(&tokenID, &nameHint, &labels, &m
 	var id int64
 	err = tx.QueryRow(`
 INSERT INTO scan_nodes(name, kind, managed_by, deletable, desired_state, status,
-                       instance_id, token_hash, capabilities, labels, version, last_heartbeat)
-VALUES ($1,'remote','token',true,'active','unknown',$2,$3,$4::jsonb,$5::jsonb,$6,NULL)
-RETURNING id`, name, instance, tokenHash(nodeToken), caps, rawJSONOrObject(labels), strings.TrimSpace(req.Version)).Scan(&id)
+                       instance_id, token_hash, capabilities, max_concurrency, labels, version, last_heartbeat)
+VALUES ($1,'remote','token',true,'active','unknown',$2,$3,$4::jsonb,$7,$5::jsonb,$6,NULL)
+RETURNING id`, name, instance, tokenHash(nodeToken), caps, rawJSONOrObject(labels), strings.TrimSpace(req.Version), maxConcurrency).Scan(&id)
 	if err != nil {
 		if strings.Contains(err.Error(), "scan_nodes_name_key") {
 			return nil, "", errors.New("scan node name already exists")
@@ -571,12 +579,13 @@ func (s *ScanStore) HeartbeatScanNode(nodeID int64, req scan.NodeHeartbeatReques
 	defer tx.Rollback() //nolint:errcheck
 	var (
 		currentInstance string
+		nodeKind        string
 		revoked         sql.NullTime
 		deleted         sql.NullTime
 	)
 	if err := tx.QueryRow(`
-SELECT instance_id, token_revoked_at, deleted_at FROM scan_nodes WHERE id=$1 FOR UPDATE`, nodeID).
-		Scan(&currentInstance, &revoked, &deleted); err != nil {
+SELECT instance_id, kind, token_revoked_at, deleted_at FROM scan_nodes WHERE id=$1 FOR UPDATE`, nodeID).
+		Scan(&currentInstance, &nodeKind, &revoked, &deleted); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrScanNodeNotFound
 		}
@@ -584,6 +593,16 @@ SELECT instance_id, token_revoked_at, deleted_at FROM scan_nodes WHERE id=$1 FOR
 	}
 	if revoked.Valid || deleted.Valid {
 		return nil, ErrScanNodeRevoked
+	}
+	reportedConcurrency := 0
+	parsedCaps := scan.ParseNodeCapabilities(rawJSONOrObject(req.Capabilities))
+	switch {
+	case parsedCaps.ConcurrencyMode == scan.ConcurrencyModeAuto:
+		reportedConcurrency = scan.AutoCapacity(parsedCaps.Hardware, parsedCaps.CapacityEnvelope, nodeKind)
+	case nodeKind == scan.NodeKindRemote || parsedCaps.ConcurrencyMode == scan.ConcurrencyModeFixed:
+		// Legacy remote nodes (no mode) and explicit operator values report
+		// the ceiling directly. Legacy local nodes keep their seeded value.
+		reportedConcurrency = parsedCaps.MaxConcurrency
 	}
 	if currentInstance != "" && req.InstanceID != "" && currentInstance != req.InstanceID {
 		status := req.Status
@@ -593,10 +612,11 @@ SELECT instance_id, token_revoked_at, deleted_at FROM scan_nodes WHERE id=$1 FOR
 		if _, err := tx.Exec(`
 UPDATE scan_nodes SET instance_id=$1, status=$2, last_heartbeat=now(), version=$3,
        capabilities=COALESCE(NULLIF($4::jsonb,'{}'::jsonb),capabilities),
+       max_concurrency=CASE WHEN $8 > 0 THEN $8 ELSE max_concurrency END,
        last_error=$5, last_error_at=CASE WHEN $5='' THEN last_error_at ELSE now() END,
        control_plane_url=CASE WHEN $7='' THEN control_plane_url ELSE $7 END
 WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities),
-			strings.TrimSpace(req.LastError), nodeID, controlPlaneURL); err != nil {
+			strings.TrimSpace(req.LastError), nodeID, controlPlaneURL, reportedConcurrency); err != nil {
 			return nil, err
 		}
 		if err := insertNodeEvent(tx, nodeID, "instance_superseded", "a new process instance replaced the old one"); err != nil {
@@ -610,11 +630,12 @@ WHERE id=$6`, req.InstanceID, status, strings.TrimSpace(req.Version), rawJSONOrO
 		if _, err := tx.Exec(`
 UPDATE scan_nodes SET status=$1, last_heartbeat=now(), version=$2,
        capabilities=COALESCE(NULLIF($3::jsonb,'{}'::jsonb),capabilities),
+       max_concurrency=CASE WHEN $8 > 0 THEN $8 ELSE max_concurrency END,
        last_error=$4, last_error_at=CASE WHEN $4='' THEN last_error_at ELSE now() END,
        instance_id=CASE WHEN $5='' THEN instance_id ELSE $5 END,
        control_plane_url=CASE WHEN $6='' THEN control_plane_url ELSE $6 END
 WHERE id=$7`, status, strings.TrimSpace(req.Version), rawJSONOrObject(req.Capabilities),
-			strings.TrimSpace(req.LastError), strings.TrimSpace(req.InstanceID), controlPlaneURL, nodeID); err != nil {
+			strings.TrimSpace(req.LastError), strings.TrimSpace(req.InstanceID), controlPlaneURL, nodeID, reportedConcurrency); err != nil {
 			return nil, err
 		}
 	}
@@ -762,6 +783,12 @@ func (s *ScanStore) ClaimScanWorkWithPolicy(node *scan.Node, instanceID string, 
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	// Serialize claim decisions so remote_optimized compares one consistent
+	// load snapshot across nodes and concurrent polls cannot race past their
+	// fair share.
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1::bigint)`, int64(scanClaimSchedulerLock)); err != nil {
+		return nil, err
+	}
 	var desired, status, current string
 	if err := tx.QueryRow(`SELECT desired_state, status, instance_id FROM scan_nodes WHERE id=$1 FOR UPDATE`, node.ID).
 		Scan(&desired, &status, &current); err != nil {
@@ -811,55 +838,63 @@ WHERE n.kind='local' AND w.state IN ('leased','running')`).Scan(&localActive)
 		}
 		localSaturated = onlineLocal == 0 || localActive >= localCap
 	}
-	placement := `(j.node_placement IN ('local_only','local_first','auto') OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
+	placement := `(j.node_placement IN ('local_only','local_first','auto','remote_optimized') OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
 	requirePinned := node.Kind == scan.NodeKindRemote
 	if node.Kind == scan.NodeKindRemote {
 		if localSaturated {
-			placement = `(j.node_placement='auto' OR (j.node_placement='local_first' AND j.allow_remote_overflow) OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
+			placement = `(j.node_placement IN ('auto','remote_optimized') OR (j.node_placement='local_first' AND j.allow_remote_overflow) OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
 		} else {
-			placement = `(j.node_placement='auto' OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
+			placement = `(j.node_placement IN ('auto','remote_optimized') OR (j.node_placement='pinned' AND j.pinned_node_id=$1))`
 		}
 	}
-	rows, err := tx.Query(`
+	eligible := scan.EligibleEngines(node)
+	pendingEngines, err := remoteOptimizedEnginesTx(tx, eligible, requirePinned)
+	if err != nil {
+		return nil, err
+	}
+	var remotes []remoteClaimNode
+	if len(pendingEngines) > 0 {
+		remotes, err = loadRemoteClaimNodes(tx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var claims []scan.WorkClaim
+	simActive := active
+	for len(claims) < limit {
+		allowedEngines := pendingEngines
+		if len(pendingEngines) > 0 {
+			allowedEngines = remoteOptimizedAllowedEngines(node, health.EffectiveConcurrency, simActive, pendingEngines, remotes)
+		}
+		var id int64
+		err := tx.QueryRow(`
 SELECT w.id
 FROM scan_work_items w
 JOIN scan_jobs j ON j.id=w.job_id
 WHERE w.state='pending'
   AND (w.not_before IS NULL OR w.not_before <= now())
   AND j.status IN ('queued','running')
-  AND ($3::text[] IS NULL OR w.engine = ANY($3::text[]))
-  AND ($4::bool = false OR EXISTS (
+  AND ($2::text[] IS NULL OR w.engine = ANY($2::text[]))
+  AND ($3::bool = false OR EXISTS (
     SELECT 1 FROM scan_engine_packs p
     WHERE p.engine = w.engine AND p.enabled
       AND p.image_digest ~ '^sha256:[0-9a-f]{64}$'
   ))
   AND `+placement+`
+  AND (j.node_placement <> 'remote_optimized' OR w.engine = ANY($4::text[]))
 ORDER BY w.priority DESC, w.id
 FOR UPDATE OF w SKIP LOCKED
-LIMIT $2`, node.ID, limit, scan.EligibleEngines(node), requirePinned)
-	if err != nil {
-		return nil, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+LIMIT 1`, node.ID, eligible, requirePinned, allowedEngines).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	var claims []scan.WorkClaim
-	for _, id := range ids {
 		var epoch int64
 		var jobID int64
 		var engine string
-		err := tx.QueryRow(`
+		err = tx.QueryRow(`
 UPDATE scan_work_items
 SET state='leased', lease_node_id=$1, lease_instance_id=$2,
     lease_epoch=lease_epoch+1, lease_expires_at=now()+$3::interval,
@@ -908,11 +943,178 @@ FROM scan_work_items WHERE id=$1`, id))
 		if _, err := tx.Exec(`UPDATE scan_steps SET state='running' WHERE id=$1 AND state IN ('pending','ready')`, item.StepID); err != nil {
 			return nil, err
 		}
+		simActive++
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return claims, nil
+}
+
+const scanClaimSchedulerLock int64 = 742110000001
+
+type remoteClaimNode struct {
+	id       int64
+	active   int
+	capacity int
+	engines  map[string]bool
+	wildcard bool
+}
+
+func (n remoteClaimNode) supportsEngine(engine string) bool {
+	return n.wildcard || n.engines[engine]
+}
+
+func scanNodeSupportsEngine(node *scan.Node, engine string) bool {
+	if node == nil {
+		return false
+	}
+	caps := scan.ParseNodeCapabilities(node.Capabilities)
+	if len(caps.Engines) == 0 {
+		return true
+	}
+	for _, candidate := range scan.EligibleEngines(node) {
+		if candidate == engine {
+			return true
+		}
+	}
+	return false
+}
+
+// remoteOptimizedEnginesTx lists the distinct engines of pending jobs that
+// selected remote_optimized. An empty result means the fairness path is not
+// needed for this claim.
+func remoteOptimizedEnginesTx(tx *sql.Tx, eligible []string, requirePinned bool) ([]string, error) {
+	rows, err := tx.Query(`
+SELECT DISTINCT w.engine
+FROM scan_work_items w
+JOIN scan_jobs j ON j.id=w.job_id
+WHERE w.state='pending'
+  AND (w.not_before IS NULL OR w.not_before <= now())
+  AND j.status IN ('queued','running')
+  AND j.node_placement='remote_optimized'
+  AND ($1::text[] IS NULL OR w.engine = ANY($1::text[]))
+  AND ($2::bool = false OR EXISTS (
+    SELECT 1 FROM scan_engine_packs p
+    WHERE p.engine = w.engine AND p.enabled
+      AND p.image_digest ~ '^sha256:[0-9a-f]{64}$'
+  ))
+ORDER BY w.engine`, eligible, requirePinned)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var engines []string
+	for rows.Next() {
+		var engine string
+		if err := rows.Scan(&engine); err != nil {
+			return nil, err
+		}
+		engines = append(engines, engine)
+	}
+	return engines, rows.Err()
+}
+
+func loadRemoteClaimNodes(tx *sql.Tx) ([]remoteClaimNode, error) {
+	rows, err := tx.Query(`
+SELECT n.id, n.capabilities, n.max_concurrency, n.version,
+       (SELECT count(*) FROM scan_work_items w
+        WHERE w.lease_node_id=n.id AND w.state IN ('leased','running'))
+FROM scan_nodes n
+WHERE n.kind='remote' AND n.desired_state='active' AND n.status='online' AND n.deleted_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []remoteClaimNode
+	for rows.Next() {
+		var (
+			id           int64
+			capabilities []byte
+			maxConc      int
+			version      string
+			active       int
+		)
+		if err := rows.Scan(&id, &capabilities, &maxConc, &version, &active); err != nil {
+			return nil, err
+		}
+		node := &scan.Node{
+			ID: id, Kind: scan.NodeKindRemote, MaxConcurrency: maxConc,
+			Version: version, Capabilities: rawJSONOrObject(capabilities),
+		}
+		health := scan.EvaluateNodeHealth(node, "")
+		if health.EffectiveConcurrency <= 0 {
+			continue
+		}
+		caps := scan.ParseNodeCapabilities(node.Capabilities)
+		entry := remoteClaimNode{id: id, active: active, capacity: health.EffectiveConcurrency}
+		if len(caps.Engines) == 0 {
+			entry.wildcard = true
+		} else {
+			entry.engines = make(map[string]bool, len(caps.Engines))
+			for _, engine := range scan.EligibleEngines(node) {
+				entry.engines[engine] = true
+			}
+		}
+		out = append(out, entry)
+	}
+	return out, rows.Err()
+}
+
+// remoteOptimizedAllowedEngines decides which remote_optimized engines the
+// claiming node may take right now. Remote nodes may run until they are one
+// slot above the least-utilised eligible peer (which keeps the fleet balanced
+// while still making progress at equal load). The local node only takes over
+// when no eligible online remote has free capacity for that engine.
+func remoteOptimizedAllowedEngines(node *scan.Node, capacity, simActive int, pendingEngines []string, remotes []remoteClaimNode) []string {
+	allowed := make([]string, 0, len(pendingEngines))
+	for _, engine := range pendingEngines {
+		if !scanNodeSupportsEngine(node, engine) {
+			continue
+		}
+		if node.Kind == scan.NodeKindLocal {
+			if !remoteCapacityAvailable(engine, remotes) {
+				allowed = append(allowed, engine)
+			}
+			continue
+		}
+		if remoteFairShareAllows(node.ID, capacity, engine, simActive, remotes) {
+			allowed = append(allowed, engine)
+		}
+	}
+	return allowed
+}
+
+func remoteCapacityAvailable(engine string, remotes []remoteClaimNode) bool {
+	for _, remote := range remotes {
+		if remote.active < remote.capacity && remote.supportsEngine(engine) {
+			return true
+		}
+	}
+	return false
+}
+
+func remoteFairShareAllows(selfID int64, capacity int, engine string, simActive int, remotes []remoteClaimNode) bool {
+	if capacity <= 0 {
+		return false
+	}
+	var minActive, minCapacity int
+	for _, remote := range remotes {
+		if remote.id == selfID || remote.capacity <= 0 || !remote.supportsEngine(engine) {
+			continue
+		}
+		if minCapacity == 0 || remote.active*minCapacity < minActive*remote.capacity {
+			minActive, minCapacity = remote.active, remote.capacity
+		}
+	}
+	if minCapacity == 0 {
+		return true
+	}
+	allowedLimit := (minActive*capacity)/minCapacity + 1
+	if allowedLimit > capacity {
+		allowedLimit = capacity
+	}
+	return simActive < allowedLimit
 }
 
 func loadEnginePackTx(tx *sql.Tx, engine string, requirePinned bool) (*scan.EnginePack, error) {
@@ -1204,6 +1406,39 @@ SELECT id, name FROM gone`, timeout.String())
 			return nil, err
 		}
 		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ScanNodeWorkloads returns the active lease load for the requested nodes.
+// Nodes without active work are omitted so callers can treat a missing entry
+// as an idle node.
+func (s *ScanStore) ScanNodeWorkloads(nodeIDs []int64) (map[int64]scan.NodeWorkload, error) {
+	out := make(map[int64]scan.NodeWorkload, len(nodeIDs))
+	if len(nodeIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(`
+SELECT lease_node_id,
+       count(*) AS active,
+       count(*) FILTER (WHERE state='running') AS running,
+       count(*) FILTER (WHERE state='leased') AS leased,
+       count(DISTINCT job_id) AS active_jobs
+FROM scan_work_items
+WHERE lease_node_id = ANY($1::bigint[])
+  AND state IN ('leased','running')
+GROUP BY lease_node_id`, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var w scan.NodeWorkload
+		if err := rows.Scan(&id, &w.ActiveWorkItems, &w.Running, &w.Leased, &w.ActiveJobs); err != nil {
+			return nil, err
+		}
+		out[id] = w
 	}
 	return out, rows.Err()
 }

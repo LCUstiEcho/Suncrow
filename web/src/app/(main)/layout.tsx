@@ -17,6 +17,7 @@ import {
 import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import { cn } from "@/lib/utils";
 import { AuthProvider } from "@/providers/auth-provider";
+import { ExportJobsProvider } from "@/providers/export-jobs-provider";
 
 import { MainContent } from "./_components/main-content";
 
@@ -63,30 +64,32 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
 
   return (
     <AuthProvider>
-      <MentionStatusProvider>
-        <SidebarProvider
-          defaultOpen={defaultOpen}
-          style={
-            {
-              "--sidebar-width": "calc(var(--spacing) * 68)",
-            } as React.CSSProperties
-          }
-        >
-          <AppSidebar variant={variant} collapsible={collapsible} />
-          <SidebarInset
-            className={cn(
-              "[html[data-content-layout=centered]_&>*]:mx-auto",
-              "[html[data-content-layout=centered]_&>*]:w-full",
-              "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",
-              "peer-data-[variant=inset]:border",
-              "[--dashboard-header-height:--spacing(12)]",
-              "h-svh min-h-0 min-w-0 overflow-hidden",
-            )}
+      <ExportJobsProvider>
+        <MentionStatusProvider>
+          <SidebarProvider
+            defaultOpen={defaultOpen}
+            style={
+              {
+                "--sidebar-width": "calc(var(--spacing) * 68)",
+              } as React.CSSProperties
+            }
           >
-            <MainContent>{children}</MainContent>
-          </SidebarInset>
-        </SidebarProvider>
-      </MentionStatusProvider>
+            <AppSidebar variant={variant} collapsible={collapsible} />
+            <SidebarInset
+              className={cn(
+                "[html[data-content-layout=centered]_&>*]:mx-auto",
+                "[html[data-content-layout=centered]_&>*]:w-full",
+                "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",
+                "peer-data-[variant=inset]:border",
+                "[--dashboard-header-height:--spacing(12)]",
+                "h-svh min-h-0 min-w-0 overflow-hidden",
+              )}
+            >
+              <MainContent>{children}</MainContent>
+            </SidebarInset>
+          </SidebarProvider>
+        </MentionStatusProvider>
+      </ExportJobsProvider>
     </AuthProvider>
   );
 }

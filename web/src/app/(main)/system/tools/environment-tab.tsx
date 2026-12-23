@@ -4,8 +4,10 @@ import * as React from "react";
 
 import { CheckIcon } from "lucide-react";
 
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { MCPServer, ScanEnginePack, SkillItem, ToolEnvironment } from "@/lib/types";
@@ -100,7 +102,8 @@ export function EnvironmentTab() {
   }, []);
 
   const rows = React.useMemo(() => buildMatrix(env, engines), [env, engines]);
-  const groups = React.useMemo(() => groupRows(rows), [rows]);
+  const rowsPagination = useClientPagination(rows, "");
+  const groups = React.useMemo(() => groupRows(rowsPagination.pageItems), [rowsPagination.pageItems]);
 
   const panelTotal = env?.panel.length ?? 0;
   const panelReady = (env?.panel ?? []).filter((bin) => bin.available).length;
@@ -147,49 +150,62 @@ export function EnvironmentTab() {
           </span>
         </div>
 
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-[40%]">{t("Binary")}</TableHead>
-              <TableHead className="text-center">{t("Panel image")}</TableHead>
-              <TableHead className="text-center">{t("Task worker")}</TableHead>
-              <TableHead className="text-center">{t("Scan node")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
+        <div className="scrollbar-soft max-h-[60vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+          <Table>
+            <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground py-8 text-center text-sm">
-                  {t("Loading…")}
-                </TableCell>
+                <TableHead className="w-[40%]">{t("Binary")}</TableHead>
+                <TableHead className="text-center">{t("Panel image")}</TableHead>
+                <TableHead className="text-center">{t("Task worker")}</TableHead>
+                <TableHead className="text-center">{t("Scan node")}</TableHead>
               </TableRow>
-            ) : (
-              groups.map(([layer, list]) => (
-                <React.Fragment key={layer}>
-                  <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableCell colSpan={4} className="text-muted-foreground py-1.5 text-[11px] uppercase tracking-wide">
-                      {t(LAYER_LABEL[layer] ?? layer)}
-                    </TableCell>
-                  </TableRow>
-                  {list.map((row) => (
-                    <TableRow key={row.name}>
-                      <TableCell className="font-mono text-xs">{row.name}</TableCell>
-                      <TableCell className="text-center">{row.panel ? <Yes /> : <No />}</TableCell>
-                      <TableCell className="text-center">{row.worker ? <Yes /> : <No />}</TableCell>
-                      <TableCell className="text-center">
-                        {row.engineVersion ? (
-                          <span className="text-muted-foreground font-mono text-[11px]">{row.engineVersion}</span>
-                        ) : (
-                          <No />
-                        )}
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-muted-foreground py-8 text-center text-sm">
+                    {t("Loading…")}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                groups.map(([layer, list]) => (
+                  <React.Fragment key={layer}>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableCell
+                        colSpan={4}
+                        className="text-muted-foreground py-1.5 text-[11px] uppercase tracking-wide"
+                      >
+                        {t(LAYER_LABEL[layer] ?? layer)}
                       </TableCell>
                     </TableRow>
-                  ))}
-                </React.Fragment>
-              ))
-            )}
-          </TableBody>
-        </Table>
+                    {list.map((row) => (
+                      <TableRow key={row.name}>
+                        <TableCell className="font-mono text-xs">{row.name}</TableCell>
+                        <TableCell className="text-center">{row.panel ? <Yes /> : <No />}</TableCell>
+                        <TableCell className="text-center">{row.worker ? <Yes /> : <No />}</TableCell>
+                        <TableCell className="text-center">
+                          {row.engineVersion ? (
+                            <span className="text-muted-foreground font-mono text-[11px]">{row.engineVersion}</span>
+                          ) : (
+                            <No />
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </React.Fragment>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+        <TablePagination
+          page={rowsPagination.page}
+          pageSize={rowsPagination.pageSize}
+          total={rowsPagination.total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={rowsPagination.setPage}
+          onPageSizeChange={rowsPagination.onPageSizeChange}
+        />
 
         <div className="text-muted-foreground flex flex-col gap-1.5 border-t px-6 pb-5 pt-3 text-xs">
           <p>

@@ -230,6 +230,10 @@ services:
       - ./data/exec-spool:/app/data/exec-spool
     environment:
       DOCKER_SOCK: /var/run/docker.sock
+      # Stable identity for runner-owned containers and task networks. Compose
+      # sets COMPOSE_PROJECT_NAME automatically, so recreating this container
+      # must not change the identity (the container hostname is the container ID).
+      SUNCROW_RUNNER_ID: ${SUNCROW_RUNNER_ID:-${COMPOSE_PROJECT_NAME:-suncrow}}
       SUNCROW_RUNNER_TOKEN: ${SUNCROW_RUNNER_TOKEN:?Please set SUNCROW_RUNNER_TOKEN in .env}
       SUNCROW_WORKER_IMAGE: ${SUNCROW_WORKER_IMAGE:-suncrow-worker:local}
       SUNCROW_EGRESS_PROXY_IMAGE: ${SUNCROW_EGRESS_PROXY_IMAGE:-suncrow-egress-proxy:local}

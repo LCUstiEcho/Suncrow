@@ -102,6 +102,23 @@ ensure_runner_token(){
   ok "SUNCROW_RUNNER_TOKEN generated"
 }
 
+# ensure_runner_id pins an already-running runner's identity before an update.
+# Older runners derived it from the container hostname (the container ID), so a
+# recreate would change it and orphan every resource carrying the old label.
+ensure_runner_id(){
+  [ -f .env ] || return 0
+  grep -q '^SUNCROW_RUNNER_ID=[^[:space:]]' .env && return 0
+  local id=""
+  id="$("${COMPOSE_CMD[@]}" exec -T suncrow-runner sh -lc \
+    'curl -fsS --max-time 8 -H "Authorization: Bearer $SUNCROW_RUNNER_TOKEN" http://127.0.0.1:8789/v1/sandbox' \
+    2>/dev/null | sed -n 's/.*"runner_id":"\([^"]*\)".*/\1/p' | head -n1 || true)"
+  case "$id" in
+    ''|*[!A-Za-z0-9._:-]*) return 0 ;;
+  esac
+  set_env SUNCROW_RUNNER_ID "$id"
+  ok "SUNCROW_RUNNER_ID preserved as $id"
+}
+
 # scan_node_enabled reports whether this deployment already opted into the
 # optional local scan executor. COMPOSE_PROFILES is the persistent record;
 # the container check keeps existing installs working until the next run
@@ -624,6 +641,7 @@ install_docker(){
   fi
   stamp_version
   ensure_runner_token
+  ensure_runner_id
   persist_docker_sock
   mkdir -p data keys
   local enable_scan=0 scan_installed=0 scan_built=1

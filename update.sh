@@ -97,6 +97,24 @@ ensure_runner_token(){
   ok "SUNCROW_RUNNER_TOKEN generated"
 }
 
+# ensure_runner_id pins the identity of an existing runner before its container
+# is recreated. Older runners derived this value from the container hostname,
+# which is the container ID and therefore changes on every Compose recreate.
+# Preserve that value once so resources created before the upgrade stay owned.
+ensure_runner_id(){
+  [ -f .env ] || return 0
+  grep -q '^SUNCROW_RUNNER_ID=[^[:space:]]' .env && return 0
+  local id=""
+  id="$("${COMPOSE_CMD[@]}" exec -T suncrow-runner sh -lc \
+    'curl -fsS --max-time 8 -H "Authorization: Bearer $SUNCROW_RUNNER_TOKEN" http://127.0.0.1:8789/v1/sandbox' \
+    2>/dev/null | sed -n 's/.*"runner_id":"\([^"]*\)".*/\1/p' | head -n1 || true)"
+  case "$id" in
+    ''|*[!A-Za-z0-9._:-]*) return 0 ;;
+  esac
+  set_env SUNCROW_RUNNER_ID "$id"
+  ok "SUNCROW_RUNNER_ID preserved as $id"
+}
+
 # ── Optional: sync the repo to the latest code (compose/scripts/local build sources all update through it) ───────
 sync_repo(){
   if [ ! -d .git ] || ! command -v git >/dev/null 2>&1; then
@@ -460,6 +478,7 @@ update_docker(){
   warn_low_memory
   normalize_env
   ensure_runner_token
+  ensure_runner_id
   persist_docker_sock
   UPDATE_LOW_MEMORY=0
   UPDATE_PANEL_WAS_RUNNING=0

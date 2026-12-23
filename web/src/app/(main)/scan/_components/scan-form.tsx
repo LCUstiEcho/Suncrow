@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { scopeFromLines } from "./scan-shared";
 
-type Placement = "local_only" | "local_first" | "auto";
+type Placement = "local_only" | "local_first" | "auto" | "remote_optimized";
 
 const PLACEMENTS = [
   {
@@ -36,6 +36,13 @@ const PLACEMENTS = [
     label: "Any online node",
     description: "Lets the scheduler pick any online node.",
     icon: NetworkIcon,
+  },
+  {
+    value: "remote_optimized",
+    label: "Remote node optimized",
+    description:
+      "Prefers online remote nodes and balances work by available capacity, falling back to the local node when remote nodes are full.",
+    icon: WorkflowIcon,
   },
 ] as const satisfies readonly {
   value: Placement;
@@ -433,4 +440,8 @@ export function ScanPlacementSelect({
 
 export function scanPlacementDescription(value: string) {
   return (PLACEMENTS.find((placement) => placement.value === value) ?? PLACEMENTS[0]).description;
+}
+
+export function scanPlacementLabel(value: string) {
+  return (PLACEMENTS.find((placement) => placement.value === value) ?? PLACEMENTS[0]).label;
 }

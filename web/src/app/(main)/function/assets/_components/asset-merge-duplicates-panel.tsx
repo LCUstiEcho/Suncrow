@@ -5,6 +5,7 @@ import * as React from "react";
 import { ArrowLeftRightIcon, ArrowRightIcon, Loader2Icon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +17,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
 import type { AssetIngestCandidate, AssetMergeReport, AssetPlaneKind } from "@/lib/types";
@@ -98,6 +101,10 @@ export function AssetMergeDuplicatesPanel({
   const [choices, setChoices] = React.useState<Record<string, string>>({});
   const [reason, setReason] = React.useState("");
   const [merging, setMerging] = React.useState(false);
+  const referencePagination = useClientPagination(
+    preview?.tables ?? [],
+    `${dialogFor?.id ?? ""}:${direction?.sourceRef ?? ""}:${direction?.targetRef ?? ""}`,
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh is an explicit reload trigger.
   React.useEffect(() => {
@@ -359,38 +366,47 @@ export function AssetMergeDuplicatesPanel({
                 <div className="border-b bg-muted/30 px-3 py-1.5 text-[11px] font-medium">
                   {planeText("引用盘点（递归外键）", "Reference inventory (recursive foreign keys)")}
                 </div>
-                <div className="max-h-44 overflow-y-auto px-3 py-1.5">
-                  {(preview.tables ?? []).length === 0 ? (
-                    <div className="py-2 text-[11px] text-muted-foreground">
-                      {planeText("没有需要迁移的引用行。", "No reference rows to migrate.")}
+                {(preview.tables ?? []).length === 0 ? (
+                  <div className="px-3 py-3 text-[11px] text-muted-foreground">
+                    {planeText("没有需要迁移的引用行。", "No reference rows to migrate.")}
+                  </div>
+                ) : (
+                  <>
+                    <div className="scrollbar-soft max-h-44 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                      <Table className="text-[11px]">
+                        <TableHeader className="sticky top-0 z-10 bg-card text-muted-foreground [&_th]:h-7 [&_th]:px-3 [&_th]:py-1 [&_th]:font-normal">
+                          <TableRow>
+                            <TableHead>{planeText("表", "Table")}</TableHead>
+                            <TableHead className="text-right">{planeText("重绑", "Rebound")}</TableHead>
+                            <TableHead className="text-right">{planeText("合并", "Merged")}</TableHead>
+                            <TableHead className="text-right">{planeText("取代", "Superseded")}</TableHead>
+                            <TableHead className="text-right">{planeText("删除", "Deleted")}</TableHead>
+                            <TableHead className="text-right">{planeText("保留", "Preserved")}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {referencePagination.pageItems.map((table) => (
+                            <TableRow key={table.table}>
+                              <TableCell className="px-3 py-1 font-mono">{table.table}</TableCell>
+                              <TableCell className="px-3 py-1 text-right tabular-nums">{table.rebound}</TableCell>
+                              <TableCell className="px-3 py-1 text-right tabular-nums">{table.merged}</TableCell>
+                              <TableCell className="px-3 py-1 text-right tabular-nums">{table.superseded}</TableCell>
+                              <TableCell className="px-3 py-1 text-right tabular-nums">{table.deleted}</TableCell>
+                              <TableCell className="px-3 py-1 text-right tabular-nums">{table.preserved}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
                     </div>
-                  ) : (
-                    <table className="w-full text-[11px]">
-                      <thead className="text-muted-foreground">
-                        <tr>
-                          <th className="py-1 text-left font-normal">{planeText("表", "Table")}</th>
-                          <th className="py-1 text-right font-normal">{planeText("重绑", "Rebound")}</th>
-                          <th className="py-1 text-right font-normal">{planeText("合并", "Merged")}</th>
-                          <th className="py-1 text-right font-normal">{planeText("取代", "Superseded")}</th>
-                          <th className="py-1 text-right font-normal">{planeText("删除", "Deleted")}</th>
-                          <th className="py-1 text-right font-normal">{planeText("保留", "Preserved")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {preview.tables.map((table) => (
-                          <tr key={table.table} className="border-t">
-                            <td className="py-1 font-mono">{table.table}</td>
-                            <td className="py-1 text-right tabular-nums">{table.rebound}</td>
-                            <td className="py-1 text-right tabular-nums">{table.merged}</td>
-                            <td className="py-1 text-right tabular-nums">{table.superseded}</td>
-                            <td className="py-1 text-right tabular-nums">{table.deleted}</td>
-                            <td className="py-1 text-right tabular-nums">{table.preserved}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                    <TablePagination
+                      page={referencePagination.page}
+                      pageSize={referencePagination.pageSize}
+                      total={referencePagination.total}
+                      onPageChange={referencePagination.setPage}
+                      onPageSizeChange={referencePagination.onPageSizeChange}
+                    />
+                  </>
+                )}
               </div>
 
               {conflicts.length > 0 && (

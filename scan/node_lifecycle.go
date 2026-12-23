@@ -57,6 +57,7 @@ type NodeHealth struct {
 	VersionDrift            bool     `json:"version_drift"`
 	ExpectedControlPlaneURL string   `json:"expected_control_plane_url,omitempty"`
 	ControlPlaneDrift       bool     `json:"control_plane_drift"`
+	ConcurrencyMode         string   `json:"concurrency_mode,omitempty"`
 	EffectiveConcurrency    int      `json:"effective_concurrency"`
 	ConfiguredConcurrency   int      `json:"configured_concurrency"`
 	ResourceState           string   `json:"resource_state"`
@@ -71,9 +72,11 @@ type NodeHealth struct {
 // NodeCapabilities is the subset of the heartbeat capability document used for
 // placement. Unknown fields are ignored so older nodes keep working.
 type NodeCapabilities struct {
-	Engines        []string     `json:"engines"`
-	MaxConcurrency int          `json:"max_concurrency"`
-	Hardware       HardwareInfo `json:"hardware"`
+	Engines          []string         `json:"engines"`
+	MaxConcurrency   int              `json:"max_concurrency"`
+	ConcurrencyMode  string           `json:"concurrency_mode,omitempty"`
+	CapacityEnvelope CapacityEnvelope `json:"capacity_envelope,omitempty"`
+	Hardware         HardwareInfo     `json:"hardware"`
 }
 
 // ParseNodeCapabilities decodes the capability document without failing on
@@ -110,22 +113,29 @@ func EvaluateNodeHealth(node *Node, expectedVersion string) NodeHealth {
 		return NodeHealth{ExpectedVersion: expectedVersion, ResourceState: ResourceStateUnknown}
 	}
 	caps := ParseNodeCapabilities(node.Capabilities)
-	configured := node.MaxConcurrency
-	if configured <= 0 {
-		configured = caps.MaxConcurrency
-	}
-	if configured <= 0 {
-		configured = 1
+	hw := caps.Hardware
+	mode := caps.ConcurrencyMode
+	configured := 0
+	if mode == ConcurrencyModeAuto {
+		configured = AutoCapacity(hw, caps.CapacityEnvelope, node.Kind)
+	} else {
+		configured = node.MaxConcurrency
+		if configured <= 0 {
+			configured = caps.MaxConcurrency
+		}
+		if configured <= 0 {
+			configured = 1
+		}
 	}
 	health := NodeHealth{
 		ExpectedVersion:       expectedVersion,
 		VersionDrift:          VersionDrift(node.Version, expectedVersion),
+		ConcurrencyMode:       mode,
 		ConfiguredConcurrency: configured,
 		EffectiveConcurrency:  configured,
 		ResourceState:         ResourceStateUnknown,
 		ResourceWarnings:      []string{},
 	}
-	hw := caps.Hardware
 	if hw.CPUCores <= 0 && hw.MemTotalBytes == 0 && hw.DiskTotalBytes == 0 && len(hw.Interfaces) == 0 {
 		return health
 	}
@@ -213,34 +223,9 @@ func EvaluateNodeHealth(node *Node, expectedVersion string) NodeHealth {
 	}
 	health.ResourceWarnings = warnings
 	if health.ResourceState == ResourceStateOK || health.ResourceState == ResourceStateWarning {
-		health.EffectiveConcurrency = minInt(health.EffectiveConcurrency, resourceConcurrency(hw, configured))
+		health.EffectiveConcurrency = minInt(health.EffectiveConcurrency, resourceConcurrency(hw, configured, caps.CapacityEnvelope))
 	}
 	return health
-}
-
-// resourceConcurrency bounds the operator-set concurrency by observed capacity.
-// Scanners are mostly I/O-bound, so two slots per core is a deliberate upper
-// bound rather than a CPU-packing target.
-func resourceConcurrency(hw HardwareInfo, configured int) int {
-	limit := configured
-	if hw.CPUCores > 0 {
-		limit = minInt(limit, maxInt(1, hw.CPUCores*2))
-	}
-	if hw.MemAvailBytes > 0 {
-		slots := int(hw.MemAvailBytes / (1 << 30))
-		if slots < 1 {
-			slots = 1
-		}
-		limit = minInt(limit, slots)
-	}
-	if hw.DiskFreeBytes > 0 {
-		slots := int(hw.DiskFreeBytes / (2 << 30))
-		if slots < 1 {
-			slots = 1
-		}
-		limit = minInt(limit, slots)
-	}
-	return maxInt(1, limit)
 }
 
 // EligibleEngines filters the node's reported engines by the static resource

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { TablePagination } from "@/components/table-pagination";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,6 +44,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { apiFetch } from "@/lib/api-fetch";
@@ -81,6 +83,8 @@ export function AppStorePanel() {
   const [manual, setManual] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState<"save" | "test" | "search" | "import" | "manual" | "">("");
+  const connectorsPagination = useClientPagination(connectors, companyID);
+  const itemsPagination = useClientPagination(items, `${term}:${platform}:${country}:${limit}:${connectorID}`);
 
   const load = React.useCallback(async () => {
     try {
@@ -603,91 +607,100 @@ export function AppStorePanel() {
               {t("No connectors yet. Add one authorized endpoint per platform.")}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Connector")}</TableHead>
-                    <TableHead>{t("Platform")}</TableHead>
-                    <TableHead>{t("Base URL")}</TableHead>
-                    <TableHead>{t("Key")}</TableHead>
-                    <TableHead>{t("Priority")}</TableHead>
-                    <TableHead>{t("Last test")}</TableHead>
-                    <TableHead className="text-right">{t("Actions")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {connectors.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>
-                        <div className="font-medium text-xs">{item.name || item.platform}</div>
-                        <div className="text-[10px] text-muted-foreground">
-                          {item.enabled ? t("Enabled") : t("Disabled")}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-[10px] uppercase">
-                          {item.platform}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-72 truncate font-mono text-[11px]" title={item.base_url}>
-                        {item.base_url}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={item.credential_configured ? "default" : "secondary"}>
-                          {item.credential_configured ? t("Set") : t("None")}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs tabular-nums">{item.priority}</TableCell>
-                      <TableCell className="max-w-44">
-                        <div className="text-[11px]">
-                          {item.last_test_at ? new Date(item.last_test_at).toLocaleString() : t("Untested")}
-                        </div>
-                        {item.last_error && (
-                          <div className="truncate text-[10px] text-destructive" title={item.last_error}>
-                            {item.last_error}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-xs"
-                            disabled={connectorBusy !== ""}
-                            onClick={() => void testConnector(item)}
-                          >
-                            {connectorBusy === "test" ? (
-                              <Loader2Icon className="size-3 animate-spin" />
-                            ) : (
-                              <PlugZapIcon className="size-3" />
-                            )}
-                            {t("Test")}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-7"
-                            onClick={() => openEditConnector(item)}
-                          >
-                            <PencilIcon className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-7 text-destructive hover:text-destructive"
-                            onClick={() => setDeleteConnector(item)}
-                          >
-                            <Trash2Icon className="size-3.5" />
-                          </Button>
-                        </div>
-                      </TableCell>
+            <>
+              <div className="scrollbar-soft max-h-[420px] overflow-auto [&>[data-slot=table-container]]:overflow-visible">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow>
+                      <TableHead>{t("Connector")}</TableHead>
+                      <TableHead>{t("Platform")}</TableHead>
+                      <TableHead>{t("Base URL")}</TableHead>
+                      <TableHead>{t("Key")}</TableHead>
+                      <TableHead>{t("Priority")}</TableHead>
+                      <TableHead>{t("Last test")}</TableHead>
+                      <TableHead className="text-right">{t("Actions")}</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                  </TableHeader>
+                  <TableBody>
+                    {connectorsPagination.pageItems.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell>
+                          <div className="font-medium text-xs">{item.name || item.platform}</div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {item.enabled ? t("Enabled") : t("Disabled")}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="text-[10px] uppercase">
+                            {item.platform}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="max-w-72 truncate font-mono text-[11px]" title={item.base_url}>
+                          {item.base_url}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={item.credential_configured ? "default" : "secondary"}>
+                            {item.credential_configured ? t("Set") : t("None")}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs tabular-nums">{item.priority}</TableCell>
+                        <TableCell className="max-w-44">
+                          <div className="text-[11px]">
+                            {item.last_test_at ? new Date(item.last_test_at).toLocaleString() : t("Untested")}
+                          </div>
+                          {item.last_error && (
+                            <div className="truncate text-[10px] text-destructive" title={item.last_error}>
+                              {item.last_error}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              disabled={connectorBusy !== ""}
+                              onClick={() => void testConnector(item)}
+                            >
+                              {connectorBusy === "test" ? (
+                                <Loader2Icon className="size-3 animate-spin" />
+                              ) : (
+                                <PlugZapIcon className="size-3" />
+                              )}
+                              {t("Test")}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              onClick={() => openEditConnector(item)}
+                            >
+                              <PencilIcon className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 text-destructive hover:text-destructive"
+                              onClick={() => setDeleteConnector(item)}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <TablePagination
+                page={connectorsPagination.page}
+                pageSize={connectorsPagination.pageSize}
+                total={connectorsPagination.total}
+                onPageChange={connectorsPagination.setPage}
+                onPageSizeChange={connectorsPagination.onPageSizeChange}
+              />
+            </>
           )}
         </CardContent>
       </Card>
@@ -703,9 +716,9 @@ export function AppStorePanel() {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="max-h-80 overflow-auto">
+            <div className="scrollbar-soft max-h-80 overflow-auto [&>[data-slot=table-container]]:overflow-visible">
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
                     <TableHead>{t("App")}</TableHead>
                     <TableHead>{t("Platform")}</TableHead>
@@ -715,7 +728,7 @@ export function AppStorePanel() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {items.map((row) => (
+                  {itemsPagination.pageItems.map((row) => (
                     <TableRow key={`${row.external_id}-${row.bundle_id}-${row.name}`}>
                       <TableCell className="max-w-64">
                         <div className="truncate font-medium">{row.name}</div>
@@ -730,6 +743,13 @@ export function AppStorePanel() {
                 </TableBody>
               </Table>
             </div>
+            <TablePagination
+              page={itemsPagination.page}
+              pageSize={itemsPagination.pageSize}
+              total={itemsPagination.total}
+              onPageChange={itemsPagination.setPage}
+              onPageSizeChange={itemsPagination.onPageSizeChange}
+            />
           </CardContent>
         </Card>
       ) : null}

@@ -28,6 +28,7 @@ import {
   shortContainerId,
 } from "@/components/sandbox/sandbox-metrics";
 import { StatCard } from "@/components/stat-card";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -44,6 +45,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
@@ -353,6 +355,7 @@ function RunnerCard({
 }) {
   const pool = runner.task_network_pool;
   const poolPercent = pool ? sandboxPoolPercent(pool.used, pool.capacity) : 0;
+  const containersPagination = useClientPagination(runner.containers, runner.key);
 
   return (
     <Card>
@@ -430,99 +433,109 @@ function RunnerCard({
       </CardHeader>
       {runner.ok ? (
         <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>{t("Task")}</TableHead>
-                <TableHead>{t("Component")}</TableHead>
-                <TableHead>{t("State")}</TableHead>
-                <TableHead>{t("CPU")}</TableHead>
-                <TableHead>{t("Memory")}</TableHead>
-                <TableHead>{t("PIDs")}</TableHead>
-                <TableHead>{t("Container")}</TableHead>
-                <TableHead>{t("Created")}</TableHead>
-                <TableHead className="text-right">{t("Actions")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {runner.containers.length === 0 ? (
+          <div className="scrollbar-soft max-h-[50vh] overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
-                    {t("No sandbox containers")}
-                  </TableCell>
+                  <TableHead>{t("Task")}</TableHead>
+                  <TableHead>{t("Component")}</TableHead>
+                  <TableHead>{t("State")}</TableHead>
+                  <TableHead>{t("CPU")}</TableHead>
+                  <TableHead>{t("Memory")}</TableHead>
+                  <TableHead>{t("PIDs")}</TableHead>
+                  <TableHead>{t("Container")}</TableHead>
+                  <TableHead>{t("Created")}</TableHead>
+                  <TableHead className="text-right">{t("Actions")}</TableHead>
                 </TableRow>
-              ) : (
-                runner.containers.map((container) => (
-                  <TableRow key={container.container_id || `${container.task_id}-${container.component}`}>
-                    <TableCell>
-                      {container.task_id ? (
-                        <Link
-                          href={`/function/tasks/detail?id=${encodeURIComponent(container.task_id)}`}
-                          className="font-mono text-primary text-xs hover:underline"
-                        >
-                          #{container.task_id}
-                        </Link>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                      {!container.tracked ? (
-                        <Badge variant="outline" className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400">
-                          {t("Untracked")}
-                        </Badge>
-                      ) : null}
-                    </TableCell>
-                    <TableCell>
-                      <SandboxComponentBadge component={container.component} />
-                    </TableCell>
-                    <TableCell>
-                      <SandboxStateBadge state={container.state} />
-                    </TableCell>
-                    <TableCell>
-                      <SandboxCpuCell value={container.cpu_percent} />
-                    </TableCell>
-                    <TableCell>
-                      <SandboxMemoryCell bytes={container.memory_bytes} limitBytes={container.memory_limit_bytes} />
-                    </TableCell>
-                    <TableCell>
-                      <SandboxPidsCell value={container.pids} />
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-muted-foreground text-xs" title={container.container_id}>
-                        {shortContainerId(container.container_id) || "—"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground text-xs">
-                      {formatShortDateTime(container.created_at) || "—"}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        {container.component === "worker" ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7"
-                            disabled={!container.task_id}
-                            onClick={() => onAction({ kind: "rebuild", taskId: container.task_id })}
-                          >
-                            <RotateCcwIcon className="size-3.5" /> {t("Rebuild")}
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 text-destructive"
-                          disabled={!container.task_id}
-                          onClick={() => onAction({ kind: "remove", taskId: container.task_id })}
-                        >
-                          <Trash2Icon className="size-3.5" /> {t("Remove")}
-                        </Button>
-                      </div>
+              </TableHeader>
+              <TableBody>
+                {runner.containers.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                      {t("No sandbox containers")}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                ) : (
+                  containersPagination.pageItems.map((container) => (
+                    <TableRow key={container.container_id || `${container.task_id}-${container.component}`}>
+                      <TableCell>
+                        {container.task_id ? (
+                          <Link
+                            href={`/function/tasks/detail?id=${encodeURIComponent(container.task_id)}`}
+                            className="font-mono text-primary text-xs hover:underline"
+                          >
+                            #{container.task_id}
+                          </Link>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                        {!container.tracked ? (
+                          <Badge variant="outline" className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+                            {t("Untracked")}
+                          </Badge>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        <SandboxComponentBadge component={container.component} />
+                      </TableCell>
+                      <TableCell>
+                        <SandboxStateBadge state={container.state} />
+                      </TableCell>
+                      <TableCell>
+                        <SandboxCpuCell value={container.cpu_percent} />
+                      </TableCell>
+                      <TableCell>
+                        <SandboxMemoryCell bytes={container.memory_bytes} limitBytes={container.memory_limit_bytes} />
+                      </TableCell>
+                      <TableCell>
+                        <SandboxPidsCell value={container.pids} />
+                      </TableCell>
+                      <TableCell>
+                        <span className="font-mono text-muted-foreground text-xs" title={container.container_id}>
+                          {shortContainerId(container.container_id) || "—"}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground text-xs">
+                        {formatShortDateTime(container.created_at) || "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          {container.component === "worker" ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7"
+                              disabled={!container.task_id}
+                              onClick={() => onAction({ kind: "rebuild", taskId: container.task_id })}
+                            >
+                              <RotateCcwIcon className="size-3.5" /> {t("Rebuild")}
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-destructive"
+                            disabled={!container.task_id}
+                            onClick={() => onAction({ kind: "remove", taskId: container.task_id })}
+                          >
+                            <Trash2Icon className="size-3.5" /> {t("Remove")}
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={containersPagination.page}
+            pageSize={containersPagination.pageSize}
+            total={containersPagination.total}
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            onPageChange={containersPagination.setPage}
+            onPageSizeChange={containersPagination.onPageSizeChange}
+          />
         </CardContent>
       ) : null}
     </Card>

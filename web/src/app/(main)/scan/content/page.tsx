@@ -19,6 +19,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -34,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
@@ -146,6 +148,7 @@ export default function ScanContentPage() {
     () => (kindFilter === "all" ? items : items.filter((item) => item.kind === kindFilter)),
     [items, kindFilter],
   );
+  const pagination = useClientPagination(filtered, kindFilter);
   const wordlists = items.filter((item) => item.kind === "wordlist").length;
   const templates = items.filter((item) => item.kind === "nuclei_template").length;
   const builtinDNS = builtin.filter((item) => item.kind === "wordlist" && item.engines?.includes("dnsx"));
@@ -312,7 +315,7 @@ export default function ScanContentPage() {
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-hidden rounded-lg border">
-                  <Table containerClassName="h-full overflow-auto overscroll-contain">
+                  <Table containerClassName="scrollbar-soft h-full overflow-auto overscroll-contain">
                     <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
                         <TableHead>{t("Name")}</TableHead>
@@ -326,7 +329,7 @@ export default function ScanContentPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filtered.map((item) => {
+                      {pagination.pageItems.map((item) => {
                         const Icon = KIND_ICON[item.kind];
                         return (
                           <TableRow key={item.id}>
@@ -384,6 +387,14 @@ export default function ScanContentPage() {
                     </TableBody>
                   </Table>
                 </div>
+                <TablePagination
+                  page={pagination.page}
+                  pageSize={pagination.pageSize}
+                  total={pagination.total}
+                  pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                  onPageChange={pagination.setPage}
+                  onPageSizeChange={pagination.onPageSizeChange}
+                />
               </CardContent>
             </Card>
           </div>

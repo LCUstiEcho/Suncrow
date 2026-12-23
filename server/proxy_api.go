@@ -77,6 +77,10 @@ func (s *Server) proxyListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	offset := atoiDefault(q.Get("cursor"), 0)
+	if v := q.Get("offset"); v != "" {
+		offset = atoiDefault(v, 0)
+	}
 	filter := db.ProxyNodeFilter{
 		Query:    q.Get("q"),
 		Status:   q.Get("status"),
@@ -84,7 +88,7 @@ func (s *Server) proxyListNodes(w http.ResponseWriter, r *http.Request) {
 		Channel:  q.Get("channel"),
 		Abnormal: q.Get("abnormal") == "true",
 		Limit:    atoiDefault(q.Get("limit"), 200),
-		Offset:   atoiDefault(q.Get("cursor"), 0),
+		Offset:   offset,
 	}
 	if v := q.Get("company_id"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
@@ -99,11 +103,16 @@ func (s *Server) proxyListNodes(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, err)
 		return
 	}
+	total, err := store.Count(r.Context(), filter)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
 	next := filter.Offset + len(nodes)
 	if len(nodes) < filter.Limit {
 		next = 0
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": nodes, "next_cursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"items": nodes, "next_cursor": next, "total": total})
 }
 
 func (s *Server) proxyCreateNode(w http.ResponseWriter, r *http.Request) {
@@ -427,6 +436,7 @@ func (s *Server) proxyAccessAudit(w http.ResponseWriter, r *http.Request) {
 		From:     from,
 		To:       to,
 		Limit:    atoiDefault(q.Get("limit"), 100),
+		Offset:   atoiDefault(q.Get("offset"), 0),
 	}
 	if v := q.Get("company_id"); v != "" {
 		filter.CompanyID, err = strconv.ParseInt(v, 10, 64)
@@ -458,8 +468,13 @@ func (s *Server) proxyAccessAudit(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, err)
 		return
 	}
+	total, err := store.CountAccessAudit(r.Context(), filter)
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": items, "next_cursor": 0,
+		"items": items, "next_cursor": 0, "total": total,
 		"from": from.Format(time.RFC3339), "to": to.Format(time.RFC3339),
 	})
 }

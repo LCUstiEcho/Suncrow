@@ -28,6 +28,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { RefreshButton } from "@/components/refresh-button";
+import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZE_OPTIONS, TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -126,6 +127,9 @@ export default function ProxyNodesPage() {
   const [enrollNode, setEnrollNode] = React.useState<ProxyNode | null>(null);
   const [action, setAction] = React.useState<{ nodes: ProxyNode[]; kind: ActionKind } | null>(null);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [total, setTotal] = React.useState(0);
   const loadSeq = React.useRef(0);
 
   const load = React.useCallback(
@@ -143,14 +147,23 @@ export default function ProxyNodesPage() {
             status: status === "all" ? undefined : status,
             mode: mode === "all" ? undefined : mode,
             channel: channel === "all" ? undefined : channel,
+            limit: pageSize,
+            offset: (page - 1) * pageSize,
           }),
           api.proxySummary(cid),
           api.companies(),
         ]);
         if (seq !== loadSeq.current) return;
         const nextNodes = nodeResp.items ?? [];
+        const nextTotal = nodeResp.total ?? nextNodes.length;
+        if (nextTotal === 0 && page > 1) {
+          setPage(1);
+        } else if (nextTotal > 0 && (page - 1) * pageSize >= nextTotal) {
+          setPage(Math.max(1, Math.ceil(nextTotal / pageSize)));
+        }
         const nodeIDs = new Set(nextNodes.map((node) => node.id));
         setNodes(nextNodes);
+        setTotal(nextTotal);
         setSelected((current) => {
           const next = new Set([...current].filter((id) => nodeIDs.has(id)));
           return next.size === current.size ? current : next;
@@ -167,7 +180,7 @@ export default function ProxyNodesPage() {
         }
       }
     },
-    [companyId, query, status, mode, channel],
+    [companyId, query, status, mode, channel, page, pageSize],
   );
 
   const refreshNodes = React.useCallback(() => load(true), [load]);
@@ -188,6 +201,7 @@ export default function ProxyNodesPage() {
   React.useEffect(() => {
     if (previousFilterKey.current === filterKey) return;
     previousFilterKey.current = filterKey;
+    setPage(1);
     setSelected(new Set());
   }, [filterKey]);
 
@@ -255,7 +269,7 @@ export default function ProxyNodesPage() {
     );
   } else if (nodes.length === 0) {
     nodeContent = (
-      <div className="flex flex-col items-center gap-3 px-4 py-14 text-center">
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-4 py-14 text-center">
         <ServerCogIcon className="size-10 text-muted-foreground/50" />
         <div>
           <p className="font-medium">{t("No proxy nodes yet")}</p>
@@ -270,7 +284,7 @@ export default function ProxyNodesPage() {
     );
   } else {
     nodeContent = (
-      <Table containerClassName="h-full overflow-auto overscroll-contain">
+      <Table containerClassName="scrollbar-soft h-full overflow-auto overscroll-contain">
         <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
             <TableHead className="w-10 pr-2">
@@ -546,7 +560,24 @@ export default function ProxyNodesPage() {
                 </div>
               ) : null}
             </CardHeader>
-            <CardContent className="min-h-0 flex-1 p-0">{nodeContent}</CardContent>
+            <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+              <div className="min-h-0 flex-1 overflow-hidden">{nodeContent}</div>
+              <TablePagination
+                page={page}
+                pageSize={pageSize}
+                total={total}
+                pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+                onPageChange={(nextPage) => {
+                  setPage(nextPage);
+                  setSelected(new Set());
+                }}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                  setSelected(new Set());
+                }}
+              />
+            </CardContent>
           </Card>
         </TabsContent>
         <TabsContent value="audit" className="mt-0 flex min-h-0 flex-1 flex-col">
@@ -1855,12 +1886,15 @@ function CommandBlock({ command, copied, onCopy }: { command: string; copied: bo
 
 function AccessAuditPanel({ companies }: { companies: Company[] }) {
   const [items, setItems] = React.useState<ProxyAccessAuditItem[]>([]);
+  const [total, setTotal] = React.useState(0);
   const [companyId, setCompanyId] = useQueryState("audit_company", "all");
   const [decision, setDecision] = useQueryState("audit_decision", "all", AUDIT_DECISIONS);
   const [kind, setKind] = useQueryState("audit_kind", "all", AUDIT_KINDS);
   const [range, setRange] = useQueryState("audit_range", "24h", AUDIT_RANGES);
   const [queryInput, setQueryInput, query] = useDebouncedQueryParam("audit_q");
   const [loading, setLoading] = React.useState(true);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(DEFAULT_TABLE_PAGE_SIZE);
   const loadSeq = React.useRef(0);
 
   const load = React.useCallback(async () => {
@@ -1880,26 +1914,39 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
         q: query.trim() || undefined,
         from: new Date(now - hours * 3600_000).toISOString(),
         to: new Date(now).toISOString(),
-        limit: 200,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       if (seq !== loadSeq.current) return;
+      const nextTotal = resp.total ?? resp.items?.length ?? 0;
+      if (nextTotal === 0 && page > 1) {
+        setPage(1);
+      } else if (nextTotal > 0 && (page - 1) * pageSize >= nextTotal) {
+        setPage(Math.max(1, Math.ceil(nextTotal / pageSize)));
+      }
       setItems(resp.items ?? []);
+      setTotal(nextTotal);
     } catch (err) {
       if (seq !== loadSeq.current) return;
       toast.error(t("Failed to load access audit: {error}", { error: (err as Error).message }));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [companyId, decision, kind, range, query]);
+  }, [companyId, decision, kind, range, query, page, pageSize]);
 
   React.useEffect(() => {
     void load();
   }, [load]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters reset pagination.
+  React.useEffect(() => {
+    setPage(1);
+  }, [companyId, decision, kind, range, query]);
+
   let content: React.ReactNode;
   if (loading) {
     content = (
-      <div className="space-y-2 p-4">
+      <div className="h-full space-y-2 p-4">
         {[0, 1, 2].map((i) => (
           <Skeleton key={i} className="h-12 w-full" />
         ))}
@@ -1907,7 +1954,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
     );
   } else if (items.length === 0) {
     content = (
-      <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-4 py-12 text-center">
         <ActivityIcon className="size-9 text-muted-foreground/50" />
         <p className="font-medium">{t("No access records in this window")}</p>
         <p className="max-w-md text-muted-foreground text-sm">
@@ -1919,7 +1966,7 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
     );
   } else {
     content = (
-      <Table containerClassName="h-full overflow-auto overscroll-contain">
+      <Table containerClassName="scrollbar-soft h-full overflow-auto overscroll-contain">
         <TableHeader className="sticky top-0 z-10 bg-card">
           <TableRow>
             <TableHead>{t("Time")}</TableHead>
@@ -2019,7 +2066,20 @@ function AccessAuditPanel({ companies }: { companies: Company[] }) {
           />
         </div>
       </CardHeader>
-      <CardContent className="min-h-0 flex-1 p-0">{content}</CardContent>
+      <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+        <div className="min-h-0 flex-1 overflow-hidden">{content}</div>
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+        />
+      </CardContent>
     </Card>
   );
 }

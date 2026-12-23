@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -403,5 +404,173 @@ func TestRiskValidationNotReproducedInconclusiveAndLimitsPG(t *testing.T) {
 	}
 	if queue.Items[0].VerificationKind != "poc" || queue.Items[0].VerificationStatus != "queued" {
 		t.Fatalf("queue decoration=%+v", queue.Items[0])
+	}
+}
+
+func TestRiskValidationBatchedClaimSharesOneScanJobPG(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_validation_batch"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	first := newRiskTriageFixture(t, d, "batch-a")
+	second := newRiskTriageFixture(t, d, "batch-b")
+	secondCVE := fmt.Sprintf("CVE-2098-batch-%d", time.Now().UnixNano())
+	if err := store.UpsertRiskCVE(ctx, RiskCVEWrite{
+		CVEID: secondCVE, Title: "Synthetic batched issue", Description: "test evidence",
+		Vendor: "Synthetic", Product: "Gateway", Severity: "high", CVSS: 8.8,
+		KEVAddedAt: time.Now().UTC().Format("2006-01-02"), Source: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM risk_intel_cves WHERE cve_id=$1`, secondCVE) })
+	if err := store.ReplaceRiskCVEMatches(ctx, secondCVE, "test-v1", []RiskIntelMatch{{
+		AssetRefID: first.refID, AssetID: first.assetID, CompanyID: first.companyID,
+		Reasons: []string{"cpe_exact_version"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	var secondMatchID int64
+	if err := d.QueryRow(`SELECT id FROM risk_intel_matches WHERE cve_id=$1 AND asset_ref_id=$2`,
+		secondCVE, first.refID).Scan(&secondMatchID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().UTC().Add(10 * time.Minute)
+	j1, created, err := store.CreateRiskValidationJob(ctx, RiskValidationJobInput{
+		MatchID: first.matchID, TemplateID: first.cveID, Deadline: deadline,
+	})
+	if err != nil || !created {
+		t.Fatalf("create j1: created=%v err=%v", created, err)
+	}
+	j2, created, err := store.CreateRiskValidationJob(ctx, RiskValidationJobInput{
+		MatchID: secondMatchID, TemplateID: secondCVE, Deadline: deadline,
+	})
+	if err != nil || !created {
+		t.Fatalf("create j2: created=%v err=%v", created, err)
+	}
+	j3, created, err := store.CreateRiskValidationJob(ctx, RiskValidationJobInput{
+		MatchID: second.matchID, TemplateID: second.cveID, Deadline: deadline,
+	})
+	if err != nil || !created {
+		t.Fatalf("create j3: created=%v err=%v", created, err)
+	}
+
+	claimed, err := store.ClaimRiskValidationJobsByGroup(ctx, 1, 1)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != j1.ID {
+		t.Fatalf("first batched claim=%+v err=%v", claimed, err)
+	}
+	claimed, err = store.ClaimRiskValidationJobsByGroup(ctx, 1, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != j3.ID {
+		t.Fatalf("claim skips active asset group=%+v err=%v, want j3", claimed, err)
+	}
+	claimed, err = store.ClaimRiskValidationJobsByGroup(ctx, 1, 10)
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("claim while all asset groups are active=%+v err=%v, want none", claimed, err)
+	}
+	scanJobID := seedRiskValidationScanJob(t, d, scan.JobStatusCompleted, "", "")
+	if err := store.AttachScanJobToRiskValidations(ctx, []int64{j1.ID}, scanJobID, 0); err != nil {
+		t.Fatalf("attach first scan job: %v", err)
+	}
+	if _, err := store.CompleteRiskValidationJob(ctx, j1.ID, "confirmed", "exploited", "test"); err != nil {
+		t.Fatalf("complete j1: %v", err)
+	}
+	claimed, err = store.ClaimRiskValidationJobsByGroup(ctx, 1, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != j2.ID {
+		t.Fatalf("second batched claim=%+v err=%v", claimed, err)
+	}
+	if err := store.AttachScanJobToRiskValidations(ctx, []int64{j2.ID, j3.ID}, scanJobID, 0); err != nil {
+		t.Fatalf("attach shared scan job: %v", err)
+	}
+	for _, id := range []int64{j2.ID, j3.ID} {
+		job, err := store.GetRiskValidationJob(ctx, id)
+		if err != nil || job.ScanJobID == nil || *job.ScanJobID != scanJobID {
+			t.Fatalf("job %d scan_job_id=%v err=%v", id, job, err)
+		}
+	}
+	running, err := store.CountRunningRiskValidationJobs(ctx)
+	if err != nil || running != 1 {
+		t.Fatalf("running scan jobs=%d err=%v, want 1 shared job", running, err)
+	}
+	active, err := store.CountActiveRiskValidationJobsForScanJob(ctx, scanJobID)
+	if err != nil || active != 2 {
+		t.Fatalf("active rows for shared job=%d err=%v, want 2", active, err)
+	}
+	if _, err := store.CancelRiskValidationJob(ctx, j2.ID); err != nil {
+		t.Fatal(err)
+	}
+	active, err = store.CountActiveRiskValidationJobsForScanJob(ctx, scanJobID)
+	if err != nil || active != 1 {
+		t.Fatalf("active rows for shared job=%d err=%v, want 1", active, err)
+	}
+	if _, err := store.CancelRiskValidationJob(ctx, j3.ID); err != nil {
+		t.Fatal(err)
+	}
+	active, err = store.CountActiveRiskValidationJobsForScanJob(ctx, scanJobID)
+	if err != nil || active != 0 {
+		t.Fatalf("active rows for shared job after cancel=%d err=%v, want 0", active, err)
+	}
+}
+
+func TestRiskValidationScanJobInjectsBatchedTemplatesPG(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_validation_batch_scan"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	name := fmt.Sprintf("risk-validation-batch-%d", time.Now().UnixNano())
+	definition := `{
+  "version": 1,
+  "stages": [
+    {"id":"vulns","stage":"vulnerability","engine":"nuclei","input":"http_url","batch_size":10,"params":{}}
+  ]
+}`
+	var profileID int64
+	if err := d.QueryRow(`
+INSERT INTO scan_profiles(name, version, description, definition, enabled)
+VALUES ($1, 1, 'test', $2::jsonb, true) RETURNING id`, name, definition).Scan(&profileID); err != nil {
+		t.Fatal(err)
+	}
+	options := `{"risk_poc":{"cve_id":"CVE-2021-41773","template_id":"CVE-2021-41773","template_ids":["CVE-2022-22965","cve-2021-41773","CVE-2022-22965"]}}`
+	var jobID int64
+	if err := d.QueryRow(`
+INSERT INTO scan_jobs(name, profile_id, target_source, options)
+VALUES ($1, $2, 'risk_match', $3::jsonb) RETURNING id`, name, profileID, options).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, jobID)
+		_, _ = d.Exec(`DELETE FROM scan_profiles WHERE id=$1`, profileID)
+	})
+	tx, err := d.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := ensureScanSteps(tx, &scan.Job{
+		ID: jobID, ProfileID: &profileID, TargetSource: scan.TargetSourceRiskMatch,
+		Options: json.RawMessage(options),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	if err := d.QueryRow(`SELECT config FROM scan_steps WHERE job_id=$1 AND config->>'engine'='nuclei'`, jobID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Params struct {
+			TemplateIDs []string `json:"template_ids"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Params.TemplateIDs) != 2 || cfg.Params.TemplateIDs[0] != "CVE-2022-22965" ||
+		cfg.Params.TemplateIDs[1] != "CVE-2021-41773" {
+		t.Fatalf("template_ids=%v, want deduplicated batched templates", cfg.Params.TemplateIDs)
 	}
 }

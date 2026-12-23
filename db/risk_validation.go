@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -310,6 +311,91 @@ RETURNING v.id`, limit)
 	return out, nil
 }
 
+// ClaimRiskValidationJobsByGroup claims queued validations in asset-sized
+// batches: at most maxGroups (company_id, asset_ref_id) groups, with at most
+// maxPerGroup validation rows per group. Rows in one group share a single scan
+// job so a batch of CVEs against one asset does not fan out into one job per
+// CVE. A group that already has a running validation or one bound to a scan
+// job is skipped so batches for the same asset run one at a time.
+func (s *RiskCalendarStore) ClaimRiskValidationJobsByGroup(ctx context.Context, maxGroups, maxPerGroup int) ([]*RiskValidationJob, error) {
+	if maxGroups <= 0 {
+		return []*RiskValidationJob{}, nil
+	}
+	if maxPerGroup <= 0 {
+		maxPerGroup = 1
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `
+WITH locked AS (
+    SELECT v.id, COALESCE(v.company_id, 0) AS company_key, v.asset_ref_id
+    FROM risk_validation_jobs v
+    WHERE v.status = 'queued'
+      AND (v.deadline_at IS NULL OR v.deadline_at >= now())
+      AND NOT EXISTS (
+          SELECT 1 FROM risk_validation_jobs active
+          WHERE active.asset_ref_id = v.asset_ref_id
+            AND COALESCE(active.company_id, 0) = COALESCE(v.company_id, 0)
+            AND active.status IN ('queued', 'running')
+            AND (active.status = 'running' OR active.scan_job_id IS NOT NULL)
+      )
+    ORDER BY v.id
+    FOR UPDATE OF v SKIP LOCKED
+),
+grouped AS (
+    SELECT id, company_key, asset_ref_id,
+           min(id) OVER (PARTITION BY company_key, asset_ref_id) AS group_first_id
+    FROM locked
+),
+ranked AS (
+    SELECT id,
+           dense_rank() OVER (ORDER BY group_first_id) AS group_rank,
+           row_number() OVER (PARTITION BY company_key, asset_ref_id ORDER BY id) AS group_position
+    FROM grouped
+),
+picked AS (
+    SELECT id FROM ranked WHERE group_rank <= $1 AND group_position <= $2
+)
+UPDATE risk_validation_jobs v
+SET status = 'running', started_at = COALESCE(v.started_at, now())
+FROM picked
+WHERE v.id = picked.id
+RETURNING v.id`, maxGroups, maxPerGroup)
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	out := make([]*RiskValidationJob, 0, len(ids))
+	for _, id := range ids {
+		job, err := s.GetRiskValidationJob(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, job)
+	}
+	return out, nil
+}
+
 func (s *RiskCalendarStore) AttachScanJobToRiskValidation(ctx context.Context, id, scanJobID, profileID int64) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE risk_validation_jobs
@@ -319,6 +405,23 @@ WHERE id = $3 AND status IN ('queued', 'running')`, scanJobID, profileID, id)
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrRiskValidationState
+	}
+	return nil
+}
+
+func (s *RiskCalendarStore) AttachScanJobToRiskValidations(ctx context.Context, ids []int64, scanJobID, profileID int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE risk_validation_jobs
+SET scan_job_id = $1, scan_profile_id = NULLIF($2, 0)
+WHERE id = ANY($3::bigint[]) AND status IN ('queued', 'running')`, scanJobID, profileID, int64Array(ids))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); int(n) != len(ids) {
 		return ErrRiskValidationState
 	}
 	return nil
@@ -616,7 +719,20 @@ VALUES ($1,$2,$3,'evidence',$4,$5,$6,$7,$8,$9,$10,NULL,'system',NULL,$11)`,
 
 func (s *RiskCalendarStore) CountRunningRiskValidationJobs(ctx context.Context) (int, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM risk_validation_jobs WHERE status = 'running'`).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(DISTINCT scan_job_id) + COUNT(*) FILTER (WHERE scan_job_id IS NULL)
+FROM risk_validation_jobs
+WHERE status = 'running'`).Scan(&count)
+	return count, err
+}
+
+// CountActiveRiskValidationJobsForScanJob reports how many queued/running
+// validation rows still depend on a shared scan job.
+func (s *RiskCalendarStore) CountActiveRiskValidationJobsForScanJob(ctx context.Context, scanJobID int64) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM risk_validation_jobs
+WHERE scan_job_id = $1 AND status IN ('queued', 'running')`, scanJobID).Scan(&count)
 	return count, err
 }
 

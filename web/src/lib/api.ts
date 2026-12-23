@@ -218,6 +218,7 @@ import type {
   ScanInstallContext,
   ScanJob,
   ScanJobAssetDiff,
+  ScanJobNodeUsage,
   ScanNode,
   ScanNodeAutoUpgrade,
   ScanNodeCommand,
@@ -368,6 +369,7 @@ type AdminAuditFilter = {
   target?: string;
   before?: string;
   cursor?: number;
+  offset?: number;
   limit?: number;
 };
 
@@ -378,6 +380,7 @@ type AdminAuthAuditFilter = {
   since?: string;
   before?: string;
   cursor?: number;
+  offset?: number;
   limit?: number;
 };
 
@@ -633,15 +636,31 @@ export const api = {
   revokeAllSessions: () => post<{ revoked: number }>("/auth/sessions/revoke-all"),
 
   // ---- user administration ----
-  adminUsers: (filter: { query?: string; role?: string; status?: string; limit?: number; cursor?: number } = {}) => {
+  adminUsers: (
+    filter: { query?: string; role?: string; status?: string; limit?: number; cursor?: number; offset?: number } = {},
+  ) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(filter)) {
       if (v !== undefined && v !== "" && v !== 0) p.set(k, String(v));
     }
     const suffix = p.toString() ? `?${p.toString()}` : "";
-    return get<{ users: AdminUserSummary[]; next_cursor: number }>(`/admin/users${suffix}`).then((r) => ({
+    return get<{
+      users: AdminUserSummary[];
+      next_cursor: number;
+      total?: number;
+      summary?: { total: number; administrators: number; disabled: number; active_sessions: number };
+    }>(`/admin/users${suffix}`).then((r) => ({
       users: arr(r.users),
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.users).length,
+      summary: r.summary
+        ? {
+            total: r.summary.total,
+            administrators: r.summary.administrators,
+            disabled: r.summary.disabled,
+            activeSessions: r.summary.active_sessions,
+          }
+        : null,
     }));
   },
   adminUser: (id: number) =>
@@ -672,19 +691,23 @@ export const api = {
   adminUnlinkUserIdentity: (id: number, identityId: number) => del<void>(`/admin/users/${id}/identities/${identityId}`),
   adminMicrosoftSSOStatus: () => get<MicrosoftSSOStatus>("/admin/sso/microsoft/status"),
   adminAudit: (filter: AdminAuditFilter = {}) =>
-    get<{ events: UserAuditEvent[]; next_cursor: number }>(`/admin/audit${auditFilterQuery(filter)}`).then((r) => ({
+    get<{ events: UserAuditEvent[]; next_cursor: number; total?: number }>(
+      `/admin/audit${auditFilterQuery(filter)}`,
+    ).then((r) => ({
       events: arr(r.events),
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.events).length,
     })),
   adminAuditExport: (filter: AdminAuditFilter = {}) =>
     downloadAuditExport("/admin/audit/export", filter, "suncrow-account-audit.csv"),
   adminAuthAudit: (filter: AdminAuthAuditFilter = {}) =>
-    get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number }>(
+    get<{ events: UserAuditEvent[]; summary: AuthAuditSummary; next_cursor: number; total?: number }>(
       `/admin/auth-audit${auditFilterQuery(filter)}`,
     ).then((r) => ({
       events: arr(r.events),
       summary: r.summary ?? { sign_ins: 0, failures: 0, unique_ips: 0 },
       nextCursor: r.next_cursor ?? 0,
+      total: r.total ?? arr(r.events).length,
     })),
   adminAuthAuditExport: (filter: AdminAuthAuditFilter = {}) =>
     downloadAuditExport("/admin/auth-audit/export", filter, "suncrow-login-audit.csv"),
@@ -1683,6 +1706,45 @@ export const api = {
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
+  startAssetListExport: (params: {
+    format: "csv" | "json" | "xlsx";
+    scope?: "filtered" | "company";
+    type?: string;
+    types?: string[];
+    dsl?: string;
+    quality?: string;
+    companyId?: number | null;
+    unassigned?: boolean;
+    priorityBand?: string;
+    scored?: string;
+    tag?: string;
+    freshness?: string;
+    relationKind?: string;
+    hasRelation?: string;
+    archived?: boolean;
+  }) => {
+    const query: Record<string, string> = {};
+    if (params.type) query.type = params.type;
+    if (params.types?.length) query.types = params.types.join(",");
+    if (params.dsl) query.dsl = params.dsl;
+    if (params.quality) query.quality = params.quality;
+    if (params.companyId) query.company_id = String(params.companyId);
+    if (params.unassigned) query.unassigned = "1";
+    if (params.priorityBand) query.priority_band = params.priorityBand;
+    if (params.scored) query.scored = params.scored;
+    if (params.tag) query.tag = params.tag;
+    if (params.freshness) query.freshness = params.freshness;
+    if (params.relationKind) query.relation_kind = params.relationKind;
+    if (params.hasRelation) query.has_relation = params.hasRelation;
+    if (params.archived) query.archived = "true";
+    return post<ExportJob>("/export-jobs/assets", {
+      plane: "external",
+      format: params.format,
+      scope: params.scope ?? "filtered",
+      query,
+      types: params.types,
+    });
+  },
   assetQuality: (companyId: number | null = null) =>
     get<AssetQualityReport>(`/assets/quality${companyId ? `?company_id=${companyId}` : ""}`),
   reviewAssetQuality: (ids: number[], quality: "ok" | "suspicious") =>
@@ -1869,6 +1931,7 @@ export const api = {
     abnormal?: boolean;
     limit?: number;
     cursor?: number;
+    offset?: number;
   }) => {
     const sp = new URLSearchParams();
     if (params?.company_id) sp.set("company_id", String(params.company_id));
@@ -1879,7 +1942,8 @@ export const api = {
     if (params?.abnormal) sp.set("abnormal", "true");
     if (params?.limit) sp.set("limit", String(params.limit));
     if (params?.cursor) sp.set("cursor", String(params.cursor));
-    return get<{ items: ProxyNode[]; next_cursor: number }>(`/proxy/nodes?${sp}`);
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    return get<{ items: ProxyNode[]; next_cursor: number; total: number }>(`/proxy/nodes?${sp}`);
   },
   proxyNode: (id: string) => get<{ node: ProxyNode; audit_tail: ProxyAuditEvent[] }>(`/proxy/nodes/${id}`),
   proxyCreateNode: (input: {
@@ -1911,6 +1975,7 @@ export const api = {
     from?: string;
     to?: string;
     limit?: number;
+    offset?: number;
   }) => {
     const sp = new URLSearchParams();
     if (params?.company_id) sp.set("company_id", String(params.company_id));
@@ -1922,9 +1987,11 @@ export const api = {
     if (params?.from) sp.set("from", params.from);
     if (params?.to) sp.set("to", params.to);
     if (params?.limit) sp.set("limit", String(params.limit));
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
     return get<{
       items: ProxyAccessAuditItem[];
       next_cursor: number;
+      total: number;
       from: string;
       to: string;
     }>(`/proxy/audit?${sp}`);
@@ -2033,7 +2100,40 @@ export const api = {
     });
   },
   exportJob: (id: number) => get<ExportJob>(`/export-jobs/${id}`),
-  exportJobs: (limit = 20) => get<{ items: ExportJob[] }>(`/export-jobs?kind=findings&limit=${limit}`),
+  exportJobs: (limit = 20, opts?: { kind?: string; status?: "active" | "finished" }) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (opts?.kind) query.set("kind", opts.kind);
+    if (opts?.status) query.set("status", opts.status);
+    return get<{ items: ExportJob[]; unread: number }>(`/export-jobs?${query.toString()}`);
+  },
+  startFindingExportJob: (opts: {
+    format: "md-single" | "md-zip" | "csv" | "json";
+    scope: "filtered" | "all" | "selected";
+    filters?: Omit<FindingQuery, "page" | "pageSize">;
+    ids?: string[];
+  }) => {
+    const filters = opts.scope === "filtered" && opts.filters ? findingFilterParams(opts.filters).toString() : "";
+    return post<ExportJob>("/export-jobs/findings", {
+      format: opts.format,
+      scope: opts.scope,
+      filters,
+      ids: opts.scope === "selected" ? (opts.ids ?? []).map(Number).filter(Number.isFinite) : [],
+    });
+  },
+  startCompanyAssetExport: (opts: { companyId: number; format: "xlsx" | "csv" | "json" }) =>
+    post<ExportJob>("/export-jobs/company-assets", {
+      company_id: opts.companyId,
+      format: opts.format,
+    }),
+  startAssetExport: (body: {
+    plane: "external" | "intranet" | "cloud";
+    format: "csv" | "json" | "xlsx";
+    scope?: "filtered" | "company";
+    query?: Record<string, string>;
+    types?: string[];
+  }) => post<ExportJob>("/export-jobs/assets", body),
+  acknowledgeExportJobs: (ids?: number[]) =>
+    post<{ acknowledged: number; unread: number }>("/export-jobs/ack", ids ? { ids } : {}),
   cancelExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/cancel`, {}),
   retryExportJob: (id: number) => post<ExportJob>(`/export-jobs/${id}/retry`, {}),
   downloadExportJob: async (id: number) => {
@@ -3120,11 +3220,13 @@ export const api = {
           observations: number;
           candidates: number;
           engines: string[];
+          nodes?: ScanJobNodeUsage[];
         }
       >;
     }>(`/scan/jobs${q ? `?${q}` : ""}`);
   },
-  scanJob: (id: number) => get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[] }>(`/scan/jobs/${id}`),
+  scanJob: (id: number) =>
+    get<{ job: ScanJob; steps: ScanStep[]; work_items: ScanWorkItem[]; nodes: ScanJobNodeUsage[] }>(`/scan/jobs/${id}`),
   scanCreateJob: (body: {
     name?: string;
     profile_id?: number;
@@ -3665,9 +3767,12 @@ export const api = {
     limit?: number;
     offset?: number;
   }) =>
-    get<{ sessions: PostexSession[]; count: number }>(`/access/sessions${accessSessionQuery(params)}`).then((r) => ({
+    get<{ sessions: PostexSession[]; count: number; total: number }>(
+      `/access/sessions${accessSessionQuery(params)}`,
+    ).then((r) => ({
       sessions: arr(r.sessions),
       count: r.count ?? 0,
+      total: r.total ?? r.count ?? 0,
     })),
   accessSession: (id: number) => get<PostexSession>(`/access/sessions/${id}`),
   accessSessionActions: (id: number, limit = 50, offset = 0) =>

@@ -361,7 +361,10 @@ func (w *riskReviewWorker) processRun(ctx context.Context, run *db.RiskReviewRun
 		counts.TokenUsage = tokens.toMap()
 		if err := store.FinishRiskReviewRun(ctx, run.ID, status, counts, code, msg); err != nil {
 			log.Printf("[risk-review] finish run %d: %v", run.ID, err)
-		} else {
+		} else if status == "completed" && code == "" {
+			// Only a clean completion may immediately wake the sweeper. Failed or
+			// budget-exhausted runs must not recreate the same candidates in a
+			// tight loop; the periodic sweep and the DB gate handle retries.
 			wakeRiskReviewSweep()
 		}
 	}
