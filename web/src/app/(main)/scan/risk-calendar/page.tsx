@@ -651,7 +651,7 @@ export default function RiskCalendarPage() {
           </div>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:auto-rows-fr xl:grid-cols-4">
-            <Card className="@container/calendar flex min-h-0 flex-col p-0 xl:col-span-3">
+            <Card className="@container/calendar flex min-h-[420px] flex-col p-0 xl:col-span-3">
               <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold @min-[1500px]/calendar:text-base">{monthTitle(month)}</div>
@@ -695,7 +695,7 @@ export default function RiskCalendarPage() {
               </div>
 
               <div className="min-h-0 flex-1 overflow-auto">
-                <div className="flex h-full min-w-[640px] flex-col">
+                <div className="flex min-h-full min-w-[640px] flex-col">
                   <div className="grid shrink-0 grid-cols-7 border-b bg-muted/20 text-[11px] font-medium text-muted-foreground @min-[1000px]/calendar:text-xs @min-[1500px]/calendar:text-[13px]">
                     {weekdays.map((label) => (
                       <div key={label} className="px-2.5 py-2 @min-[1500px]/calendar:px-3">
@@ -703,7 +703,7 @@ export default function RiskCalendarPage() {
                       </div>
                     ))}
                   </div>
-                  <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
+                  <div className="grid flex-1 auto-rows-[minmax(96px,1fr)] grid-cols-7 @min-[1500px]/calendar:auto-rows-[minmax(112px,1fr)]">
                     {Array.from({ length: cellCount }, (_, index) => {
                       const dayNumber = index - firstWeekday + 1;
                       if (dayNumber < 1 || dayNumber > daysInMonth) {
