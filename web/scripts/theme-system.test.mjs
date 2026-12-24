@@ -107,21 +107,27 @@ function parseColor(raw) {
   if (!raw) return null;
   const value = raw.trim();
 
-  const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(value);
+  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(value);
   if (hex) {
     const number = Number.parseInt(hex[1], 16);
-    return [(number >> 16) & 255, (number >> 8) & 255, number & 255];
+    return [(number >> 16) & 255, (number >> 8) & 255, number & 255, hex[2] ? Number.parseInt(hex[2], 16) / 255 : 1];
   }
 
-  const rgb = /^rgba?\(\s*([\d.]+)(?:,|\s)\s*([\d.]+)(?:,|\s)\s*([\d.]+)(?:\s*(?:\/|,)\s*[\d.]+%?)?\s*\)$/i.exec(value);
-  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  const rgb = /^rgba?\(\s*([\d.]+)(?:,|\s)\s*([\d.]+)(?:,|\s)\s*([\d.]+)(?:\s*(?:\/|,)\s*([\d.]+)(%?))?\s*\)$/i.exec(
+    value,
+  );
+  if (rgb) {
+    const alpha = rgb[4] ? Number(rgb[4]) / (rgb[5] ? 100 : 1) : 1;
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), alpha];
+  }
 
-  const oklch = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*[\d.]+%?)?\s*\)$/i.exec(value);
+  const oklch = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/i.exec(value);
   if (!oklch) return null;
 
   const lightness = Number(oklch[1]);
   const chroma = Number(oklch[2]);
   const hue = (Number(oklch[3]) * Math.PI) / 180;
+  const alpha = oklch[4] ? Number(oklch[4]) / (oklch[5] ? 100 : 1) : 1;
   const a = chroma * Math.cos(hue);
   const b = chroma * Math.sin(hue);
   const lPrime = lightness + 0.3963377774 * a + 0.2158037573 * b;
@@ -135,11 +141,11 @@ function parseColor(raw) {
     -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
     -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
   ];
-  return linear.map((channel) => {
+  const encoded = linear.map((channel) => {
     const clamped = Math.min(1, Math.max(0, channel));
-    const encoded = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
-    return Math.round(encoded * 255);
+    return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
   });
+  return [...encoded.map((channel) => Math.round(channel * 255)), alpha];
 }
 
 function toLinear(channel) {
@@ -156,10 +162,43 @@ function lightnessStar(color) {
   return value > 0.008856 ? 116 * Math.cbrt(value) - 16 : 903.3 * value;
 }
 
+function composite(color, backdrop) {
+  const alpha = color[3] ?? 1;
+  if (alpha >= 1) return color;
+  return [
+    color[0] * alpha + backdrop[0] * (1 - alpha),
+    color[1] * alpha + backdrop[1] * (1 - alpha),
+    color[2] * alpha + backdrop[2] * (1 - alpha),
+    1,
+  ];
+}
+
 function contrast(first, second) {
-  const firstLuminance = luminance(first);
-  const secondLuminance = luminance(second);
+  const backdrop = composite(second, [255, 255, 255, 1]);
+  const foreground = composite(first, backdrop);
+  const firstLuminance = luminance(foreground);
+  const secondLuminance = luminance(backdrop);
   return (Math.max(firstLuminance, secondLuminance) + 0.05) / (Math.min(firstLuminance, secondLuminance) + 0.05);
+}
+
+function oklab([red, green, blue]) {
+  const r = toLinear(red);
+  const g = toLinear(green);
+  const b = toLinear(blue);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return {
+    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  };
+}
+
+function deltaE(first, second) {
+  const firstLab = oklab(first);
+  const secondLab = oklab(second);
+  return Math.hypot(firstLab.L - secondLab.L, firstLab.a - secondLab.a, firstLab.b - secondLab.b);
 }
 
 function hue([red, green, blue]) {
@@ -216,6 +255,11 @@ const allThemes = [
   { value: "default", light: defaultLight, dark: defaultDark },
   ...[...presets.entries()].map(([value, preset]) => ({ value, ...preset })),
 ];
+
+function tokensFor(theme, mode) {
+  const base = mode === "light" ? defaultLight : defaultDark;
+  return theme.value === "default" ? base : { ...base, ...theme[mode] };
+}
 
 test("every preset CSS file is imported by globals.css", () => {
   const imported = [...globals.matchAll(/@import "\.\.\/styles\/presets\/([^"]+)";/g)].map((match) => match[1]).sort();
@@ -277,6 +321,22 @@ test("every theme defines complete light and dark token sets with consistent rad
   }
 });
 
+test("preset stylesheets only customise shared colour tokens", () => {
+  for (const [value, preset] of presets) {
+    for (const [mode, tokens] of [
+      ["light", preset.light],
+      ["dark", preset.dark],
+    ]) {
+      for (const token of Object.keys(tokens)) {
+        assert.ok(
+          REQUIRED_TOKENS.includes(token),
+          `${value} ${mode} defines --${token} outside the shared colour-token contract`,
+        );
+      }
+    }
+  }
+});
+
 test("key text pairs meet the 5.5:1 small-text contrast target", () => {
   for (const theme of allThemes) {
     for (const [mode, tokens] of [
@@ -291,13 +351,117 @@ test("key text pairs meet the 5.5:1 small-text contrast target", () => {
   }
 });
 
+test("interactive and semantic colours stay readable as text", () => {
+  const pairs = [
+    ["primary", "background"],
+    ["primary", "card"],
+    ["primary", "muted"],
+    ["destructive", "background"],
+    ["destructive", "card"],
+    ["destructive-foreground", "destructive"],
+    ["foreground", "accent"],
+    ["muted-foreground", "accent"],
+    ["success", "card"],
+    ["success", "background"],
+    ["success-foreground", "success"],
+    ["warning", "card"],
+    ["warning", "background"],
+    ["warning-foreground", "warning"],
+    ["info", "card"],
+    ["info", "background"],
+    ["info-foreground", "info"],
+  ];
+  for (const theme of allThemes) {
+    for (const mode of ["light", "dark"]) {
+      const tokens = tokensFor(theme, mode);
+      for (const [foreground, background] of pairs) {
+        const ratio = contrast(resolvedColor(tokens, foreground), resolvedColor(tokens, background));
+        assert.ok(ratio >= 4.5, `${theme.value} ${mode} ${foreground}/${background} contrast is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  }
+});
+
+test("interactive boundaries meet the focus and input contrast targets", () => {
+  const pairs = [
+    ["ring", "background", 3],
+    ["ring", "card", 3],
+    ["sidebar-primary", "sidebar", 3],
+    ["input", "card", 2.5],
+    ["input", "background", 2.5],
+  ];
+  for (const theme of allThemes) {
+    for (const mode of ["light", "dark"]) {
+      const tokens = tokensFor(theme, mode);
+      for (const [foreground, background, minimum] of pairs) {
+        const ratio = contrast(resolvedColor(tokens, foreground), resolvedColor(tokens, background));
+        assert.ok(
+          ratio >= minimum,
+          `${theme.value} ${mode} ${foreground}/${background} contrast is ${ratio.toFixed(2)}:1 (expected ${minimum}:1)`,
+        );
+      }
+    }
+  }
+});
+
+test("chart palettes stay visible, readable and distinguishable", () => {
+  for (const theme of allThemes) {
+    const distinctnessTarget = theme.value === "default" ? 0.075 : 0.09;
+    for (const mode of ["light", "dark"]) {
+      const tokens = tokensFor(theme, mode);
+      const card = resolvedColor(tokens, "card");
+      const background = resolvedColor(tokens, "background");
+      const charts = [1, 2, 3, 4, 5].map((index) => resolvedColor(tokens, `chart-${index}`));
+
+      for (const [index, chart] of charts.entries()) {
+        const ratio = contrast(chart, card);
+        assert.ok(ratio >= 2.8, `${theme.value} ${mode} chart-${index + 1}/card contrast is ${ratio.toFixed(2)}:1`);
+      }
+      for (const index of [1, 2, 3]) {
+        const ratio = contrast(charts[index], background);
+        assert.ok(
+          ratio >= 4.5,
+          `${theme.value} ${mode} chart-${index + 1}/background syntax contrast is ${ratio.toFixed(2)}:1`,
+        );
+      }
+
+      let minimumDistance = Number.POSITIVE_INFINITY;
+      let closestPair = "";
+      for (let first = 0; first < charts.length; first += 1) {
+        for (let second = first + 1; second < charts.length; second += 1) {
+          const distance = deltaE(charts[first], charts[second]);
+          if (distance < minimumDistance) {
+            minimumDistance = distance;
+            closestPair = `chart-${first + 1}/chart-${second + 1}`;
+          }
+        }
+      }
+      assert.ok(
+        minimumDistance >= distinctnessTarget,
+        `${theme.value} ${mode} ${closestPair} is too similar (ΔE ${minimumDistance.toFixed(3)})`,
+      );
+    }
+  }
+});
+
 test("dark surfaces keep a readable card and popover hierarchy", () => {
   for (const theme of allThemes) {
-    const background = lightnessStar(resolvedColor(theme.dark, "background"));
-    const card = lightnessStar(resolvedColor(theme.dark, "card"));
-    const popover = lightnessStar(resolvedColor(theme.dark, "popover"));
+    const tokens = tokensFor(theme, "dark");
+    const background = lightnessStar(resolvedColor(tokens, "background"));
+    const card = lightnessStar(resolvedColor(tokens, "card"));
+    const popover = lightnessStar(resolvedColor(tokens, "popover"));
     assert.ok(card - background >= 2, `${theme.value} dark card is too close to background`);
     assert.ok(popover - card >= 1, `${theme.value} dark popover is too close to card`);
+  }
+});
+
+test("dark backgrounds stay in the compact low-light band", () => {
+  for (const theme of allThemes) {
+    const lightness = oklab(resolvedColor(tokensFor(theme, "dark"), "background")).L;
+    assert.ok(
+      lightness >= 0.11 && lightness <= 0.17,
+      `${theme.value} dark background OKLCH lightness is ${lightness.toFixed(3)} (expected 0.11–0.17)`,
+    );
   }
 });
 

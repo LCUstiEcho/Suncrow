@@ -297,22 +297,22 @@ and troubleshooting details.
 
 Suncrow ships 11 presets, each with light and dark token sets. Switch them from
 **Preferences → Theme Preset**; the header button cycles light, dark and system. Presets change
-colour, surfaces, radii and chart colours only, never routes, data or permissions. The choice is
-stored in a cookie and applied before first paint.
+colour and visual surfaces only, never routes, data or permissions. The choice is stored in a
+cookie and applied before first paint.
 
 | Theme | `theme_preset` | Character |
 | --- | --- | --- |
 | Suncrow Mono | `default` | Neutral black, white and grey |
 | Suncrow Aurora | `suncrow-aurora` | Teal accents with a cool glow |
-| Suncrow Citrus | `suncrow-citrus` | Light orange and friendly contrast |
+| Suncrow Citrus | `suncrow-citrus` | Tangerine over warm cream |
 | Suncrow Cyan | `suncrow-cyan` | Cool cyan on neutral surfaces |
 | Suncrow Dawn | `suncrow-dawn` | Rose and peach over warm ivory |
 | Suncrow Dusk | `suncrow-dusk` | Indigo and violet twilight |
 | Suncrow Ember | `suncrow-ember` | Burnt clay and ember orange |
 | Suncrow Gold | `suncrow-gold` | Warm copper and burnished gold |
-| Suncrow Iris | `suncrow-iris` | Soft violet and rounded surfaces |
+| Suncrow Iris | `suncrow-iris` | Violet with cool mint |
 | Suncrow Jade | `suncrow-jade` | Tea green and pine |
-| Suncrow Signal | `suncrow-signal` | High-contrast red-orange and hard edges |
+| Suncrow Signal | `suncrow-signal` | Vermilion over warm charcoal |
 
 <details>
 <summary><strong>Open the light/dark gallery for all 11 presets</strong></summary>

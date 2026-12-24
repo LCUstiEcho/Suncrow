@@ -20,13 +20,13 @@ value: suncrow-jade
   --accent-foreground: #24523b;
   --destructive: #b42318;
   --border: #d2e0d3;
-  --input: #b5c9b7;
+  --input: oklch(0.63 0.035 148);
   --ring: #2e6b4e;
   --chart-1: #2e6b4e;
-  --chart-2: #4d8cae;
-  --chart-3: #ad883a;
-  --chart-4: #8868a8;
-  --chart-5: #bd6b4f;
+  --chart-2: oklch(0.5 0.1 238);
+  --chart-3: oklch(0.5 0.11 78);
+  --chart-4: oklch(0.48 0.12 305);
+  --chart-5: oklch(0.5 0.13 355);
   --sidebar: #eef4ed;
   --sidebar-foreground: #193024;
   --sidebar-primary: #2e6b4e;
@@ -54,7 +54,7 @@ value: suncrow-jade
   --accent-foreground: #b9f0ce;
   --destructive: #fb7185;
   --border: rgb(183 240 207 / 11%);
-  --input: rgb(183 240 207 / 17%);
+  --input: rgb(183 240 207 / 36%);
   --ring: #77c99c;
   --chart-1: #77c99c;
   --chart-2: #6fb4d6;

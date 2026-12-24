@@ -288,22 +288,22 @@ docker compose logs suncrow | grep "Setup token"
 ## 界面主题
 
 Suncrow 内置 11 套主题，每套都有亮色和暗色 token。可在 **偏好设置 → 主题预设** 切换；顶部按钮
-在亮色、暗色和跟随系统之间循环。主题只改变颜色、表面、圆角和图表配色，不改变路由、数据或
-权限。选择保存在 Cookie 中，并在首次绘制前应用。
+在亮色、暗色和跟随系统之间循环。主题只改变配色与视觉表面，不改变路由、数据或权限。选择保存
+在 Cookie 中，并在首次绘制前应用。
 
 | 主题 | `theme_preset` | 风格 |
 | --- | --- | --- |
 | Suncrow Mono | `default` | 中性黑白灰 |
 | Suncrow Aurora | `suncrow-aurora` | 青色高光与冷调光晕 |
-| Suncrow Citrus | `suncrow-citrus` | 明亮橙色与轻柔对比 |
+| Suncrow Citrus | `suncrow-citrus` | 奶油暖白与柑橘橙 |
 | Suncrow Cyan | `suncrow-cyan` | 中性表面上的冷青 |
 | Suncrow Dawn | `suncrow-dawn` | 暖象牙底上的玫瑰与蜜桃 |
 | Suncrow Dusk | `suncrow-dusk` | 靛蓝与紫罗兰暮色 |
 | Suncrow Ember | `suncrow-ember` | 陶土与余烬橙 |
 | Suncrow Gold | `suncrow-gold` | 暖铜与鎏金，本文截图所用主题 |
-| Suncrow Iris | `suncrow-iris` | 柔和紫与圆润表面 |
+| Suncrow Iris | `suncrow-iris` | 紫罗兰与薄荷冷雾 |
 | Suncrow Jade | `suncrow-jade` | 茶绿与松针 |
-| Suncrow Signal | `suncrow-signal` | 高对比红橙与硬边 |
+| Suncrow Signal | `suncrow-signal` | 朱红高对比与暖炭层次 |
 
 <details>
 <summary><strong>展开查看全部 11 套主题的亮/暗对比</strong></summary>

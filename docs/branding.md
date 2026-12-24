@@ -52,21 +52,21 @@ Theme presets live in `web/src/styles/presets/` and are listed in
 | Value | Character |
 | --- | --- |
 | `default` | Suncrow Mono: neutral black, white and grey; the default palette. |
-| `suncrow-signal` | Suncrow Signal: high-contrast red-orange accents and hard edges. |
+| `suncrow-signal` | Suncrow Signal: high-contrast vermilion over warm charcoal and ivory. |
 | `suncrow-aurora` | Suncrow Aurora: dark surfaces with bright teal accents. |
-| `suncrow-iris` | Suncrow Iris: soft violet accents and rounded surfaces. |
+| `suncrow-iris` | Suncrow Iris: violet accents, cool mint support and lavender-grey surfaces. |
 | `suncrow-cyan` | Cool cyan accent on neutral light or dark surfaces. |
 | `suncrow-gold` | Warm copper and gold palette that matches the burnished mark. |
 | `suncrow-dawn` | Rose and peach morning light over warm ivory surfaces. |
 | `suncrow-jade` | Calm tea-green and pine tones with a cool mineral edge. |
 | `suncrow-dusk` | Indigo and violet twilight with a soft periwinkle glow. |
 | `suncrow-ember` | Burnt clay and ember orange over grounded stone surfaces. |
-| `suncrow-citrus` | Suncrow Citrus: orange accent with a lighter, friendlier tone. |
+| `suncrow-citrus` | Suncrow Citrus: tangerine over warm cream and deep umber surfaces. |
 
-Every preset provides both light and dark token sets. Presets only change CSS custom
-properties (colours, borders, shadows and chart colours). They do not change routes, data,
-permissions or component behaviour. The selected preset is stored in the client cookie and
-applied before first paint by the theme boot script.
+Every preset provides both light and dark token sets. Preset files define colour tokens only;
+shadows, radii and shared interactive surfaces come from `suncrow-family.css`. They do not
+change routes, data, permissions or component behaviour. The selected preset is stored in the
+client cookie and applied before first paint by the theme boot script.
 
 Light and dark comparison captures for all 11 presets live in `screenshots/v2/themes/`; the Themes
 section of the README embeds them as a collapsible gallery. Add a matching capture when you add
@@ -108,8 +108,9 @@ brand stage backdrop is also tinted from the active primary instead of a fixed w
    registered preset inherits the shared finish; add its `neutral` / `cool` / `warm` group to
    `GROUP_BY_VALUE` in the generator.
 4. Keep the semantic token names used by the default theme (`--background`, `--foreground`,
-   `--card`, `--primary`, `--sidebar-*`, `--chart-*`, shadows and so on). Do not hard-code
-   colours in components.
+   `--card`, `--primary`, `--sidebar-*`, `--chart-*` and so on). Do not hard-code colours in
+   components, and do not redeclare radius or shadow tokens inside a preset; the shared finish
+   layer owns them.
 5. Import the new preset CSS file in `web/src/app/globals.css`.
 6. From `web/`, run `npm run generate:presets` to update the generated preset list.
 7. Check the new preset in both light and dark modes, then run:

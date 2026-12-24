@@ -20,13 +20,13 @@ value: suncrow-dusk
   --accent-foreground: #3a3d9b;
   --destructive: #b42318;
   --border: #dad9ea;
-  --input: #c0bfda;
+  --input: oklch(0.63 0.035 258);
   --ring: oklch(0.5 0.2 250);
   --chart-1: oklch(0.5 0.2 250);
-  --chart-2: #ba5d86;
-  --chart-3: #2f8f8a;
-  --chart-4: #b9852d;
-  --chart-5: #7c69c7;
+  --chart-2: oklch(0.5 0.13 355);
+  --chart-3: oklch(0.5 0.08 190);
+  --chart-4: oklch(0.52 0.11 72);
+  --chart-5: oklch(0.54 0.13 290);
   --sidebar: #f1f0f8;
   --sidebar-foreground: #242742;
   --sidebar-primary: oklch(0.5 0.2 250);
@@ -54,7 +54,7 @@ value: suncrow-dusk
   --accent-foreground: #dad7ff;
   --destructive: #fb7185;
   --border: rgb(193 193 255 / 12%);
-  --input: rgb(193 193 255 / 18%);
+  --input: rgb(193 193 255 / 38%);
   --ring: oklch(0.78 0.14 250);
   --chart-1: oklch(0.78 0.14 250);
   --chart-2: #ef8db1;
