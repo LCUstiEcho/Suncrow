@@ -8,6 +8,8 @@ import (
 
 func TestFindingCaseRuleSuggestionsLifecycle(t *testing.T) {
 	d := newFindingCaseTestDB(t)
+	resetFindingCaseRuleScanCursors(t, d)
+	setFindingCaseRuleAutoAcceptForTest(t, d, false)
 	if _, err := d.Exec(`DELETE FROM finding_case_suggestions WHERE source='rule'`); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +105,8 @@ func TestFindingCaseRuleSuggestionsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.SetFindingCaseRuleAutoAccept(false) })
+	// Start from the newest group so this pass is sure to reach f3/f4.
+	resetFindingCaseRuleScanCursors(t, d)
 	if _, err := d.RunFindingCaseRuleSuggestions(50); err != nil {
 		t.Fatal(err)
 	}

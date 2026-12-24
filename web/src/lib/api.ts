@@ -2143,8 +2143,15 @@ export const api = {
       created: number;
       auto_accepted: number;
       expired: number;
+      skipped: number;
+      cursor_wrapped: boolean;
+      rule_cursor?: { max_created_at: string; asset_ref_id: number; vulnclass?: string };
+      composite_scanned: number;
       composite_candidates: number;
       composite_created: number;
+      composite_skipped: number;
+      composite_wrapped: boolean;
+      composite_cursor?: { max_created_at: string; asset_ref_id: number };
     }>("/exploration/finding-cases/rule-suggestions/run", {}),
   getFindingCaseReconcile: () =>
     get<{ last: FindingCaseReconcileResult | null; repairs: FindingCaseReconcileRepair[] }>(

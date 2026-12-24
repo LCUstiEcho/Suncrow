@@ -21,6 +21,10 @@
 > 迁移（`seedAutoTaskToolUnbind`）；`update_finding_report` 增加显式 `finding_node_id`，`finding_id` 保留为
 > 同义 legacy alias 且冲突拒绝；orchestration/platform 工具的默认绑定统一由 `defaultAgentsForSeededTool`
 > 给出，首次 seed 与“恢复默认”不再叠加出 `auto` 绑定。未标注“已修复/已落地”的条目仍是待办。
+> 第五轮（2026-12-24）落地 §5.29：基础规则（same asset + vulnclass）与 composite 两条扫描都改用
+> 持久 keyset 游标（排序时间 + asset_ref_id (+ vulnclass) 稳定 tie-breaker）跨轮推进、到末尾回绕到最新
+> 候选；基础规则不再把组内成员截断为前 6 条，而是对全部独立成员生成建议（有唯一 case 时把其余独立成员
+> 并入该 case）。未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -107,7 +111,7 @@
   接受）；recompute 队列与每 30 分钟 reconciliation 会按公司范围、关系连通性和成员数自动拆分或解散 issue
   （§6.1）。自动接受只适用于基础“同资产 + 同漏洞类”规则，composite 规则建议即使开关开启也不会自动接受。
   本轮已把 `source`、`relation_kind`、`proposed_group_kind`、`proposed_severity` 纳入去重身份，并在自动接受前
-  硬校验 `source=rule` 与基础关系类型（§5.28 已修复）；剩下的候选饥饿问题仍在（§5.29）。
+  硬校验 `source=rule` 与基础关系类型（§5.28 已修复）；候选公平游标已落地（§5.29 已修复）。
 - FC5 的 `suggest_finding_case_merge` 现可提交 `relation_kind=composite_escalation` 与可选
   `proposed_severity`。工具本身仍只写 pending suggestion；人工接受 composite suggestion 时，只有显式提交且
   不低于合并后 derived max 的提案才会被确认 case severity，空提案只合并、不确认，偏低提案在创建时被拒绝、
@@ -1130,8 +1134,8 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       same-root 与 composite、不同 proposed severity 各自独立成行（`db/finding_case_archive.go` 的恢复建议
       也按新字段计算摘要）。
     - 测试：新增 `db/finding_case_suggestion_identity_test.go`，覆盖 pending AI 在开启自动接受时保持 pending、
-      rejected AI 不压住规则建议、source/relation/severity 身份分离。仍待修的是候选公平游标（§5.29）。
-29. **规则候选选择没有游标，且每组在检查成员关系前截断为前 6 条，会造成头部候选与尾部 finding
+      rejected AI 不压住规则建议、source/relation/severity 身份分离。候选公平游标已落地（§5.29 已修复）。
+29. **【已修复 §5.29】规则候选选择没有游标，且每组在检查成员关系前截断为前 6 条，会造成头部候选与尾部 finding
    长期饥饿。**
     - 现状：SQL 按 `MAX(f.created_at) DESC` 取最多 `limit`（worker 固定 50）组
       （`db/finding_case_rule_suggestions.go:60`–`:70`），没有游标或“上一轮处理位置”。取回后先执行
@@ -1151,6 +1155,17 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       asset ref，没有游标（`db/finding_case_rule_composite.go:90`–`:108`）。已产生/拒绝/人工接受的头部 asset
       ref 会持续占位，更老的 composite 候选同样会饥饿；公平性方案必须覆盖两条规则扫描路径，而不是只修
       基础 same-asset/vulnclass 查询。
+    - **已修复：** 两条扫描各有一个持久游标（settings `finding_case_rule_scan_cursor_v1` /
+      `finding_case_composite_rule_scan_cursor_v1`），按 `(MAX(f.created_at), asset_ref_id [, lower(vulnclass)])`
+      DESC 做严格 keyset 推进；游标到达末尾后回绕到最新候选。一次 pass 仍最多处理 `limit` 组，但窗口会
+      跨轮轮转，head group 即使全是 pending/rejected 也不会永久挡住更老候选。基础规则对组内**全部**成员
+      查 `finding_case_members`，把全部 standalone 成员作为一批提议（已有唯一 case 时连同该 case 的 anchor
+      合并进去）；只有“全部已归组”或“跨多个 case”才跳过。两次 pass 由 session advisory lock
+      (`finding_case_rule_scan`) 串行化，避免 worker 与手动 API 重复消费同一游标。结果结构新增
+      `skipped`/`cursor_wrapped`/`rule_cursor`/`composite_scanned`/`composite_skipped`/`composite_wrapped`/
+      `composite_cursor`，可观测扫描与跳过位置。测试：`db/finding_case_rule_cursor_test.go`
+      （`TestFindingCaseRuleTailMembersNotStarved`、`TestFindingCaseRuleCursorRotatesThroughOldestGroups`、
+      `TestFindingCaseCompositeRuleCursorRotatesThroughOldestRefs`）。
 30. **【已修复】接受 composite suggestion 不再隐式确认 severity。**
     - 原问题：`confirmCompositeSuggestionSeverity` 在提案为空、非法或低于 derived max 时改用 `c.Severity`，
       并仍调用 `ConfirmFindingCaseSeverity`，把 case 固化成 `combined_confirmed`；用户以为只是接受合并。
@@ -1386,9 +1401,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     审批 / dry-run 影响面 / 审计（§5.27）。
 28. **【已落地】P1：修复 suggestion 去重身份与规则自动接受。** 去重摘要已纳入 `source`、`relation_kind`、
     `proposed_group_kind`、`proposed_severity`，自动接受前硬校验来源与基础关系类型，并补齐冲突测试（§5.28）。
-29. **P2：给规则候选增加公平游标和组内完整遍历。** 固定最近 50 组、每组只看前 6 条且无断点，会让老候选
-    与第 7 条后的 finding 永久轮不到，composite 扫描同样没有游标；两条路径都要改为 keyset cursor + 稳定
-    tie-breaker，并在组内分页/分批处理（§5.29）。
+29. **【已落地】P2：给规则候选增加公平游标和组内完整遍历。** 基础规则与 composite 扫描都改为持久 keyset
+    cursor + 稳定 tie-breaker，到末尾回绕；基础规则组内不再截断前 6 条，对全部 standalone 成员生成建议
+    （`TestFindingCaseRuleTailMembersNotStarved`、`TestFindingCaseRuleCursorRotatesThroughOldestGroups`、
+    `TestFindingCaseCompositeRuleCursorRotatesThroughOldestRefs` 覆盖，§5.29 已修复）。
 30. **【已落地】P1：去掉 composite suggestion 的隐式 severity 副作用。** 空提案不再确认；创建与接受两处
     校验不低于 derived max，过期/偏低提案跳过确认并写明原因；UI 明示会确认等级的徽标（§5.30）。
 31. **【部分已落地】P2：修正 FindingCase suggestion UI 文案。** 动态文案、基础规则按钮命名与 5 个 locale
@@ -1397,8 +1413,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 §3.4 的目标默认分配表是本节的收敛目标，§3.5 列出了“该补的工具”与“刻意保留 operator-only 的能力”；
 实施时先做 §5.9/§5.11/§5.13/§5.19/§5.25/§5.8 这些“默认绑了也跑不了/越权”的问题，再改默认绑定，
 最后按 §3.5 补 `resume_task`、`delete_task_credential` 与 Skill/MCP/tool 绑定闭环；
-§5.9、§5.28 与 §5.30 已修复，可以继续使用基础规则自动接受，但 §5.29 的吞吐与公平性仍待处理；§5.31
-的分项统计仍待补；§7 第 2 项的“工具页如实展示代码固定能力”仍待做。
+§5.9、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.31 的分项统计仍待补；
+§7 第 2 项的“工具页如实展示代码固定能力”仍待做。
 
 ## 8. 验收与回归标准
 
@@ -1441,10 +1457,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   拒绝或由用户明确确认更高的 effective value。接受后若确认成功，结果必须注明 `combined_confirmed` 的值、
   rationale 与 actor；事后成员降级不得低于人工确认值，成员 finding 的 severity 始终不变。UI/按钮必须与最终
   副作用一致（§5.30）。
-- **FindingCase 规则候选公平性：** 单轮上限不得让固定头部候选永久占满窗口。用稳定 keyset cursor 跨轮推进；
-  同一 asset ref/vulnclass 超过 6 条 finding 时，前 6 条已归组后其余成员仍必须能被后续轮次处理；已
-  accepted/rejected 的最近候选不得永久挡住更老候选。验收需覆盖“60 组、最新 50 组已处理”和“同组 8 条、
-  前 6 条已归组”两类场景；composite asset-ref 扫描也要覆盖同样的老候选场景（§5.29）。
+- **FindingCase 规则候选公平性：** 单轮上限不得让固定头部候选永久占满窗口。§5.29 已落地：基础规则与
+  composite 扫描都用稳定 keyset cursor 跨轮推进并在末尾回绕；基础规则组内不再截断前 6 条，全部
+  standalone 成员都会被处理。已覆盖“60 组、最新 50 组已处理（rejected）”“同组 8 条、前 6 条已归组”
+  与 composite 60 个 asset-ref 轮转场景（`db/finding_case_rule_cursor_test.go`）。
 - **FindingCase reconciliation：** recompute 队列与 30 分钟巡检必须覆盖全部 active case，使用稳定游标；
   成员少于 2 才解散，公司范围不一致或关系图不连通才拆分，修复后重算派生缓存。recompute 路径和周期巡检
   的每次成员拆分/解散都要记录 case 事件；周期巡检还要为实际修复写 repair 明细（kind/detail，包括 cache/

@@ -123,6 +123,8 @@ VALUES ($1,'completed','reproduced','first retest summary','evidence v1','{}'::j
 
 func TestFindingCaseCompositeRuleSuggestion(t *testing.T) {
 	d := newFindingCaseTestDB(t)
+	resetFindingCaseRuleScanCursors(t, d)
+	setFindingCaseRuleAutoAcceptForTest(t, d, false)
 	_, _, task, refID := phase3IssueFixture(t, d, "composite-rule")
 	stamp := time.Now().UnixNano()
 	mk := func(vuln, name string, sev string) int64 {

@@ -42,6 +42,7 @@ func suggestionsForFinding(t *testing.T, d *DB, findingID int64) []*FindingCaseS
 
 func TestRuleAutoAcceptNeverAcceptsPendingAISuggestion(t *testing.T) {
 	d := newFindingCaseTestDB(t)
+	resetFindingCaseRuleScanCursors(t, d)
 	_, _, mk := suggestionIdentityFixture(t, d, "auto-ai")
 	vuln := fmt.Sprintf("auto-ai-%d", time.Now().UnixNano())
 	f1, f2 := mk(vuln, "first", SeverityMedium), mk(vuln, "second", SeverityMedium)
@@ -80,6 +81,7 @@ func TestRuleAutoAcceptNeverAcceptsPendingAISuggestion(t *testing.T) {
 
 func TestRejectedAISuggestionDoesNotBlockRuleSuggestion(t *testing.T) {
 	d := newFindingCaseTestDB(t)
+	resetFindingCaseRuleScanCursors(t, d)
 	_, _, mk := suggestionIdentityFixture(t, d, "rejected-ai")
 	vuln := fmt.Sprintf("rejected-ai-%d", time.Now().UnixNano())
 	f1, f2 := mk(vuln, "first", SeverityMedium), mk(vuln, "second", SeverityMedium)
