@@ -939,7 +939,7 @@ function ComposerEditor({
                       <SelectTrigger
                         size="sm"
                         aria-label={t(filter.label_key)}
-                        className="min-w-[5rem] gap-1 border-input/80 bg-background/50 px-2 pr-1.5 text-xs dark:bg-input/20 dark:hover:bg-input/40"
+                        className="min-w-[5rem] gap-1 border-input/80 bg-background/50 px-2 pr-1.5 text-foreground text-xs dark:bg-input/20 dark:hover:bg-input/40"
                       >
                         <SelectValue />
                       </SelectTrigger>
