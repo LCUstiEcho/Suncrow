@@ -171,7 +171,7 @@ export default function ProfilePage() {
   if (!user) {
     if (accountError) {
       return (
-        <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-5">
+        <div className="flex w-full flex-col gap-5">
           <Card className="max-w-xl">
             <CardHeader>
               <CardTitle>{t("Unable to load your account")}</CardTitle>
@@ -197,7 +197,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-5">
+    <div className="flex w-full flex-col gap-5">
       <PageHeader
         title={t("Profile and security")}
         description={t("Manage your profile, password and signed-in devices.")}
@@ -209,7 +209,7 @@ export default function ProfilePage() {
         </div>
       )}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="grid min-w-0 gap-5">
           <Card className="min-w-0">
             <CardHeader>
@@ -399,7 +399,9 @@ export default function ProfilePage() {
             })}
           </CardContent>
         </Card>
-        <ExportHistory />
+        <div className="min-w-0 xl:col-span-2">
+          <ExportHistory />
+        </div>
       </div>
     </div>
   );
