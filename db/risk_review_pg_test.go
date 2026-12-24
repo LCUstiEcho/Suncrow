@@ -642,10 +642,13 @@ func TestRiskVerificationCancelAndDeadlineSemantics(t *testing.T) {
 	if _, err := store.CompleteRiskVerificationRequest(ctx, req.ID, "inconclusive", "", 1, nil, ""); !errors.Is(err, ErrRiskVerificationState) {
 		t.Fatalf("late complete after cancel err=%v", err)
 	}
-	// A fresh request past its deadline is expired by the reaper.
+	// A started request past its deadline is expired by the reaper.
 	req2, err := store.CreateRiskVerificationRequest(ctx, RiskVerificationRequestInput{MatchID: f.matchID, Mode: "detect_only"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := store.ClaimRiskVerificationRequests(ctx, 10); err != nil {
+		t.Fatalf("claim request: %v", err)
 	}
 	if _, err := d.Exec(`UPDATE risk_verification_requests SET deadline_at = now() - interval '1 minute' WHERE id=$1`, req2.ID); err != nil {
 		t.Fatal(err)
@@ -666,6 +669,46 @@ func TestRiskVerificationCancelAndDeadlineSemantics(t *testing.T) {
 	after, _ := store.GetRiskVerificationRequest(ctx, req2.ID)
 	if after.Status != "failed" || after.ErrorCode != "deadline_exceeded" {
 		t.Fatalf("expired request=%+v", after)
+	}
+
+	// Queue wait does not consume the execution budget: a request that sat in
+	// the queue past its original deadline is still claimable and receives a
+	// fresh window when the dispatcher picks it up.
+	req3, err := store.CreateRiskVerificationRequest(ctx, RiskVerificationRequestInput{MatchID: f.matchID, Mode: "detect_only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE risk_verification_requests SET created_at = now() - interval '31 minutes', deadline_at = now() - interval '1 minute' WHERE id=$1`, req3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if expired, err := store.ExpireRiskVerificationRequests(ctx); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, item := range expired {
+			if item.RequestID == req3.ID {
+				t.Fatalf("queued request %d expired before it was ever claimed", req3.ID)
+			}
+		}
+	}
+	claimed, err := store.ClaimRiskVerificationRequests(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed *RiskVerificationRequest
+	for _, item := range claimed {
+		if item.ID == req3.ID {
+			resumed = item
+		}
+	}
+	if resumed == nil {
+		t.Fatalf("queued request %d past its original deadline was not claimable", req3.ID)
+	}
+	deadline, err := time.Parse(time.RFC3339, resumed.DeadlineAt)
+	if err != nil {
+		t.Fatalf("claimed deadline %q: %v", resumed.DeadlineAt, err)
+	}
+	if time.Until(deadline) < 20*time.Minute {
+		t.Fatalf("claimed request deadline %s did not get a fresh window", resumed.DeadlineAt)
 	}
 }
 

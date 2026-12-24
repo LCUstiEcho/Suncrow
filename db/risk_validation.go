@@ -239,8 +239,10 @@ SELECT COUNT(*) FROM risk_validation_jobs WHERE status = 'queued'`).Scan(&queued
 	err = tx.QueryRowContext(ctx, `
 INSERT INTO risk_validation_jobs
     (match_id, cve_id, asset_ref_id, company_id, suggestion_id, template_id,
-     requested_by, idempotency_key, status, deadline_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9)
+     requested_by, idempotency_key, status, deadline_at, deadline_window_seconds)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,
+        CASE WHEN $9::timestamptz IS NULL THEN NULL
+             ELSE GREATEST(1, ROUND(EXTRACT(EPOCH FROM ($9::timestamptz - now())))::int) END)
 RETURNING id`, in.MatchID, cveID, assetRefID, company, suggestion, in.TemplateID,
 		in.RequestedBy, in.IdempotencyKey, in.Deadline).Scan(&id)
 	if err != nil {
@@ -270,13 +272,15 @@ WITH picked AS (
     SELECT id
     FROM risk_validation_jobs
     WHERE status = 'queued'
-      AND (deadline_at IS NULL OR deadline_at >= now())
+      AND (deadline_at IS NULL OR created_at > now() - interval '24 hours')
     ORDER BY id
     LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
 UPDATE risk_validation_jobs v
-SET status = 'running', started_at = COALESCE(v.started_at, now())
+SET status = 'running', started_at = COALESCE(v.started_at, now()),
+    deadline_at = CASE WHEN v.deadline_at IS NULL THEN NULL
+                       ELSE now() + make_interval(secs => COALESCE(v.deadline_window_seconds, 1800)) END
 FROM picked
 WHERE v.id = picked.id
 RETURNING v.id`, limit)
@@ -334,7 +338,7 @@ WITH locked AS (
     SELECT v.id, COALESCE(v.company_id, 0) AS company_key, v.asset_ref_id
     FROM risk_validation_jobs v
     WHERE v.status = 'queued'
-      AND (v.deadline_at IS NULL OR v.deadline_at >= now())
+      AND (v.deadline_at IS NULL OR v.created_at > now() - interval '24 hours')
       AND NOT EXISTS (
           SELECT 1 FROM risk_validation_jobs active
           WHERE active.asset_ref_id = v.asset_ref_id
@@ -360,7 +364,9 @@ picked AS (
     SELECT id FROM ranked WHERE group_rank <= $1 AND group_position <= $2
 )
 UPDATE risk_validation_jobs v
-SET status = 'running', started_at = COALESCE(v.started_at, now())
+SET status = 'running', started_at = COALESCE(v.started_at, now()),
+    deadline_at = CASE WHEN v.deadline_at IS NULL THEN NULL
+                       ELSE now() + make_interval(secs => COALESCE(v.deadline_window_seconds, 1800)) END
 FROM picked
 WHERE v.id = picked.id
 RETURNING v.id`, maxGroups, maxPerGroup)
@@ -483,7 +489,8 @@ func (s *RiskCalendarStore) ExpireRiskValidationJobs(ctx context.Context) ([]Ris
 UPDATE risk_validation_jobs
 SET status = 'failed', error_code = 'deadline_exceeded', error = 'validation job deadline exceeded',
     finished_at = now()
-WHERE status IN ('queued', 'running') AND deadline_at IS NOT NULL AND deadline_at < now()
+WHERE (status = 'running' AND deadline_at IS NOT NULL AND deadline_at < now())
+   OR (status = 'queued' AND deadline_at IS NOT NULL AND created_at < now() - interval '24 hours')
 RETURNING id, COALESCE(scan_job_id, 0)`)
 	if err != nil {
 		return nil, err

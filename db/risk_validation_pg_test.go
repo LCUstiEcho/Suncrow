@@ -296,6 +296,9 @@ func TestRiskValidationNotReproducedInconclusiveAndLimitsPG(t *testing.T) {
 	}); !errors.Is(err, ErrRiskValidationLimit) {
 		t.Fatalf("queue limit err=%v, want ErrRiskValidationLimit", err)
 	}
+	if _, err := store.ClaimRiskValidationJobs(ctx, 1); err != nil {
+		t.Fatalf("claim validation: %v", err)
+	}
 	if _, err := d.ExecContext(ctx, `UPDATE risk_validation_jobs SET deadline_at = now() - interval '1 minute' WHERE id=$1`, expiring.ID); err != nil {
 		t.Fatal(err)
 	}

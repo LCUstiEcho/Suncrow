@@ -243,19 +243,22 @@ func (s *ScanStore) StartScanJob(id int64) (*scan.Job, error) {
 	if err := ensureScanSteps(tx, job); err != nil {
 		return nil, err
 	}
-	// This early advance runs while the job is still draft/paused; the caller
-	// flips it to queued right below, so a terminal outcome here is not a real
-	// completion and must not emit a notification.
-	if err := advanceScanJob(tx, id, false); err != nil {
-		return nil, err
-	}
+	// Draft/paused jobs become claimable before advancing: advanceScanJob's
+	// terminal transitions only apply to queued/running/paused rows, so
+	// advancing while the row is still draft silently dropped the "nothing to
+	// scan" outcome and left the job queued forever with zero work items.
 	if _, err := tx.Exec(`
 UPDATE scan_jobs
 SET status='queued',
     started_at=COALESCE(started_at, now()),
     finished_at=NULL,
     error=''
-WHERE id=$1`, id); err != nil {
+WHERE id=$1 AND status IN ('draft','paused')`, id); err != nil {
+		return nil, err
+	}
+	// notifyFinish stays false for the synchronous start pass; a job that
+	// finishes without ever running still gets its terminal status below.
+	if err := advanceScanJob(tx, id, false); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

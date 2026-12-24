@@ -245,8 +245,10 @@ SELECT COUNT(*) FROM risk_verification_requests WHERE status = 'queued'`).Scan(&
 	err = tx.QueryRowContext(ctx, `
 INSERT INTO risk_verification_requests
     (match_id, asset_ref_id, company_id, suggestion_id, requested_by, idempotency_key,
-     mode, checks, status, deadline_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'queued',$9)
+     mode, checks, status, deadline_at, deadline_window_seconds)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'queued',$9,
+        CASE WHEN $9::timestamptz IS NULL THEN NULL
+             ELSE GREATEST(1, ROUND(EXTRACT(EPOCH FROM ($9::timestamptz - now())))::int) END)
 RETURNING id`, in.MatchID, assetRefID, company, in.SuggestionID, in.RequestedBy, in.IdempotencyKey,
 		in.Mode, string(checksRaw), in.Deadline).Scan(&id)
 	if err != nil {
@@ -295,7 +297,10 @@ func (s *RiskCalendarStore) AttachTaskToRiskVerificationRequest(ctx context.Cont
 	res, err := s.db.ExecContext(ctx, `
 UPDATE risk_verification_requests
 SET task_id = $1, status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,
-    started_at = CASE WHEN status = 'queued' THEN COALESCE(started_at, now()) ELSE started_at END
+    started_at = CASE WHEN status = 'queued' THEN COALESCE(started_at, now()) ELSE started_at END,
+    deadline_at = CASE WHEN status = 'queued' AND deadline_at IS NOT NULL
+                       THEN now() + make_interval(secs => COALESCE(deadline_window_seconds, 1800))
+                       ELSE deadline_at END
 WHERE id = $2 AND status IN ('queued', 'running')`, taskID, id)
 	if err != nil {
 		return err
@@ -401,14 +406,18 @@ WHERE id = $3 AND status IN ('queued', 'running')`, errorCode, riskTruncateRunes
 	return err
 }
 
-// ExpireRiskVerificationRequests marks timed-out queued/running requests failed
-// and returns those with an attached task so the caller can cancel it.
+// ExpireRiskVerificationRequests marks timed-out running requests failed and
+// returns those with an attached task so the caller can cancel it. A running
+// request gets its full window from the moment it was claimed; a queued row is
+// only expired after spending a day in the queue so a backlog or a restart no
+// longer kills requests that never started.
 func (s *RiskCalendarStore) ExpireRiskVerificationRequests(ctx context.Context) ([]RiskVerificationTaskRef, error) {
 	rows, err := s.db.QueryContext(ctx, `
 UPDATE risk_verification_requests
 SET status = 'failed', error_code = 'deadline_exceeded', error = 'verification request deadline exceeded',
     finished_at = now()
-WHERE status IN ('queued', 'running') AND deadline_at IS NOT NULL AND deadline_at < now()
+WHERE (status = 'running' AND deadline_at IS NOT NULL AND deadline_at < now())
+   OR (status = 'queued' AND deadline_at IS NOT NULL AND created_at < now() - interval '24 hours')
 RETURNING id, COALESCE(task_id, 0)`)
 	if err != nil {
 		return nil, err
@@ -818,13 +827,15 @@ WITH picked AS (
     SELECT id
     FROM risk_verification_requests
     WHERE status = 'queued'
-      AND (deadline_at IS NULL OR deadline_at >= now())
+      AND (deadline_at IS NULL OR created_at > now() - interval '24 hours')
     ORDER BY id
     LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
 UPDATE risk_verification_requests r
-SET status = 'running', started_at = COALESCE(r.started_at, now())
+SET status = 'running', started_at = COALESCE(r.started_at, now()),
+    deadline_at = CASE WHEN r.deadline_at IS NULL THEN NULL
+                       ELSE now() + make_interval(secs => COALESCE(r.deadline_window_seconds, 1800)) END
 FROM picked
 WHERE r.id = picked.id
 RETURNING r.id`, limit)
@@ -882,7 +893,7 @@ WITH locked AS (
     SELECT v.id, COALESCE(v.company_id, 0) AS company_key, v.asset_ref_id
     FROM risk_verification_requests v
     WHERE v.status = 'queued'
-      AND (v.deadline_at IS NULL OR v.deadline_at >= now())
+      AND (v.deadline_at IS NULL OR v.created_at > now() - interval '24 hours')
       AND NOT EXISTS (
           SELECT 1 FROM risk_verification_requests active
           WHERE active.asset_ref_id = v.asset_ref_id
@@ -908,7 +919,9 @@ picked AS (
     SELECT id FROM ranked WHERE group_rank <= $1 AND group_position <= $2
 )
 UPDATE risk_verification_requests r
-SET status = 'running', started_at = COALESCE(r.started_at, now())
+SET status = 'running', started_at = COALESCE(r.started_at, now()),
+    deadline_at = CASE WHEN r.deadline_at IS NULL THEN NULL
+                       ELSE now() + make_interval(secs => COALESCE(r.deadline_window_seconds, 1800)) END
 FROM picked
 WHERE r.id = picked.id
 RETURNING r.id`, maxGroups, maxPerGroup)
@@ -955,7 +968,10 @@ func (s *RiskCalendarStore) AttachTaskToRiskVerificationRequests(ctx context.Con
 	res, err := s.db.ExecContext(ctx, `
 UPDATE risk_verification_requests
 SET task_id = $1, status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,
-    started_at = CASE WHEN status = 'queued' THEN COALESCE(started_at, now()) ELSE started_at END
+    started_at = CASE WHEN status = 'queued' THEN COALESCE(started_at, now()) ELSE started_at END,
+    deadline_at = CASE WHEN status = 'queued' AND deadline_at IS NOT NULL
+                       THEN now() + make_interval(secs => COALESCE(deadline_window_seconds, 1800))
+                       ELSE deadline_at END
 WHERE id = ANY($2::bigint[]) AND status IN ('queued', 'running')`, taskID, int64Array(ids))
 	if err != nil {
 		return 0, err

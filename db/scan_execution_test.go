@@ -446,3 +446,40 @@ func TestScanResultRejectsStaleLease(t *testing.T) {
 		t.Fatalf("stale result err = %v", err)
 	}
 }
+
+func TestStartScanJobWithNoMatchingTargetsFails(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resetScanJobs(t, d)
+	store := d.Scans()
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureLocalScanNode(t.TempDir(), 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	// web-baseline starts from the root_domain discovery stage; a subdomain-only
+	// scope leaves every stage without candidates.
+	job, err := store.CreateScanJob(CreateScanJobReq{
+		Name: "no-targets-test", TargetSource: scan.TargetSourceManual,
+		Scope: json.RawMessage(`{"subdomains":["only-sub.example.com"]}`), NodePlacement: scan.NodePlacementLocalOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM scan_jobs WHERE id=$1`, job.ID) })
+	started, err := store.StartScanJob(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Status != scan.JobStatusFailed {
+		t.Fatalf("started job status = %q, want %q (a job with no scan targets must not stick in queued)",
+			started.Status, scan.JobStatusFailed)
+	}
+	if started.Error == "" {
+		t.Fatal("failed job should explain that no scan targets matched")
+	}
+}

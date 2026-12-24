@@ -734,14 +734,32 @@ CREATE TRIGGER trg_task_asset_links_upd BEFORE UPDATE ON task_asset_links
 -- remove task ids. Detailed callers overwrite the generic source after upsert.
 CREATE OR REPLACE FUNCTION sync_task_asset_links() RETURNS trigger AS $$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
+        SELECT task.id, NEW.id, 'system', 'auto-associated during task execution'
+        FROM unnest(NEW.task_ids) AS requested(task_id)
+        JOIN tasks task ON task.id=requested.task_id AND task.deleted_at IS NULL
+        ON CONFLICT (task_id, asset_id) DO NOTHING;
+        RETURN NEW;
+    END IF;
+
+    IF NEW.task_ids IS NOT DISTINCT FROM OLD.task_ids THEN
+        RETURN NEW;
+    END IF;
+
+    -- Only ids added by this write need link rows. Replaying the whole array
+    -- on every update made each append O(tasks) as task_ids grew past a
+    -- thousand entries.
     INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
     SELECT task.id, NEW.id, 'system', 'auto-associated during task execution'
     FROM unnest(NEW.task_ids) AS requested(task_id)
     JOIN tasks task ON task.id=requested.task_id AND task.deleted_at IS NULL
+    WHERE NOT (requested.task_id = ANY(COALESCE(OLD.task_ids, '{}'::bigint[])))
     ON CONFLICT (task_id, asset_id) DO NOTHING;
 
     DELETE FROM task_asset_links link
     WHERE link.asset_id=NEW.id
+      AND link.task_id=ANY(OLD.task_ids)
       AND NOT (link.task_id=ANY(NEW.task_ids));
     RETURN NEW;
 END;
