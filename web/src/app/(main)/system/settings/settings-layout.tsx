@@ -122,7 +122,7 @@ export function SettingsLayout({
   }, [activeCategoryId, categories, pendingJump, searching]);
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-[112rem] flex-1 flex-col gap-4 md:gap-5">
+    <div className="flex min-h-0 w-full flex-1 flex-col gap-4 md:gap-5">
       <PageHeader
         title={title}
         description={description}
