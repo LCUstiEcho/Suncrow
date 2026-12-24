@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
@@ -17,6 +18,44 @@ import (
 	"github.com/LCUstiEcho/suncrow/intercept"
 	"github.com/LCUstiEcho/suncrow/traffic"
 )
+
+// agentHooksOwner records which Manager's pool the process-wide agent hooks
+// currently point at. Tests build and close many Managers in one process; once
+// the owning pool closes, the hooks must be cleared so later runs never resolve
+// tools against a closed database (the resolver fails closed and would drop
+// every tool).
+var (
+	agentHooksOwnerMu sync.Mutex
+	agentHooksOwner   *db.DB
+)
+
+// claimAgentHooks records pg as the pool the agent hooks were just wired to.
+func claimAgentHooks(pg *db.DB) {
+	agentHooksOwnerMu.Lock()
+	agentHooksOwner = pg
+	agentHooksOwnerMu.Unlock()
+}
+
+// releaseAgentHooks clears the agent hooks installed for pg once that pool is
+// closing. Hooks owned by another live Manager are left untouched.
+func releaseAgentHooks(pg *db.DB) {
+	agentHooksOwnerMu.Lock()
+	if agentHooksOwner != pg {
+		agentHooksOwnerMu.Unlock()
+		return
+	}
+	agentHooksOwner = nil
+	agentHooksOwnerMu.Unlock()
+	agent.SetToolAugment(nil)
+	agent.SetToolResolve(nil)
+	agent.SetFindingTrafficBindingEnabled(nil)
+	agent.SetTrafficCaptureEnabled(nil)
+	agent.SetPromptOverride(nil)
+	agent.SetWrapupOverride(nil)
+	agent.SetWrapupMaxTurnsOverride(nil)
+	agent.SetWrapupTaskTimeoutOverride(nil)
+	agent.SetWrapupTaskTimeoutTurnsOverride(nil)
+}
 
 // mcpUntrustedNote is appended to every MCP tool description: a one-line
 // prompt-injection defense carried by the tool itself, so it reaches the model

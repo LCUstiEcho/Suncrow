@@ -1131,6 +1131,7 @@ func (m *Manager) Close() error {
 		defer m.geoipMu.Unlock()
 		_ = m.geoip.Close()
 	}
+	releaseAgentHooks(m.pg)
 	return m.pg.Close()
 }
 
