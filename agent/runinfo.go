@@ -41,6 +41,28 @@ func explorationID(ts *db.ExplorationStore) int64 {
 
 type runInfoKey struct{}
 
+type runToolSetKey struct{}
+
+// WithRunToolSet attaches the per-task ToolSet that built the current run's
+// base tools. Server-side ToolResolve reads it to instantiate domain tools a
+// task role is additionally bound to in the tools table against the run's own
+// task (taskID, stores, recorders) instead of the startup task-less registry.
+// Server-owned: set by the planner/worker/mainagent run constructors, never
+// from model input.
+func WithRunToolSet(ctx context.Context, ts *ToolSet) context.Context {
+	if ts == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, runToolSetKey{}, ts)
+}
+
+// RunToolSetFrom reads the per-task ToolSet WithRunToolSet attached (nil when
+// the run has no task scope, e.g. Auto or manual chat).
+func RunToolSetFrom(ctx context.Context) *ToolSet {
+	ts, _ := ctx.Value(runToolSetKey{}).(*ToolSet)
+	return ts
+}
+
 // WithRunInfo attaches run attribution to ctx.
 func WithRunInfo(ctx context.Context, ri RunInfo) context.Context {
 	ctx = context.WithValue(ctx, runInfoKey{}, ri)

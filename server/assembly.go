@@ -394,16 +394,45 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// and therefore never includes ToolSet-backed domain tools. Per-task instances
 		// in the base always win: inList is built from the original incoming list so a
 		// worker's own upsert_asset is never shadowed by the server-level registry copy.
-		if len(domainReg) > 0 {
-			inList := make(map[string]bool, len(tools))
-			for _, t := range tools {
-				inList[t.Name()] = true
+		//
+		// Task runs resolve extra bound domain tools from the run's own per-task
+		// ToolSet (WithRunToolSet): those instances carry the current taskID, stores
+		// and recorders, so a worker additionally bound add_task_scope acts on its own
+		// task and set_goals/set_constraints stay on the current task instead of the
+		// task_id-delegating wrappers. domainReg remains the source only for task-less
+		// runs (Auto, manual chat, custom agents); a task run without its ToolSet gets
+		// no task-less fallback (fail-closed).
+		inList := make(map[string]bool, len(tools))
+		for _, t := range tools {
+			inList[t.Name()] = true
+		}
+		var taskDomain map[string]actool.CoreTool
+		if runInfo.TaskID > 0 {
+			if ts := agent.RunToolSetFrom(ctx); ts != nil {
+				for _, dt := range ts.AllDomainTools() {
+					if taskDomain == nil {
+						taskDomain = make(map[string]actool.CoreTool, 32)
+					}
+					taskDomain[dt.Name()] = dt
+				}
 			}
+		}
+		if len(domainReg) > 0 || taskDomain != nil {
 			for _, row := range rows {
 				if row.Kind == "shell" || !row.Enabled || !contains(row.Agents, agentKey) || inList[row.Key] {
 					continue
 				}
-				inst, ok := domainReg[row.Key]
+				var inst actool.CoreTool
+				var ok bool
+				if runInfo.TaskID > 0 {
+					if taskDomain == nil {
+						log.Printf("[tools] task run (agent %s, task %d) has no per-task toolset; skipping extra bound domain tool %s", agentKey, runInfo.TaskID, row.Key)
+						continue
+					}
+					inst, ok = taskDomain[row.Key]
+				} else {
+					inst, ok = domainReg[row.Key]
+				}
 				if !ok {
 					continue // not a domain tool; custom/host tools are injected via hostTools()
 				}

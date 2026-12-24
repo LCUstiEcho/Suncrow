@@ -14,7 +14,9 @@
 > 见 §5.10、§5.13、§5.20 与 §7 第 7/15/20 项。第三轮（2026-12-24）落地 §5.25：抽出统一的
 > “任务可见 finding/case”谓词（`findingCaseVisibleToTask` / `findingsOutsideTaskScope`），
 > `list_finding_cases` 补齐 triage 来源任务分支，`CreateFindingCaseSuggestion` 增加 server-owned
-> `callerTaskID` 并逐项校验 finding 与 target case。未标注“已修复/已落地”的条目仍是待办。
+> `callerTaskID` 并逐项校验 finding 与 target case；同时落地 §5.26：任务运行通过
+> `WithRunToolSet` 挂载的 per-task ToolSet 解析“额外绑定”的域工具，`ToolResolve` 不再把 task-less
+> 全局实例或 `task_id` 委托包装注入任务角色。未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -114,15 +116,16 @@
   工具完全没有任务边界。现在 list/get/review/suggestion 共用 `findingCaseVisibleToTask` /
   `findingsOutsideTaskScope` 谓词，`CreateFindingCaseSuggestion` 带 server-owned `callerTaskID`
   （工具传 `t.taskID`，规则扫描/归档/人工传 0），越界 finding/case 统一按 not found 拒绝。
-- 任务角色（planner/worker/mainagent）经 DB 额外绑定“本角色基础集之外”的域工具时，`ToolResolve`
-  补注入的是启动期 task-less 全局实例：如给 worker 绑 `add_task_scope` 会永远报无任务上下文，绑
-  `set_goals`/`set_constraints` 会得到可写任意 `task_id` 的委托包装，绑 `add_company_scope` 会直接写
-  全局公司 scope（§5.26）。
+- **【已修复 §5.26】任务角色经 DB 额外绑定“本角色基础集之外”的域工具**：`ToolResolve` 原先补注入的是
+  启动期 task-less 全局实例（worker 绑 `add_task_scope` 报无任务上下文，`set_goals`/`set_constraints`
+  是可写任意 `task_id` 的委托包装）。现在任务运行从 `WithRunToolSet` 挂载的 per-task ToolSet 取这些
+  域工具，作用于当前任务；`domainReg` 只留给 task-less 运行（Auto/手工 chat/自建 Agent）；缺 ToolSet 的
+  任务运行 fail-closed 不回退。`add_company_scope` 的显式重新绑定审批仍待办（§5.27）。
 - **【部分已修复】`add_company_scope` 默认绑定给任务级 planner/mainagent，但 handler 是全局公司 scope 写入。**
   它按公司名创建/合并公司并触发全局资产重归因，没有 taskID/task scope 校验、没有 operator 审批，只在
   triage 中拒绝。已把默认绑定收敛为仅 `auto`（新库 seed + 旧库一次性解绑迁移）；显式重新绑定任务级
-  Agent 时的审批/dry-run 仍未做（§5.27）。这是“默认权限面”问题，和 §5.26 的“额外绑定注入 task-less
-  实例”不同。
+  Agent 时的审批/dry-run 仍未做（§5.27）。这是“默认权限面”问题，和 §5.26（额外绑定注入 task-less
+  实例，已修复）不同。
 - 逐 Agent 的 Skill/MCP/工具权限是否合理、目标默认分配见 §3.4；后端/UI 已有但 Agent 工具层缺失的能力、
   以及刻意保留给 operator 的能力见 §3.5。
 - `set_finding_severity` 已落地：standalone finding ID + 必填 `expected_severity` CAS + 必填 `reason`，
@@ -336,7 +339,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 默认绑定中 `report_finding`/`list_findings`/凭据/`ask_operator`/A13 均需 Task/Intent 上下文；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑；prompt 引用未绑定/不可用工具（§5.9、§5.11）；`run_seconds=0`（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
-| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；可误绑任务型工具（必失败或越界，§5.2/§5.26）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
+| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；可误绑任务型工具（必失败或越界，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
 | triage 任务模式 | 最小 allowlist 设计正确，FC5 范围已统一 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 共用同一“本任务 + 直接来源任务”范围谓词（§5.25 已修复） |
 
 **目标默认分配（建议）。** 不改变“默认保守、按需显式授权”的总原则，只收敛与运行上下文/职责不匹配的默认项。
@@ -1038,6 +1041,21 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       `add_task_scope` 时，要么工具不出现/明确不可用，要么调用作用于当前 taskID；绑定 `set_goals`
       时只改当前任务、不接受任意 `task_id`；`list_assets` 等读工具保留当前任务的 scope；
       planner/mainagent/worker 的“额外绑定”各有解析后工具语义测试；chat/auto 的既有 task-less 行为不回归。
+    - **【已修复】**
+      - `agent/runinfo.go` 新增 server-owned 的 `WithRunToolSet(ctx, *ToolSet)` / `RunToolSetFrom(ctx)`；
+        `agent/planner.go`、`agent/mainagent.go`、`agent/worker.go` 在 `WithRunInfo(...)` 之后把本次运行的
+        per-task `ToolSet`（已设置 taskID、ExplorationStore/AssetStore、finding recorder、traffic checker、
+        coverage 开关、taskMode、ownerNode 等）挂到 ctx 上再调用 `AugmentTools`。
+      - `server/assembly.go` 的 `ToolResolve` 补注入循环改为：`RunInfo.TaskID > 0` 的任务运行从
+        `agent.RunToolSetFrom(ctx).AllDomainTools()` 取被绑定但不在 base 的域工具——得到的是当前任务的
+        原生实例（`add_task_scope` 作用于当前 taskID，`set_goals`/`set_constraints` 为原生 handler，
+        忽略 `task_id` 参数、只写当前任务，`list_assets` 保持当前任务 scope）；`domainReg` 只服务于
+        `TaskID == 0` 的运行（Auto、手工 chat、自建 Agent），`set_goals`/`set_constraints` 的
+        `task_id` 委托包装不再进入任务运行。任务运行若没有 per-task ToolSet 则跳过注入并记日志
+        （fail-closed），不回退到 task-less 全局实例。
+      - 测试：`server/tool_resolve_task_scope_test.go` 的 `TestToolResolveTaskRunUsesPerTaskToolSet`
+        （任务运行绑定 `add_task_scope` 写到当前任务、`set_goals` 带外任务 `task_id` 仍只写当前任务、
+        `list_assets` 非 task-less 实例；task-less 运行仍走 registry 哨兵；缺 ToolSet 的任务运行不回退）。
 27. **【部分已修复】`add_company_scope` 是全局公司 scope 写入，却默认绑定给任务级 planner/mainagent。**
     - 现状：`PlannerTools()` 与 `MainAgentTools()` 都包含 `add_company_scope`
       （`agent/tools.go:3203`、`agent/tools_insert.go:1061`），两者在任务运行中构造 ToolSet 时都注入了
@@ -1317,12 +1335,15 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     已落地：`findingCaseVisibleToTask` / `findingsOutsideTaskScope` 统一谓词，`ListGlobalFindingCasesForTask`
     补 triage 分支，`CreateFindingCaseSuggestion` 新增 `callerTaskID`（工具传 `t.taskID`，规则扫描/归档/人工
     传 0）；测试 `db/finding_case_task_scope_test.go`。
-26. **P1：修复任务运行额外绑定域工具时的 task-less 补注入。** `ToolResolve` 现在把任务角色 base 之外
+26. **【已落地】P1：修复任务运行额外绑定域工具时的 task-less 补注入。** `ToolResolve` 现在把任务角色 base 之外
     的已绑定 domain 工具一律从 server 级 `domainReg`（taskID=0）补入：worker 绑 `add_task_scope` 必报
     无任务上下文，绑 `set_goals`/`set_constraints` 得到可写任意 `task_id` 的委托包装，绑
     `add_company_scope` 则全局改公司 scope。任务运行应从当前 per-task ToolSet 构造被绑定工具（或按
     最终绑定统一构建 base）；无法在任务上下文构造的拒绝注入并标注不可用，全局 `task_id` 委托只留给
-    Auto 的显式全局编排能力（§5.26）。
+    Auto 的显式全局编排能力（§5.26）。已落地：`WithRunToolSet`/`RunToolSetFrom` 挂载 per-task ToolSet，
+    `ToolResolve` 在 `TaskID>0` 时从 `ts.AllDomainTools()` 取被绑定工具、无 ToolSet 时 fail-closed，
+    `domainReg` 仅保留给 task-less 运行；测试 `server/tool_resolve_task_scope_test.go`。
+    （`add_company_scope` 显式重新绑定给任务级 Agent 的审批/dry-run/审计仍见 §5.27 遗留项。）
 27. **【部分已落地】P1：把 `add_company_scope` 移出任务级 Agent 默认集。** 已从 `PlannerTools()` /
     `MainAgentTools()` 移除，新库 seed 只绑 `auto`，旧库经 `seedCompanyScopeUnbindV2` 一次性摘除
     planner/mainagent；`add_task_scope` 保留。**未落地：** 显式重新绑定给任务级 Agent 时的 operator

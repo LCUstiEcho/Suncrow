@@ -656,6 +656,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// are kept as usual.
 	base = append(base, defaultToolsExceptForTask(ctx, w.workDir, taskID, "MultiEdit", "Glob", "Grep")...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, TaskMode: tsx.TaskMode(), AgentKey: "worker"})
+	ctx = WithRunToolSet(ctx, tsx)
 	ctx = WithCoverageEnabled(ctx, coverageEnabled)
 	gateTraffic := w.gateTraffic
 	ctx = WithGateConstantHooks(ctx, GateConstantHooks{
