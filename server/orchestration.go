@@ -186,6 +186,9 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	if strings.TrimSpace(head.TaskID) == "" {
 		return actool.Errorf("task_id is required"), nil
 	}
+	if !delegateTaskAllowed(ctx, head.TaskID) {
+		return actool.Errorf(fmt.Sprintf("task %s is outside this run's task scope", head.TaskID)), nil
+	}
 	t, ok := s.m.Task(head.TaskID)
 	if !ok {
 		return actool.Errorf("task not found: " + head.TaskID), nil
@@ -203,6 +206,33 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	tsx.SetNotifyGoal(t.NotifyGoal)                        // set_goals → records a goal-added trigger and wakes the planner
 	tsx.SetNotifyHint(t.NotifyHint)                        // add_hint → records an "orchestrator added N strategic hints: ..." entry and wakes the planner
 	return pick(tsx).Call(ctx, inner, nil)
+}
+
+// delegateTaskAllowed reports whether the calling run may delegate to the
+// target task. Auto is the platform-wide orchestrator and may address any task.
+// Every other caller is confined to tasks it already belongs to: a task run's
+// own RunInfo.TaskID and the source tasks the server attached to a triggered
+// chat run (SourceTasks — e.g. reporter). A manual chat has neither, so an
+// arbitrary task_id is refused. Both values are server-owned run context and
+// never come from model arguments.
+func delegateTaskAllowed(ctx context.Context, taskID string) bool {
+	ri := agent.RunInfoFrom(ctx)
+	if ri.AgentKey == "auto" {
+		return true
+	}
+	target, err := strconv.ParseInt(strings.TrimSpace(taskID), 10, 64)
+	if err != nil || target <= 0 {
+		return false
+	}
+	if ri.TaskID > 0 && ri.TaskID == target {
+		return true
+	}
+	for _, id := range agent.SourceTasksFrom(ctx) {
+		if id == target {
+			return true
+		}
+	}
+	return false
 }
 
 // buildDomainReg extends buildDomainReg(as) with task_id-delegating wrappers

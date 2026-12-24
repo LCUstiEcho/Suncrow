@@ -1,15 +1,18 @@
 # Suncrow Agent 能力矩阵与 Finding 等级评估
 
-> 核对基线：`main` @ `304100fc`（2026-12-23）。FindingCase 全局 issue 模型、规则建议、issue 导出、
+> 核对基线：`main` @ `8bc24c50`（2026-12-24）。FindingCase 全局 issue 模型、规则建议、issue 导出、
 > composite/reconcile、批处理与 issue 资产树等已在 `72db6785`–`b98f4590` 提交；此后 `49e9911d` 新增
 > 4 个只读评审 Skill（`browser-extension-review`、`electron-security-review`、`grpc-security-review`、
 > `message-broker-review`），`2a5d9a84`/`b8bbb1dc` 为导出拆分与 CI 格式/lint 修复，`304100fc` 把
 > `db/finding_case_archive.go` 的 `suggestionInputDigestTx` 调用恢复成旧签名（main 的
 > `finding_case_suggestions.go` 还没有新签名）；本轮工作区改动同时带上新签名与该调用点，二者一致。
-> 本轮已把 §5.9、§5.28、§5.30、§5.31（文案部分）、§6.2、§6.3 落到工作区代码并补测试，相关行号按
-> 基线 + 本轮改动复核；未标注“已修复/已落地”的条目仍是待办。
-> 工作区同时存在其它会话未提交的改动（含 `docs/README*.md`、`docs/tool-inventory.zh-CN.md` 等），
-> 不属于本轮；后续提交可能使行号整体偏移。
+> 首轮已把 §5.9、§5.28、§5.30、§5.31（文案部分）、§6.2、§6.3 落到代码并补测试。第二轮（2026-12-24）
+> 又落地三项：§5.10（手工会话拒绝 workflow-only/任务角色 + 聊天页选择器排除 `reporter`/`retester`）、
+> §5.13（`delegateToTask` 按 `RunInfo.AgentKey`/`TaskID`/`SourceTasks` 收窄跨任务读取，`auto` 保留全局）、
+> §5.20（`mcp_status` 按调用 Agent 可见性过滤 + 连接错误脱敏/截断）。第二轮的关键机制是
+> `agent.RunInfo.AgentKey`（server-owned，由 `Chat`/`MainAgent`/`Planner`/`Worker` 运行构造器写入），
+> 见 §5.10、§5.13、§5.20 与 §7 第 7/15/20 项；未标注“已修复/已落地”的条目仍是待办。
+> 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
 > `server/assembly.go`、`server/orchestration.go`、`server/finding_retests.go`、`agent/sandbox.go`、
@@ -644,6 +647,13 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     选择器排除、在 `POST /api/conversations` 用 chat-capable 白名单拒绝非对话角色（含 `goals`/`planner`/
     `mainagent`/`worker`）创建手工会话，并提示从对应工作流入。若希望 `reporter` 自动运转，还应确认其
     触发器行存在且 enabled。
+    - 【已修复】服务端 `server/conversations.go` 的 `pgCreateConversation` 在落库前调用 `chatSelectableAgent`：
+      内置 Agent 只有 `role='assistant'`（`auto`、`pentest`）可建手工会话，`goals`/`planner`/`mainagent`/
+      `worker` 以及 `reporter`/`retester` 一律 400 并说明其工作流入口；用户自建 Agent 仍可建会话。聊天页
+      `chat/page.tsx` 的 `chatAgents` 选择器同步排除 `reporter`/`retester`（Agents 管理页仍可编辑二者）。
+      测试：`server/agent_chat_guard_test.go`（六类角色 400、`auto` 与自建 Agent 200）。
+      仍待做：用 `chat_selectable` 一类的数据字段替代代码里的 key 判断，让运维能为自建“仅触发器/仅工作流”
+      Agent 显式设成不可手聊（本项暂未改表结构）。
 11. **`pentest` 的默认 prompt 按任务型 solo 流程编写，但 chat 工具面撑不起它。**
     `pentest` 是内置对话 Agent（`builtin=true`、`role=assistant`，聊天页可选，`db/db.go:341`），prompt
     来自 `pentestDefaultTmpl`（`agent/promptcatalog.go:40`）。该 prompt 明确要求使用
@@ -693,6 +703,16 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     4. 增加“reporter 可读来源任务、拒绝邻近任务；Auto 仍可显式全局读；手工会话拒绝”的合同测试。
     此项与 §5.8 的 finding traffic 校验互补：即使补齐了 traffic 归属，若这 6 个任务读取工具不收紧，
     reporter 仍能跨任务取得 finding 与执行证据。
+    - 【已修复】`agent.RunInfo` 新增 server-owned 的 `AgentKey`（由 `Chat`/`MainAgent`/`Planner`/`Worker`
+      运行构造器写入，模型不可设置）；`server/orchestration.go` 的 `delegateToTask` 在执行前调用
+      `delegateTaskAllowed`：`auto` 保留跨任意任务的平台编排能力，其它调用方只允许 `RunInfo.TaskID`
+      或 `SourceTasks` 内的任务，手工会话（两处都没有）一律拒绝，且拒绝发生在 `s.m.Task(...)` 查找之前，
+      不暴露任务是否存在。该检查覆盖 6 个任务读取工具以及同样走 `delegateToTask` 的 `add_task_hint`、
+      `set_goals`、`set_constraints`（后两者对 Auto 的全局委托语义不变）。测试：
+      `server/orchestration_scope_test.go`（reporter 可读来源任务、越界拒绝、手工会话拒绝、Auto 仍可全局读）；
+      `finding_workflow_test.go`、`orchestrator_tools_test.go` 的既有调用改为显式 auto/reporter 运行上下文。
+    - 仍待做：把“跨任意任务读取”做成可显式授予的自定义全局能力（当前固定只给 `auto`）；worker/planner 若被
+      额外绑定这些工具，目前只能读本任务。
 14. **【已修复】平台配置更新工具把“未提供字段”当成清空或默认值。**
     - `update_custom_tool` 的 schema 把 `description`、`schema`、`agents`、`deferred`、`enabled`
       都描述为可选，缺失时 `enabled` 还默认成 `true`（`server/platform_tools.go:185`、`:198`），但
@@ -804,6 +824,17 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     建议：`mcp_status` 只返回调用 Agent 可见（直接可见或由可见 Skill 门控）的 server，或只绑定给 `auto`；
     错误文本统一脱敏（去掉 URL userinfo/query、截断并标注为不可信数据），不要把原始 `err.Error()` 直接
     返回给模型；同时补一条“worker 看不到未授权 MCP 名称/错误”的测试。
+    - 【已修复】`server/platform_tools.go` 的 `toolMCPStatus` 读取 `agent.RunInfoFrom(ctx).AgentKey`：
+      `auto` 保留平台级全量管理视图；其它 Agent 只列出 `mcpServersVisibleTo` 计算出的 server（直接可见
+      `agent_visibility kind=mcp` 加上其可见 Skill 的 `mcps:` 声明，与 `wireAgentAugment` 的连接授权同一
+      判据，含共享 browser 等）；没有 agent 运行上下文时一律返回空列表。输出不再回显原始错误：
+      `sanitizeMCPConnectError` 去掉 URL 的 userinfo/query/fragment（`token` 等查询参数不再出现）、
+      把 `token/api_key/secret/password/sig/auth/...=value` 形态的键值对替换为 `[redacted]`、压平控制
+      字符并截断到 240 字符；该行标注为 “untrusted remote error text”，工具描述也说明错误文本是不可信
+      第三方数据。测试：`server/mcp_status_visibility_test.go`（worker 只看直接可见 server、隐藏 server 的
+      名称/错误不出现、URL/键值凭据不外泄、`auto` 保留全量且同样脱敏、无 Agent 上下文为空）。
+    - 仍待做：`UpdateMCPHealth` 仍把原始 `err.Error()` 存在 `mcp_servers.last_connect_err`（管理页展示给
+      运维），需要 UI 侧脱敏或在落库前截断时再统一处理。
 21. **【已修复】`ToolResolve` 在工具目录读取失败时 fail-open。**
     `server/assembly.go:318` 的 `SetToolResolve` 在 `pg.ListTools()` 出错时只记录日志，然后
     “passing through with code defaults”：`tools == nil` 才返回空列表，非空列表原样返回（`:322`–`:328`）。
@@ -1206,8 +1237,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    是否本意（§5.12）。暂不二者时隐藏该入口。
 6. **【已落地】P1：补齐 traffic 证据工具的归属校验。** `agentFindingTrafficAccess` 改为复用
    `findingCallerTaskIDs` 并 fail-closed：手工 chat 一律拒绝，所属任务/触发来源可读写，继承只读（§5.8）。
-7. **P1：隔离 reporter 的任务读取范围。** 6 个任务读取工具不能只信参数 `task_id`；触发运行限定为
-   `SourceTasks`，手工会话拒绝，Auto 的跨任务读取改为显式全局能力（§5.13）。
+7. **【已落地】P1：隔离 reporter 的任务读取范围。** `delegateToTask` 按 server-owned 的
+   `RunInfo.AgentKey` / `RunInfo.TaskID` / `SourceTasks` 收窄：`auto` 保留全局编排，其它调用方只能访问
+   自己的任务或触发来源任务，手工会话拒绝（§5.13）。仍待做：可显式授予的自定义全局能力。
 8. **P1：统一 goals 的工具治理路径。** 让 DB 禁用、schema 覆盖和代码固定工具的行为一致。
 9. **P1：统一 Finding ID 语义。** 新工具只接受 standalone ID；旧 `update_finding_report` 改成显式
    `finding_node_id` 并提供兼容期，降低 Agent 因同名 ID 语义不同而写错目标的风险。
@@ -1225,9 +1257,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     改写为沙箱内路径；同时修正 prompt 中的 `/app/skills/...` 路径（§5.19）。
 14. **P2：闭合 Skill/MCP 的创建与授权链路。** 要么明确“创建后仍需人工授权”并在工具结果/prompt 中提示，
     要么提供受持久化审批保护的显式绑定工具；不能让 Auto 创建成功后误以为 Agent 已可用（§5.18）。
-15. **P2：把工作流专用 Agent 从聊天选择器移除。** 给 `reporter`/`retester` 增加 workflow-only 或
-    `chat_selectable=false` 语义，聊天页不列它们，`POST /api/conversations` 也拒绝手工会话并提示正确入口；
-    Agents 管理页继续保留编辑能力（§5.10）。
+15. **【已落地·最小改动】P2：把工作流专用 Agent 从聊天选择器移除。** 聊天页选择器排除 `reporter`/
+    `retester`，`POST /api/conversations` 用 `chatSelectableAgent` 拒绝非对话角色（含 `goals`/`planner`/
+    `mainagent`/`worker`）并提示正确入口；Agents 管理页继续保留编辑能力（§5.10）。仍待做：`chat_selectable`
+    这类数据字段（替代按 key 判断），让运维能自定义“仅工作流”的自建 Agent。
 16. **P2：明确 `web_search` 在 required 下的策略。** 它是 harness 级工具、不受 sandbox egress 管控；
     需由产品决定 required 下是否允许开启，并在设置页/工具页如实标注，不能让运维误以为“required=无任何
     出网”（§4.1、§4.4）。
@@ -1237,9 +1270,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     提供管理入口，要么移除/标明当前仅 retester 检查，避免“页面显示停用但仍在运行”（§5.16）。
 19. **P2：收敛两处一致性小项。** `pentest` 的 `run_seconds=0` 默认要有明确的产品解释（或对齐 1200），
     `outputLanguageRule` 对 custom chat / `retester` / `reporter` 的注入策略要统一（§5.12）。
-20. **P2：收紧 `mcp_status` 的可见面与错误文本。** 只返回调用 Agent 可见的 MCP server，或仅把该工具绑定给
-    `auto`；对 `LastConnectErr` 做脱敏与截断，并当作不可信数据处理，不让 worker/pentest 读到未授权 MCP 的
-    名称、tool 数量与原始连接错误（§5.20）。
+20. **【已落地】P2：收紧 `mcp_status` 的可见面与错误文本。** 按调用 Agent 的可见性过滤（`auto` 全局，
+    其它 Agent 只看直接可见或可见 Skill 门控的 server）；连接错误脱敏 URL/键值凭据、截断并标注为不可信
+    远程文本，worker/pentest 不再看到未授权 MCP 的名称、tool 数量与原始连接错误（§5.20）。仍待做：DB 中
+    `last_connect_err` 原始文本的管理页脱敏。
 21. **【已落地】P2：`ToolResolve` 失败时改为 fail-closed。** `ListTools` 出错时返回空切片（非 nil），
     不再放行非空 base；`server/tools_resolve_failure_test.go` 覆盖非空 base 用例（§5.21）。
 22. **【已落地】P2：修复 coverage 开关被 domain 补注入抵消。** 运行上下文携带 `coverageOn(...)` 结果，

@@ -151,7 +151,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// Orchestration domain tools only (no SDK DefaultTools, no WebFetch).
 	// When the asset coverage feature is off, drop add_task_scope/list_untested_assets (not in the prompt).
 	base := tsx.DropCoverageTools(tsx.MainAgentTools())
-	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), TaskMode: tsx.TaskMode()})
+	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), TaskMode: tsx.TaskMode(), AgentKey: "mainagent"})
 	ctx = WithCoverageEnabled(ctx, coverageEnabled)
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
 	defer cleanup()

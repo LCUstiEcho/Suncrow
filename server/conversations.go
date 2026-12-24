@@ -106,6 +106,10 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "agent not found")
 		return
 	}
+	if !chatSelectableAgent(a) {
+		writeErr(w, 400, fmt.Sprintf("%s is a workflow-only agent, not a chat assistant: it is started by its trigger or the finding retest panel", a.Key))
+		return
+	}
 	if req.LLMProfileID != nil {
 		if _, ok := s.loadProfileConfig(*req.LLMProfileID); !ok {
 			writeErr(w, 400, "The specified LLM profile does not exist or is not usable (no API key for the key-requiring formats)")
@@ -136,6 +140,28 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+// chatSelectableAgent reports whether a conversation can be started by hand
+// with this agent. Built-in assistants (auto, pentest) are conversational; the
+// task roles (goals/planner/mainagent/worker) run only inside a task. reporter
+// (started by the report_finding trigger) and retester (started from the finding
+// retest panel) are workflow-only agents: they stay editable in the Agents page
+// but must not be offered as chat assistants. The chat page selector mirrors
+// this rule; this guard is the authority (the API cannot be bypassed by a
+// hand-built request).
+func chatSelectableAgent(a *db.Agent) bool {
+	if a == nil {
+		return false
+	}
+	if a.Builtin {
+		return a.Role == "assistant"
+	}
+	switch a.Key {
+	case "reporter", db.FindingRetestAgentKey:
+		return false
+	}
+	return true
 }
 
 func (s *Server) pgUpdateConversation(w http.ResponseWriter, r *http.Request) {

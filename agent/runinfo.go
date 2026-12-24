@@ -22,6 +22,12 @@ type RunInfo struct {
 	IntentID      int64  // worker's intent node; 0 for planner/mainagent/chat
 	SessionID     string // chat conversation id; empty for task runs
 	TaskMode      string // task execution mode; "" = unspecified, "triage" = finding triage only
+	// AgentKey is the agents.key this run executes as ("worker", "planner",
+	// "mainagent", "auto", "reporter", …). Server-owned: set by the run
+	// constructors below, never by model input. Tools whose answer or reach
+	// depends on who is calling (mcp_status visibility, cross-task delegation)
+	// read it through RunInfoFrom.
+	AgentKey string
 }
 
 // explorationID reads a store's exploration id, tolerating a nil store (planner and

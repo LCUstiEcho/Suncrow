@@ -82,7 +82,7 @@ func (m *MainAgent) RunTriage(ctx context.Context, taskID int64, as *db.AssetSto
 	tsx.SetTaskMode(db.TaskModeTriage)
 	tsx.SetCoverageEnabled(false)
 	base := tsx.TriageTools()
-	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), TaskMode: db.TaskModeTriage})
+	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), TaskMode: db.TaskModeTriage, AgentKey: "mainagent"})
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
 	defer cleanup()
 	mainDir := ensureRunDir(m.workDir, taskID, 0)

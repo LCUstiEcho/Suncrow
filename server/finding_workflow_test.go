@@ -40,7 +40,7 @@ func workflowTool(t *testing.T, tools []actool.CoreTool, name string) actool.Cor
 func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	s, initial, request := trafficEvidenceServer(t)
 	pg := s.m.pg
-	ctx := context.Background()
+	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{AgentKey: "auto"})
 	if _, err := pg.Exec(`DELETE FROM settings WHERE key=$1`, settingAgentTrafficBinding); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	// The reporter is a triggered chat run: its task attribution is the
 	// server-owned source task, not the model's arguments.
 	runCtx := agent.WithSourceTasks(ctx, []int64{*finding.TaskID})
-	detail := workflowCall(t, ctx, workflowTool(t, tools, "get_task_node_detail"), map[string]any{"task_id": fmt.Sprint(*finding.TaskID), "id": f.NodeID}, false)
+	detail := workflowCall(t, runCtx, workflowTool(t, tools, "get_task_node_detail"), map[string]any{"task_id": fmt.Sprint(*finding.TaskID), "id": f.NodeID}, false)
 	if !strings.Contains(detail, `"finding_id"`) || !strings.Contains(detail, `"finding_node_id"`) {
 		t.Fatal("reporter lacks explicit ID mapping")
 	}
