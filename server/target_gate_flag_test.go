@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/norma/llm"
 	"github.com/LCUstiEcho/suncrow/agent"
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/egress"
 	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
@@ -43,6 +44,13 @@ func newGateServerWithProxy(t *testing.T, proxyAddr string) *gateServer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
+	// These tests assert exact dial sequences. NewManager loads the noise
+	// profile from the shared test DB; when it is not "off" the egress governor
+	// caches repeat GET responses and short-circuits the dials under test.
+	// Force it off for the duration of the test and restore it afterwards.
+	prevNoise := egress.CurrentProfile()
+	egress.SetProfile(egress.Profile{Name: "off"})
+	t.Cleanup(func() { egress.SetProfile(prevNoise) })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())

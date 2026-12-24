@@ -263,6 +263,9 @@ func TestAccessP1EndpointsFailClosed(t *testing.T) {
 }
 
 func TestC2TestAllowedWhileC2DisabledSyncBlocked(t *testing.T) {
+	// The assertion below is for an unconfigured C2 adapter (503). A developer
+	// .env may set SUNCROW_C2_ADAPTER_SOCKET; clear it so the test is hermetic.
+	t.Setenv("SUNCROW_C2_ADAPTER_SOCKET", "")
 	h := newScanAPIHarness(t)
 	before, err := h.s.m.pg.AccessPlaneConfig()
 	if err != nil {
