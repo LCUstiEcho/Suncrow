@@ -11,7 +11,7 @@ import test from "node:test";
 const reduce = (actions, state = createInitialFindingsPageState()) => actions.reduce(findingsPageReducer, state);
 
 test("issues view is registered alongside the legacy views", () => {
-  assert.deepEqual(FINDING_VIEWS, ["issues", "flat", "grouped", "asset"]);
+  assert.deepEqual(FINDING_VIEWS, ["flat", "issues", "grouped", "asset"]);
   const s = reduce([{ type: "viewChanged", view: "issues" }]);
   assert.equal(s.view, "issues");
 });

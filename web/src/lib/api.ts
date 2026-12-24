@@ -2238,6 +2238,10 @@ export const api = {
       severity?: string;
       group_kind?: string;
       report_state?: string;
+      status?: string;
+      verification_status?: string;
+      vulnclass?: string;
+      task_id?: string;
       q?: string;
       sort?: string;
       limit?: number;
@@ -2250,6 +2254,10 @@ export const api = {
     if (params.severity) qs.set("severity", params.severity);
     if (params.group_kind) qs.set("group_kind", params.group_kind);
     if (params.report_state) qs.set("report_state", params.report_state);
+    if (params.status) qs.set("status", params.status);
+    if (params.verification_status) qs.set("verification_status", params.verification_status);
+    if (params.vulnclass) qs.set("vulnclass", params.vulnclass);
+    if (params.task_id) qs.set("task_id", params.task_id);
     if (params.q) qs.set("q", params.q);
     if (params.sort) qs.set("sort", params.sort);
     qs.set("limit", String(params.limit ?? 20));
@@ -2257,13 +2265,27 @@ export const api = {
     return get<FindingCaseGlobalList>(`/exploration/finding-cases?${qs.toString()}`);
   },
   findingCaseGlobalStats: (
-    params: { company?: string; severity?: string; group_kind?: string; report_state?: string; q?: string } = {},
+    params: {
+      company?: string;
+      severity?: string;
+      group_kind?: string;
+      report_state?: string;
+      status?: string;
+      verification_status?: string;
+      vulnclass?: string;
+      task_id?: string;
+      q?: string;
+    } = {},
   ) => {
     const qs = new URLSearchParams();
     if (params.company) qs.set("company", params.company);
     if (params.severity) qs.set("severity", params.severity);
     if (params.group_kind) qs.set("group_kind", params.group_kind);
     if (params.report_state) qs.set("report_state", params.report_state);
+    if (params.status) qs.set("status", params.status);
+    if (params.verification_status) qs.set("verification_status", params.verification_status);
+    if (params.vulnclass) qs.set("vulnclass", params.vulnclass);
+    if (params.task_id) qs.set("task_id", params.task_id);
     if (params.q) qs.set("q", params.q);
     const query = qs.toString();
     return get<FindingCaseGlobalStats>(`/exploration/finding-cases/stats${query ? `?${query}` : ""}`);

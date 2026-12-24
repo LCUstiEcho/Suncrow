@@ -6833,5 +6833,8 @@
   "Standard report": "标准报告",
   "Executive summary": "执行摘要",
   "Remediation plan": "修复计划",
-  "No diff": "无差异"
+  "No diff": "无差异",
+  "Show less": "收起",
+  "Edit severity": "修改等级",
+  "Confirm severity": "确认等级"
 }

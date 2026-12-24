@@ -11,7 +11,6 @@ import { toast } from "sonner";
 import { BackLink } from "@/components/back-link";
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
-import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +28,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -44,6 +44,7 @@ import {
   type ReportTemplateKey,
 } from "@/lib/report-tools";
 import type { FindingAssetNode, FindingAssetTree, FindingCase, FindingCaseReportVersion, Severity } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 import { groupKindLabel, relationKindLabel, reportStatusLabel } from "../_components/issue-labels";
 import { IssueMergeDialog } from "../_components/issue-merge-dialog";
@@ -150,6 +151,7 @@ function IssueDetailInner() {
   const [assetTreeLoading, setAssetTreeLoading] = React.useState(false);
   const [versionDiff, setVersionDiff] = React.useState<{ version: number; lines: ReportDiffLine[] } | null>(null);
   const [templateKey, setTemplateKey] = React.useState<ReportTemplateKey>("standard");
+  const [summaryExpandedId, setSummaryExpandedId] = React.useState<number | null>(null);
   const diffRows = React.useMemo(
     () =>
       (versionDiff?.lines ?? []).map((line, index) => ({
@@ -251,6 +253,10 @@ function IssueDetailInner() {
 
   const members = data.members ?? [];
   const relations = data.relations ?? [];
+  const titleText = data.title || t("Issue #{id}", { id: data.id });
+  const summaryText = data.summary || data.relation_summary || "";
+  const summaryLong = summaryText.length > 180 || summaryText.split("\n").length > 3;
+  const summaryExpanded = summaryExpandedId === data.id;
   const reportText =
     translateZh && data.report_version > 0
       ? translated && translated.version === data.report_version
@@ -454,22 +460,31 @@ function IssueDetailInner() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 md:gap-6">
-      <BackLink fallback="/function/findings?view=issues" label={t("Back to issues")} />
-      <PageHeader
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            {data.title || t("Issue #{id}", { id: data.id })}
-            {data.severity ? <StatusBadge domain="severity" value={data.severity} dot /> : null}
-            <Badge variant="secondary">{groupKindLabel(data.group_kind)}</Badge>
-            {data.state === "dissolved" && <Badge variant="outline">{t("Dissolved")}</Badge>}
-          </span>
-        }
-        description={data.summary || data.relation_summary || t("Issue #{id}", { id: data.id })}
-        actions={
-          <>
+    <div className="flex h-full min-h-0 flex-col">
+      <Tabs value={tab} onValueChange={(v) => setTab(v)} className="flex min-h-0 flex-1 flex-col gap-4">
+        <header className="flex flex-col gap-3 rounded-lg border bg-card p-3 shadow-sm lg:p-4">
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+              <BackLink compact fallback="/function/findings?view=issues" label={t("Back to issues")} />
+              <Separator
+                orientation="vertical"
+                className="mx-0.5 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+              />
+              <h1
+                className="min-w-0 max-w-[42rem] truncate font-semibold text-base tracking-tight lg:text-lg"
+                title={titleText}
+              >
+                {titleText}
+              </h1>
+              {data.severity ? <StatusBadge domain="severity" value={data.severity} dot /> : null}
+              <Badge variant="secondary">{groupKindLabel(data.group_kind)}</Badge>
+              <Badge variant="outline" className="font-mono text-muted-foreground text-xs tabular-nums">
+                #{data.id}
+              </Badge>
+              {data.state === "dissolved" && <Badge variant="outline">{t("Dissolved")}</Badge>}
+            </div>
             {data.state === "active" && (
-              <>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={() => setMergeOpen(true)} disabled={busy !== ""}>
                   {t("Add findings")}
                 </Button>
@@ -485,24 +500,73 @@ function IssueDetailInner() {
                 <Button size="sm" variant="outline" onClick={() => setDissolveOpen(true)} disabled={busy !== ""}>
                   <Trash2Icon /> {t("Dissolve issue")}
                 </Button>
-              </>
+              </div>
             )}
-          </>
-        }
-      />
+          </div>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v)} className="flex min-h-0 flex-1 flex-col">
-        <TabsList>
-          <TabsTrigger value="report">{t("Summary report")}</TabsTrigger>
-          <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
-          <TabsTrigger value="members">
-            {t("Members")} ({members.length})
-          </TabsTrigger>
-          <TabsTrigger value="relations">
-            {t("Relations")} ({relations.length})
-          </TabsTrigger>
-          <TabsTrigger value="events">{t("Events")}</TabsTrigger>
-        </TabsList>
+          {summaryText ? (
+            <div className="flex flex-col gap-1">
+              <p
+                className={cn(
+                  "whitespace-pre-wrap break-words text-muted-foreground text-sm leading-relaxed",
+                  summaryLong && !summaryExpanded && "line-clamp-3",
+                )}
+              >
+                {summaryText}
+              </p>
+              {summaryLong && (
+                <button
+                  type="button"
+                  className="self-start font-medium text-primary text-xs hover:underline"
+                  onClick={() => setSummaryExpandedId((cur) => (cur === data.id ? null : data.id))}
+                >
+                  {summaryExpanded ? t("Show less") : t("Show more")}
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-xs">
+            <span className="inline-flex items-center gap-1">
+              {t("Members")}
+              <span className="font-medium text-foreground tabular-nums">{data.member_count ?? members.length}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              {t("Effective members")}
+              <span className="font-medium text-foreground tabular-nums">
+                {data.effective_member_count ?? members.length}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              {t("Assets")}
+              <span className="font-medium text-foreground tabular-nums">{data.asset_count ?? 0}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              {t("Tasks")}
+              <span className="font-medium text-foreground tabular-nums">{data.task_count ?? 0}</span>
+            </span>
+            {data.last_seen_at ? (
+              <span className="inline-flex items-center gap-1">
+                {t("Last seen")}
+                <span className="font-medium text-foreground tabular-nums">{fmtTime(data.last_seen_at)}</span>
+              </span>
+            ) : null}
+          </div>
+
+          <div className="no-scrollbar min-w-0 overflow-x-auto border-t pt-2">
+            <TabsList>
+              <TabsTrigger value="report">{t("Summary report")}</TabsTrigger>
+              <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
+              <TabsTrigger value="members">
+                {t("Members")} ({members.length})
+              </TabsTrigger>
+              <TabsTrigger value="relations">
+                {t("Relations")} ({relations.length})
+              </TabsTrigger>
+              <TabsTrigger value="events">{t("Events")}</TabsTrigger>
+            </TabsList>
+          </div>
+        </header>
 
         <TabsContent value="report" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
           <Card className="gap-0">

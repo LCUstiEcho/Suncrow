@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -11,15 +12,19 @@ import (
 // issues; the observation counts in the stats endpoint use the same clauses so
 // the cards and the list can be reconciled.
 type FindingCaseListFilter struct {
-	State       string
-	CompanyID   int64
-	Severity    string
-	GroupKind   string
-	ReportState string
-	Query       string
-	Sort        string
-	Limit       int
-	Offset      int
+	State              string
+	CompanyID          int64
+	Severity           string
+	GroupKind          string
+	ReportState        string
+	Status             string
+	VerificationStatus string
+	VulnClass          string
+	TaskID             string
+	Query              string
+	Sort               string
+	Limit              int
+	Offset             int
 }
 
 func (f *FindingCaseListFilter) normalize() {
@@ -27,6 +32,10 @@ func (f *FindingCaseListFilter) normalize() {
 	f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
 	f.GroupKind = strings.ToLower(strings.TrimSpace(f.GroupKind))
 	f.ReportState = strings.ToLower(strings.TrimSpace(f.ReportState))
+	f.Status = strings.ToLower(strings.TrimSpace(f.Status))
+	f.VerificationStatus = strings.ToLower(strings.TrimSpace(f.VerificationStatus))
+	f.VulnClass = strings.TrimSpace(f.VulnClass)
+	f.TaskID = strings.TrimSpace(f.TaskID)
 	f.Query = strings.TrimSpace(f.Query)
 	f.Sort = strings.ToLower(strings.TrimSpace(f.Sort))
 	if f.Limit <= 0 {
@@ -38,6 +47,34 @@ func (f *FindingCaseListFilter) normalize() {
 	if f.Offset < 0 {
 		f.Offset = 0
 	}
+}
+
+// memberFindingClauses translates the finding-level filters (the ones the
+// all-findings table offers) into predicates on a findings row. Issues match
+// when at least one member finding satisfies them. Placeholders start after
+// offset positional arguments.
+func (f FindingCaseListFilter) memberFindingClauses(alias string, offset int) ([]string, []any) {
+	var clauses []string
+	var args []any
+	add := func(column, value string) {
+		if value == "" {
+			return
+		}
+		args = append(args, value)
+		clauses = append(clauses, fmt.Sprintf("%s.%s=$%d", alias, column, offset+len(args)))
+	}
+	add("status", f.Status)
+	add("verification_status", f.VerificationStatus)
+	add("vulnclass", f.VulnClass)
+	if f.TaskID == FindingUnassignedTask {
+		clauses = append(clauses, fmt.Sprintf("(%s.task_id IS NULL OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=%s.task_id))", alias, alias))
+	} else if f.TaskID != "" {
+		if tid, err := strconv.ParseInt(f.TaskID, 10, 64); err == nil && tid > 0 {
+			args = append(args, tid)
+			clauses = append(clauses, fmt.Sprintf("%s.task_id=$%d", alias, offset+len(args)))
+		}
+	}
+	return clauses, args
 }
 
 func (f FindingCaseListFilter) caseWhere(activeOnly bool) (string, []any) {
@@ -79,6 +116,11 @@ func (f FindingCaseListFilter) caseWhere(activeOnly bool) (string, []any) {
 		clauses = append(clauses, fmt.Sprintf(`(c.title ILIKE $%d OR c.summary ILIKE $%d OR COALESCE(c.root_cause,'') ILIKE $%d
 OR EXISTS (SELECT 1 FROM finding_case_members qm JOIN findings qf ON qf.id=qm.finding_id
            WHERE qm.case_id=c.id AND (COALESCE(qf.name,'') ILIKE $%d OR COALESCE(qf.vulnclass,'') ILIKE $%d)))`, n, n, n, n, n))
+	}
+	if memberClauses, memberArgs := f.memberFindingClauses("mf", len(args)); len(memberClauses) > 0 {
+		args = append(args, memberArgs...)
+		clauses = append(clauses, fmt.Sprintf(`EXISTS (SELECT 1 FROM finding_case_members mm JOIN findings mf ON mf.id=mm.finding_id
+WHERE mm.case_id=c.id AND %s)`, strings.Join(memberClauses, " AND ")))
 	}
 	if len(clauses) == 0 {
 		return "", nil
@@ -353,6 +395,10 @@ JOIN asset_refs ar ON ar.id=fr.asset_ref_id
 JOIN asset_owner_scopes os ON os.id=ar.owner_scope_id
 WHERE fr.finding_id=f.id AND os.kind='company' AND os.company_id=$%d)`, len(args)))
 	}
+	if memberClauses, memberArgs := filter.memberFindingClauses("f", len(args)); len(memberClauses) > 0 {
+		args = append(args, memberArgs...)
+		clauses = append(clauses, memberClauses...)
+	}
 	query := `SELECT m.case_id, COUNT(*) FROM finding_case_members m JOIN findings f ON f.id=m.finding_id
 WHERE m.case_id = ANY($1::bigint[])`
 	if len(clauses) > 0 {
@@ -414,6 +460,10 @@ WHERE fr.finding_id=f.id AND os.kind='company' AND os.company_id=$%d)`, len(stan
 		standaloneArgs = append(standaloneArgs, "%"+filter.Query+"%")
 		n := len(standaloneArgs)
 		standaloneWhere = append(standaloneWhere, fmt.Sprintf(`(COALESCE(f.name,'') ILIKE $%d OR COALESCE(f.vulnclass,'') ILIKE $%d OR COALESCE(f.summary,'') ILIKE $%d)`, n, n, n))
+	}
+	if memberClauses, memberArgs := filter.memberFindingClauses("f", len(standaloneArgs)); len(memberClauses) > 0 {
+		standaloneArgs = append(standaloneArgs, memberArgs...)
+		standaloneWhere = append(standaloneWhere, memberClauses...)
 	}
 	standaloneClause := " WHERE " + strings.Join(standaloneWhere, " AND ")
 	if err := d.QueryRow(`SELECT COUNT(*) FROM findings f`+standaloneClause, standaloneArgs...).Scan(&st.StandaloneIssueCount); err != nil {

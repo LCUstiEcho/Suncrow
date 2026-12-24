@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -30,10 +31,20 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
-import type { FindingCase, FindingCaseGlobalStats, FindingCaseSuggestion, Severity } from "@/lib/types";
+import { statusMeta } from "@/lib/status";
+import type {
+  FindingCase,
+  FindingCaseGlobalStats,
+  FindingCaseSuggestion,
+  FindingStatus,
+  FindingTaskOption,
+  Severity,
+  VerificationStatus,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
+import { FINDING_STATUSES, UNASSIGNED_TASK, VERIFICATION_META, VERIFICATION_STATUSES } from "./findings-table";
 import { groupKindLabel, relationKindLabel, reportStatusLabel } from "./issue-labels";
 import { IssueMergeDialog } from "./issue-merge-dialog";
 
@@ -65,6 +76,12 @@ export function IssuesView({ company }: { company?: string }) {
   const [groupKind, setGroupKind] = React.useState<"all" | (typeof ISSUE_GROUP_KINDS)[number]>("all");
   const [reportState, setReportState] = React.useState<"all" | (typeof ISSUE_REPORT_STATES)[number]>("all");
   const [sort, setSort] = React.useState<(typeof ISSUE_SORTS)[number]>("recent");
+  const [findingStatus, setFindingStatus] = React.useState<"all" | FindingStatus>("all");
+  const [verificationStatus, setVerificationStatus] = React.useState<"all" | VerificationStatus>("all");
+  const [vulnclass, setVulnclass] = React.useState("all");
+  const [task, setTask] = React.useState("all");
+  const [vulnclasses, setVulnclasses] = React.useState<string[]>([]);
+  const [taskOptions, setTaskOptions] = React.useState<FindingTaskOption[]>([]);
   const [searchInput, setSearchInput] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [page, setPage] = React.useState(1);
@@ -94,6 +111,12 @@ export function IssuesView({ company }: { company?: string }) {
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportFormat, setExportFormat] = React.useState<"json" | "md-single" | "md-zip">("json");
   const [exporting, setExporting] = React.useState(false);
+  const [severityEdit, setSeverityEdit] = React.useState<{
+    issue: FindingCase;
+    severity: Severity;
+    rationale: string;
+  } | null>(null);
+  const [severitySaving, setSeveritySaving] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -101,6 +124,21 @@ export function IssuesView({ company }: { company?: string }) {
       .then((s) => setRuleAutoAccept(Boolean(s.auto_accept)))
       .catch(() => undefined);
   }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    api
+      .findingStats(company ? { company } : {})
+      .then((s) => {
+        if (cancelled) return;
+        setVulnclasses(s.vulnclasses ?? []);
+        setTaskOptions(s.tasks ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [company]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: opening another issue resets member pagination.
   React.useEffect(() => {
@@ -111,7 +149,21 @@ export function IssuesView({ company }: { company?: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: filters and pagination reset the batch selection.
   React.useEffect(() => {
     setSelectedIds([]);
-  }, [state, severity, groupKind, reportState, sort, query, company, page, pageSize]);
+  }, [
+    state,
+    severity,
+    groupKind,
+    reportState,
+    findingStatus,
+    verificationStatus,
+    vulnclass,
+    task,
+    sort,
+    query,
+    company,
+    page,
+    pageSize,
+  ]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchInput.trim()), 300);
@@ -127,12 +179,20 @@ export function IssuesView({ company }: { company?: string }) {
       severity?: string;
       group_kind?: string;
       report_state?: string;
+      status?: string;
+      verification_status?: string;
+      vulnclass?: string;
+      task_id?: string;
       q?: string;
     } = {};
     if (company) base.company = company;
     if (severity !== "all") base.severity = severity;
     if (groupKind !== "all") base.group_kind = groupKind;
     if (reportState !== "all") base.report_state = reportState;
+    if (findingStatus !== "all") base.status = findingStatus;
+    if (verificationStatus !== "all") base.verification_status = verificationStatus;
+    if (vulnclass !== "all") base.vulnclass = vulnclass;
+    if (task !== "all") base.task_id = task;
     if (query) base.q = query;
     const params: typeof base & { state?: string; sort: string; limit: number; offset: number } = {
       ...base,
@@ -167,7 +227,22 @@ export function IssuesView({ company }: { company?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [state, severity, groupKind, reportState, sort, query, company, page, pageSize, reloadKey]);
+  }, [
+    state,
+    severity,
+    groupKind,
+    reportState,
+    findingStatus,
+    verificationStatus,
+    vulnclass,
+    task,
+    sort,
+    query,
+    company,
+    page,
+    pageSize,
+    reloadKey,
+  ]);
 
   const toggleExpand = (id: number) => {
     if (expanded === id) {
@@ -193,6 +268,10 @@ export function IssuesView({ company }: { company?: string }) {
     if (severity !== "all") qs.set("severity", severity);
     if (groupKind !== "all") qs.set("group_kind", groupKind);
     if (reportState !== "all") qs.set("report_state", reportState);
+    if (findingStatus !== "all") qs.set("status", findingStatus);
+    if (verificationStatus !== "all") qs.set("verification_status", verificationStatus);
+    if (vulnclass !== "all") qs.set("vulnclass", vulnclass);
+    if (task !== "all") qs.set("task_id", task);
     if (query) qs.set("q", query);
     qs.set("sort", sort);
     return qs.toString();
@@ -297,6 +376,56 @@ export function IssuesView({ company }: { company?: string }) {
     }
   };
 
+  const openSeverityDialog = (issue: FindingCase) => {
+    setSeverityEdit({
+      issue,
+      severity: issue.severity || "low",
+      rationale: "",
+    });
+  };
+
+  const replaceIssue = (updated: FindingCase) => {
+    setItems((prev) => prev.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)));
+    setDetails((prev) => (prev[updated.id] ? { ...prev, [updated.id]: { ...prev[updated.id], ...updated } } : prev));
+  };
+
+  const confirmIssueSeverity = async () => {
+    if (!severityEdit) return;
+    const rationale = severityEdit.rationale.trim();
+    if (!rationale) return;
+    setSeveritySaving(true);
+    try {
+      const updated = await api.confirmFindingCaseSeverity(String(severityEdit.issue.id), {
+        severity: severityEdit.severity,
+        rationale,
+      });
+      replaceIssue(updated);
+      setSeverityEdit(null);
+      toast.success(t("Severity confirmed"));
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSeveritySaving(false);
+    }
+  };
+
+  const revokeIssueSeverity = async () => {
+    if (!severityEdit) return;
+    setSeveritySaving(true);
+    try {
+      const updated = await api.resetFindingCaseSeverity(String(severityEdit.issue.id));
+      replaceIssue(updated);
+      setSeverityEdit(null);
+      toast.success(t("Severity confirmation revoked"));
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSeveritySaving(false);
+    }
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
       {stats && (
@@ -395,6 +524,87 @@ export function IssuesView({ company }: { company?: string }) {
                 {r === "dirty" ? t("Outdated") : r === "pending" ? t("Generating") : reportStatusLabel(r)}
               </SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={findingStatus}
+          onValueChange={(v) => {
+            setFindingStatus(v as "all" | FindingStatus);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label={t("Status")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All statuses")}</SelectItem>
+            {FINDING_STATUSES.map((st) => (
+              <SelectItem key={st} value={st}>
+                {statusMeta("finding", st).label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={verificationStatus}
+          onValueChange={(v) => {
+            setVerificationStatus(v as "all" | VerificationStatus);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-44" aria-label={t("Verification")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All verification states")}</SelectItem>
+            {VERIFICATION_STATUSES.map((st) => (
+              <SelectItem key={st} value={st}>
+                {VERIFICATION_META[st].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={vulnclass}
+          onValueChange={(v) => {
+            setVulnclass(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-40" aria-label={t("Vulnerability type")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All types")}</SelectItem>
+            {vulnclasses.map((vc) => (
+              <SelectItem key={vc} value={vc}>
+                {vc}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={task}
+          onValueChange={(v) => {
+            setTask(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="sm" className="w-48" aria-label={t("Task")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("All tasks")}</SelectItem>
+            <SelectItem value={UNASSIGNED_TASK}>{t("Unlinked / task deleted")}</SelectItem>
+            {taskOptions.map((option) => {
+              const id = String(option.id);
+              const label = option.name || option.description || t("Task #{id} (deleted)", { id });
+              return (
+                <SelectItem key={id} value={id}>
+                  {label}
+                </SelectItem>
+              );
+            })}
           </SelectContent>
         </Select>
         <Select
@@ -584,6 +794,16 @@ export function IssuesView({ company }: { company?: string }) {
                       />
                       <button
                         type="button"
+                        className="shrink-0 rounded-md transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:opacity-100"
+                        onClick={() => openSeverityDialog(c)}
+                        disabled={c.state !== "active"}
+                        aria-label={t("Edit severity")}
+                        title={c.state === "active" ? t("Edit severity") : undefined}
+                      >
+                        {severityBadge(c.severity)}
+                      </button>
+                      <button
+                        type="button"
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         aria-expanded={open}
                         aria-label={t("Toggle issue members")}
@@ -595,15 +815,22 @@ export function IssuesView({ company }: { company?: string }) {
                             open && "rotate-90",
                           )}
                         />
-                        {severityBadge(c.severity)}
                         <div className="flex min-w-0 flex-col gap-0.5">
-                          <Link
-                            href={`/function/findings/issue?id=${c.id}`}
-                            className="truncate font-medium text-sm hover:underline"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {c.title || t("Issue #{id}", { id: c.id })}
-                          </Link>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Link
+                              href={`/function/findings/issue?id=${c.id}`}
+                              className="truncate font-medium text-sm hover:underline"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {c.title || t("Issue #{id}", { id: c.id })}
+                            </Link>
+                            <Badge
+                              variant="outline"
+                              className="shrink-0 px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums"
+                            >
+                              #{c.id}
+                            </Badge>
+                          </span>
                           <span className="truncate text-muted-foreground text-xs">
                             {c.relation_summary || c.root_cause || c.summary || t("Issue #{id}", { id: c.id })}
                           </span>
@@ -786,6 +1013,83 @@ export function IssuesView({ company }: { company?: string }) {
             <Button onClick={() => void submitIssueExport()} disabled={exporting}>
               {exporting ? <Spinner /> : null}
               {t("Export")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={severityEdit !== null}
+        onOpenChange={(open) => {
+          if (!open && !severitySaving) setSeverityEdit(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("Edit severity")}</DialogTitle>
+            <DialogDescription>
+              #{severityEdit?.issue.id}{" "}
+              {severityEdit?.issue.title || t("Issue #{id}", { id: severityEdit?.issue.id ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          {severityEdit && (
+            <FieldGroup>
+              <Field>
+                <FieldLabel>{t("Severity")}</FieldLabel>
+                <Select
+                  value={severityEdit.severity}
+                  onValueChange={(v) => setSeverityEdit((cur) => (cur ? { ...cur, severity: v as Severity } : cur))}
+                >
+                  <SelectTrigger size="sm" className="w-40" aria-label={t("Severity")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ISSUE_SEVERITIES.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {statusMeta("severity", s).label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="issue-severity-rationale">{t("Rationale (required)")}</FieldLabel>
+                <Textarea
+                  id="issue-severity-rationale"
+                  value={severityEdit.rationale}
+                  onChange={(e) => setSeverityEdit((cur) => (cur ? { ...cur, rationale: e.target.value } : cur))}
+                  rows={3}
+                  placeholder={t("Explain why the combined severity is higher than any single finding")}
+                />
+              </Field>
+              {severityEdit.issue.severity_mode === "combined_confirmed" && severityEdit.issue.severity_rationale && (
+                <p className="text-muted-foreground text-xs">
+                  {t("Confirmed by {name}", { name: severityEdit.issue.severity_confirmed_by || "-" })} ·{" "}
+                  {severityEdit.issue.severity_rationale}
+                </p>
+              )}
+            </FieldGroup>
+          )}
+          <DialogFooter>
+            {severityEdit?.issue.severity_mode === "combined_confirmed" && (
+              <Button
+                variant="ghost"
+                className="text-destructive sm:mr-auto"
+                onClick={() => void revokeIssueSeverity()}
+                disabled={severitySaving}
+              >
+                {t("Revoke confirmation")}
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => setSeverityEdit(null)} disabled={severitySaving}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              onClick={() => void confirmIssueSeverity()}
+              disabled={severitySaving || !severityEdit?.rationale.trim()}
+            >
+              {severitySaving ? <Spinner /> : null}
+              {t("Confirm severity")}
             </Button>
           </DialogFooter>
         </DialogContent>

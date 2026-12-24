@@ -6833,5 +6833,8 @@
   "Standard report": "Standart rapor",
   "Executive summary": "Yönetici özeti",
   "Remediation plan": "Düzeltme planı",
-  "No diff": "Fark yok"
+  "No diff": "Fark yok",
+  "Show less": "Daha az göster",
+  "Edit severity": "Önem derecesini düzenle",
+  "Confirm severity": "Önem derecesini onayla"
 }

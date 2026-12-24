@@ -6833,5 +6833,8 @@
   "Standard report": "Rapport standard",
   "Executive summary": "Résumé exécutif",
   "Remediation plan": "Plan de remédiation",
-  "No diff": "Aucune différence"
+  "No diff": "Aucune différence",
+  "Show less": "Afficher moins",
+  "Edit severity": "Modifier la sévérité",
+  "Confirm severity": "Confirmer la sévérité"
 }

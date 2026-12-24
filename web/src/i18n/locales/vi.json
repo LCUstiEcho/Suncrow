@@ -6833,5 +6833,8 @@
   "Standard report": "Báo cáo tiêu chuẩn",
   "Executive summary": "Tóm tắt điều hành",
   "Remediation plan": "Kế hoạch khắc phục",
-  "No diff": "Không có khác biệt"
+  "No diff": "Không có khác biệt",
+  "Show less": "Thu gọn",
+  "Edit severity": "Chỉnh sửa mức độ nghiêm trọng",
+  "Confirm severity": "Xác nhận mức độ nghiêm trọng"
 }

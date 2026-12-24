@@ -34,7 +34,7 @@ import type { FindingEdit, FindingReport } from "../_components/findings-table";
 // asset = left asset tree + the findings under that subtree on the right.
 export type FindingView = "issues" | "flat" | "grouped" | "asset";
 
-export const FINDING_VIEWS: FindingView[] = ["issues", "flat", "grouped", "asset"];
+export const FINDING_VIEWS: FindingView[] = ["flat", "issues", "grouped", "asset"];
 
 // One-shot snapshot of the asset tree. Unlike the other two views, the asset view doesn't poll:
 // it re-queries on view entry, filter changes, or finding mutations made on this page.

@@ -258,7 +258,7 @@ export function isSameFinding(left: Finding, right: Finding): boolean {
   return findingRowKey(left) === findingRowKey(right);
 }
 
-const COLUMN_COUNT = 10;
+const COLUMN_COUNT = 11;
 
 interface FindingsTableProps {
   items: Finding[];
@@ -274,6 +274,7 @@ interface FindingsTableProps {
   onEditChange: React.Dispatch<React.SetStateAction<FindingEdit | null>>;
   saving: boolean;
   onSave: (finding: Finding) => void;
+  onSeverityChange: (finding: Finding, next: Severity) => void;
   onStatusChange: (finding: Finding, next: FindingStatus) => void;
   onReportStateChange: (finding: Finding, next: FindingReportState) => void;
   onRetest: (finding: Finding) => void;
@@ -301,6 +302,7 @@ export function FindingsTable({
   onEditChange,
   saving,
   onSave,
+  onSeverityChange,
   onStatusChange,
   onReportStateChange,
   onRetest,
@@ -321,7 +323,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[75rem] table-fixed" containerClassName={cn(containerClassName, "@container")}>
+    <Table className="min-w-[78rem] table-fixed" containerClassName={cn(containerClassName, "@container")}>
       <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           <TableHead className="w-8">
@@ -332,6 +334,7 @@ export function FindingsTable({
             />
           </TableHead>
           <TableHead className="w-8" />
+          <TableHead className="w-16 text-right">{t("ID")}</TableHead>
           <TableHead className="w-20">{t("Severity")}</TableHead>
           <TableHead className="w-[34%]">{t("Vulnerability")}</TableHead>
           <TableHead className="w-[13%]">{t("Asset")}</TableHead>
@@ -375,8 +378,42 @@ export function FindingsTable({
                     className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")}
                   />
                 </TableCell>
-                <TableCell>
-                  <StatusBadge domain="severity" value={f.severity} dot />
+                <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                  {f.finding_id ? (
+                    <Link
+                      href={`/function/findings/detail?id=${f.finding_id}&return_to=${encodeURIComponent("/function/findings")}`}
+                      className="font-mono text-xs text-muted-foreground tabular-nums hover:text-primary hover:underline"
+                    >
+                      #{f.finding_id}
+                    </Link>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  {f.finding_id && f.severity ? (
+                    <Select value={f.severity} onValueChange={(v) => onSeverityChange(f, v as Severity)}>
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={t("Severity")}
+                        className={cn(
+                          "h-7 w-24 justify-center gap-1 border px-2 font-medium text-xs shadow-none",
+                          toneClasses[statusMeta("severity", f.severity).tone],
+                        )}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper">
+                        {SEVERITIES.map((sv) => (
+                          <SelectItem key={sv} value={sv}>
+                            {statusMeta("severity", sv).label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <StatusBadge domain="severity" value={f.severity} dot />
+                  )}
                 </TableCell>
                 <TableCell>
                   <div className="flex min-w-0 flex-col gap-1">

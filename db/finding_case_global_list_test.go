@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestGlobalFindingCaseListFiltersAndStats(t *testing.T) {
 	d := newFindingCaseTestDB(t)
@@ -31,6 +34,9 @@ func TestGlobalFindingCaseListFiltersAndStats(t *testing.T) {
 	if _, err := d.Exec(`UPDATE finding_cases SET severity='low' WHERE id=$1`, c2.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.Exec(`UPDATE findings SET verification_status='verified', status='confirmed', vulnclass='filter-vulnclass' WHERE id=$1`, f2); err != nil {
+		t.Fatal(err)
+	}
 
 	list, total, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", Query: "Alpha"})
 	if err != nil {
@@ -58,6 +64,54 @@ func TestGlobalFindingCaseListFiltersAndStats(t *testing.T) {
 	}
 	if len(byMember) != 1 || byMember[0].ID != c1.ID || byMember[0].MatchedMemberCount != 1 {
 		t.Fatalf("member query matched=%d items=%d", byMember[0].MatchedMemberCount, len(byMember))
+	}
+
+	findCase := func(items []*FindingCase, id int64) *FindingCase {
+		for _, item := range items {
+			if item.ID == id {
+				return item
+			}
+		}
+		return nil
+	}
+	for _, tc := range []struct {
+		name   string
+		filter FindingCaseListFilter
+	}{
+		{"verification", FindingCaseListFilter{State: "active", VerificationStatus: "verified"}},
+		{"vulnclass", FindingCaseListFilter{State: "active", VulnClass: "filter-vulnclass"}},
+		{"status", FindingCaseListFilter{State: "active", Status: "confirmed"}},
+		{"task", FindingCaseListFilter{State: "active", TaskID: strconv.FormatInt(task.ID, 10)}},
+	} {
+		got, _, err := d.ListFindingCasesGlobalFiltered(tc.filter)
+		if err != nil {
+			t.Fatalf("%s filter: %v", tc.name, err)
+		}
+		c := findCase(got, c1.ID)
+		if c == nil {
+			t.Fatalf("%s filter did not return issue with matching member", tc.name)
+		}
+		wantMatched := 1
+		if tc.name == "task" {
+			wantMatched = 2
+		}
+		if c.MatchedMemberCount != wantMatched {
+			t.Fatalf("%s filter matched=%d, want %d", tc.name, c.MatchedMemberCount, wantMatched)
+		}
+	}
+	unassigned, _, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", TaskID: FindingUnassignedTask})
+	if err != nil {
+		t.Fatalf("unassigned task filter: %v", err)
+	}
+	if findCase(unassigned, c1.ID) != nil {
+		t.Fatalf("task-linked issue returned by unassigned task filter")
+	}
+	stFiltered, err := d.FindingCaseGlobalStatsFiltered(FindingCaseListFilter{VulnClass: "filter-vulnclass"})
+	if err != nil {
+		t.Fatalf("vulnclass stats: %v", err)
+	}
+	if stFiltered.GroupedIssueCount != 1 || stFiltered.StandaloneIssueCount != 0 {
+		t.Fatalf("vulnclass stats did not count the matching issue: %+v", stFiltered)
 	}
 
 	byKind, _, err := d.ListFindingCasesGlobalFiltered(FindingCaseListFilter{State: "active", GroupKind: CaseGroupComposite})

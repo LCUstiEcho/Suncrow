@@ -6833,5 +6833,8 @@
   "Standard report": "Relatório padrão",
   "Executive summary": "Resumo executivo",
   "Remediation plan": "Plano de remediação",
-  "No diff": "Sem diferenças"
+  "No diff": "Sem diferenças",
+  "Show less": "Mostrar menos",
+  "Edit severity": "Editar gravidade",
+  "Confirm severity": "Confirmar gravidade"
 }

@@ -105,7 +105,7 @@ export default function FindingsPage() {
   // flat and grouped lists, the asset tree and the stat cards all send `company`.
   // Undefined means all companies.
   const company = useActiveCompany();
-  const [urlView, setUrlView] = useQueryState("view", "issues", FINDING_VIEWS);
+  const [urlView, setUrlView] = useQueryState("view", "flat", FINDING_VIEWS);
   const [activeRetestOnly, setActiveRetestOnly] = useQueryState("retest", "", ["", "active"]);
   const activeRetest: "" | "active" = activeRetestOnly === "active" ? "active" : "";
   const [state, dispatch] = React.useReducer(findingsPageReducer, urlView as FindingView, (initialView) => ({
@@ -892,6 +892,33 @@ export default function FindingsPage() {
     [refreshAfterMutation, reportState, setFindings, currentFindingFilter],
   );
 
+  const updateSeverity = React.useCallback(
+    async (f: Finding, next: Severity) => {
+      if (!f.finding_id || next === f.severity) return;
+      const prev = f.severity;
+      setFindings((cur) => cur.map((x) => (isSameFinding(x, f) ? { ...x, severity: next } : x)));
+      try {
+        const updated = await api.updateFinding(f.finding_id, { severity: next });
+        toast.success(t("Saved"));
+        api
+          .findingStats(currentFindingFilter)
+          .then((s) => dispatch({ type: "statsRefreshed", stats: s }))
+          .catch(() => {
+            // The row update remains valid even if the aggregate refresh fails.
+          });
+        if (severity !== "all" && updated.severity !== severity) {
+          setFindings((cur) => cur.filter((x) => !isSameFinding(x, f)));
+          dispatch({ type: "findingTotalsDecremented" });
+        }
+        refreshAfterMutation(f);
+      } catch (e) {
+        setFindings((cur) => cur.map((x) => (isSameFinding(x, f) ? { ...x, severity: prev } : x)));
+        toast.error(t("Update failed: {error}", { error: (e as Error).message }));
+      }
+    },
+    [refreshAfterMutation, setFindings, severity, currentFindingFilter],
+  );
+
   // applyBulkStatus sets the same triage status on every selected finding, then
   // reloads the current view so rows hidden by the status filter disappear.
   const applyBulkStatus = React.useCallback(
@@ -1151,6 +1178,7 @@ export default function FindingsPage() {
     onEditChange: setEdit,
     saving,
     onSave: saveEdit,
+    onSeverityChange: updateSeverity,
     onStatusChange: updateStatus,
     onReportStateChange: updateReportState,
     onRetest: setRetestFinding,
@@ -1210,8 +1238,8 @@ export default function FindingsPage() {
             }}
           >
             <TabsList>
-              <TabsTrigger value="issues">{t("By issue")}</TabsTrigger>
               <TabsTrigger value="flat">{t("All findings")}</TabsTrigger>
+              <TabsTrigger value="issues">{t("By issue")}</TabsTrigger>
               <TabsTrigger value="grouped">{t("By task")}</TabsTrigger>
               <TabsTrigger value="asset">{t("By asset")}</TabsTrigger>
             </TabsList>

@@ -206,13 +206,17 @@ func (s *Server) globalFindingCaseStats(w http.ResponseWriter, r *http.Request) 
 // Unknown enum values are passed through and simply match nothing.
 func findingCaseListFilterFromQuery(q url.Values) db.FindingCaseListFilter {
 	f := db.FindingCaseListFilter{
-		State:       q.Get("state"),
-		Severity:    q.Get("severity"),
-		GroupKind:   q.Get("group_kind"),
-		ReportState: q.Get("report_state"),
-		Query:       q.Get("q"),
-		Sort:        q.Get("sort"),
-		Limit:       findingPaginationParam(q.Get("limit"), 50, 200),
+		State:              q.Get("state"),
+		Severity:           q.Get("severity"),
+		GroupKind:          q.Get("group_kind"),
+		ReportState:        q.Get("report_state"),
+		Status:             normFilter(q.Get("status")),
+		VerificationStatus: normFilter(q.Get("verification_status")),
+		VulnClass:          normFilter(q.Get("vulnclass")),
+		TaskID:             normFilter(q.Get("task_id")),
+		Query:              q.Get("q"),
+		Sort:               q.Get("sort"),
+		Limit:              findingPaginationParam(q.Get("limit"), 50, 200),
 	}
 	if raw := strings.TrimSpace(q.Get("company")); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
