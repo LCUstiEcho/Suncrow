@@ -5009,45 +5009,47 @@ function AssetProvenanceTimeline({ items, loading }: { items: AssetProvenance[];
     );
   } else {
     body = (
-      <div className="relative space-y-2 before:absolute before:top-3 before:bottom-3 before:left-[5px] before:w-px before:bg-border">
+      <ol className="relative space-y-2 before:absolute before:top-4 before:bottom-4 before:left-[5px] before:w-px before:bg-border">
         {items.map((item) => (
-          <div key={item.id} className="relative rounded-lg border bg-muted/15 p-3 pl-6">
+          <li key={item.id} className="relative pl-5">
             <span
               className={cn(
-                "absolute top-4 left-[2px] size-2 rounded-full ring-2 ring-background",
+                "absolute top-[18px] left-[1px] size-2 rounded-full ring-2 ring-background",
                 (SOURCE_META[item.source_kind] ?? UNKNOWN_SOURCE_META).dot,
               )}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SourceBadge kind={item.source_kind} />
-              <span className="text-[10px] text-muted-foreground tabular-nums">
-                {formatShortDateTime(item.source_observed_at || item.retrieved_at, {
-                  seconds: false,
-                  empty: "—",
-                })}
-              </span>
-            </div>
-            {item.source_ref && (
-              <div className="mt-2 min-w-0">
-                <p className="text-[9px] text-muted-foreground uppercase tracking-wide">{t("Source reference")}</p>
-                <p className="truncate font-mono text-[11px]" title={item.source_ref}>
-                  {item.source_ref}
-                </p>
-              </div>
-            )}
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
-              {item.engine && (
-                <span>
-                  {t("Engine")}: <span className="font-mono text-foreground">{item.engine}</span>
+            <div className="rounded-lg border bg-muted/15 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SourceBadge kind={item.source_kind} />
+                <span className="text-[10px] text-muted-foreground tabular-nums">
+                  {formatShortDateTime(item.source_observed_at || item.retrieved_at, {
+                    seconds: false,
+                    empty: "—",
+                  })}
                 </span>
+              </div>
+              {item.source_ref && (
+                <div className="mt-2 min-w-0">
+                  <p className="text-[9px] text-muted-foreground uppercase tracking-wide">{t("Source reference")}</p>
+                  <p className="truncate font-mono text-[11px]" title={item.source_ref}>
+                    {item.source_ref}
+                  </p>
+                </div>
               )}
-              <span>
-                {t("Confidence")}: <span className="text-foreground">{item.confidence}</span>
-              </span>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                {item.engine && (
+                  <span>
+                    {t("Engine")}: <span className="font-mono text-foreground">{item.engine}</span>
+                  </span>
+                )}
+                <span>
+                  {t("Confidence")}: <span className="text-foreground">{item.confidence}</span>
+                </span>
+              </div>
             </div>
-          </div>
+          </li>
         ))}
-      </div>
+      </ol>
     );
   }
   return (
