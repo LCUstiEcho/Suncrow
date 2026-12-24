@@ -4,7 +4,9 @@
 // (The RoE authorization-scope mechanism was removed; a replacement may be added
 // later.) Destructive/exfil gating is no longer hard-coded here — it lives in the
 // DB intercept rules (seeded as ordinary [built-in]/[guardrail] rules, so users can disable or
-// delete them), evaluated via applyIntercept.
+// delete them), evaluated via applyIntercept. The one code-owned exception is
+// the destructor gate (intercept.MatchDestructor): a platform tool that wipes
+// global data always needs operator approval, which no rule or binding can skip.
 package guard
 
 import (
@@ -175,6 +177,11 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	// approval, in the target-only guard too; see intercept.MatchPersistence.
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
 	innerPersist := g.interceptor != nil && wrapped && intercept.IsPersistenceTool(innerTool)
+	// Destructor tools (global hard delete) only gate their confirming call: a
+	// dry-run without a confirm_token is read-only. The built-in approval cannot
+	// be skipped by an allow rule, a binding or the target-only guard.
+	destruct := g.interceptor != nil && intercept.IsDestructorMutation(ev.ToolName, ev.Input)
+	innerDestruct := g.interceptor != nil && wrapped && intercept.IsDestructorMutation(innerTool, innerInput)
 	var d ruleDecision
 	if g.targetOnly && g.interceptor != nil && g.interceptor.HasRuleSource() {
 		// The planner runs Bash and file tools too (#124, F11). It gets the
@@ -205,7 +212,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 			}
 		}
 	}
-	if !rules && !innerRules && !gated && !persist && !innerPersist && !d.ok {
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !destruct && !innerDestruct && !d.ok {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -216,12 +223,20 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		dec, ok := g.interceptor.MatchPersistence(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
 	}
+	if innerDestruct {
+		dec, ok := g.interceptor.MatchDestructor(innerTool, innerInput)
+		d.consider(dec, innerTool, innerInput, ok)
+	}
 	if innerRules {
 		dec, ok := g.interceptor.Match(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
 	}
 	if persist {
 		dec, ok := g.interceptor.MatchPersistence(ev.ToolName, ev.Input)
+		d.consider(dec, ev.ToolName, ev.Input, ok)
+	}
+	if destruct {
+		dec, ok := g.interceptor.MatchDestructor(ev.ToolName, ev.Input)
 		d.consider(dec, ev.ToolName, ev.Input, ok)
 	}
 	if rules {

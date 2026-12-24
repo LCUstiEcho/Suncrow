@@ -25,6 +25,12 @@
 > 持久 keyset 游标（排序时间 + asset_ref_id (+ vulnclass) 稳定 tie-breaker）跨轮推进、到末尾回绕到最新
 > 候选；基础规则不再把组内成员截断为前 6 条，而是对全部独立成员生成建议（有唯一 case 时把其余独立成员
 > 并入该 case）。未标注“已修复/已落地”的条目仍是待办。
+> 第六轮（2026-12-24）落地 §5.17：`delete_assets_by_host` 从 Auto 默认绑定移除（旧库由
+> `seedDestructorToolUnbind` 一次性摘除，工具仍保留、可由管理员显式绑定）；新增代码内置的 destructor
+> 强制审批闸门（`intercept.MatchDestructor`，`NonDelegable`、不可重放/超时放行、allow 规则与 target-only
+> guard 都不能跳过）；工具改为两步：仅传 `host` 是只读 dry-run（返回匹配数量/类型/主机与短时一次性
+> `confirm_token`），带 token 的 confirm 调用才真正删除，并在同一事务写入 `audit_events`
+> (`asset.delete_by_host`)。未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -80,8 +86,9 @@
   工具失败不是同一结论。
 - **【已修复 §5.14】**`update_custom_tool` 和 `update_mcp` 原先没有安全的部分更新语义：模型省略的可选字段会被写成空值或默认值，
   可能清空 Agent 绑定、schema，甚至 MCP 的 command/args/env/url 与 timeout。现在两者都只改调用方实际传入的字段。
-- Auto 默认持有的 `delete_assets_by_host` 是不可逆、跨任务的全局硬删除，却没有进入持久化/破坏性工具的
-  强制审批集合；模型一次调用就可能删除整棵域名资产树（§5.17）。
+- **【已修复 §5.17】**Auto 默认持有的 `delete_assets_by_host` 曾是不可逆、跨任务的全局硬删除，却没有进入
+  持久化/破坏性工具的强制审批集合；现在它已移出 Auto 默认绑定，且任何 Agent 绑定后每次执行都必须先
+  dry-run 取得一次性 `confirm_token`，confirm 调用强制 operator 审批并写审计。
 - Auto 能创建和修改 Skill/MCP，却没有把它们授权给 Agent 的平台工具；新资源创建后默认不可见，仍需人工
   在 UI/API 完成绑定，因此“创建成功”不等于“已经可用”（§5.18）。
 - **Skill 附带的脚本与参考资料在默认沙箱里不可达。** `Skill` meta-tool 给出的 Base directory 是面板进程
@@ -267,13 +274,14 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   （`list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`get_task_graph`、
   `list_task_findings`、`add_task_hint`、`get_task_worker_trace`、`list_task_worker_traces`、
   `search_task_worker_traces`、`get_task_node_detail`）、平台工具（`mcp_status`、`create_skill`、
-  `update_skill_file`、`create_custom_tool`、`update_custom_tool`、`create_mcp`、`update_mcp`、
-  `delete_assets_by_host`），以及 `insert_assets`、`ingest_asset_observations`、`add_company_scope`、
+  `update_skill_file`、`create_custom_tool`、`update_custom_tool`、`create_mcp`、`update_mcp`），以及
+  `insert_assets`、`ingest_asset_observations`、`add_company_scope`、
   `list_assets`、`get_asset_context`、`list_companies`、`set_goals`、`set_constraints`。任务型工具
   `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`、`ask_operator`
   与全部 `access_*` 不再默认绑定（§5.2、§5.7 已修复），旧库由 `seedAutoTaskToolUnbind` 一次性摘除。
-  平台工具中 `delete_assets_by_host` 是无强制确认的全局硬删除（§5.17）；`create_skill` /
-  `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
+  `delete_assets_by_host` 已移出 Auto 默认（§5.17 已修复，旧库由 `seedDestructorToolUnbind` 一次性摘除），
+  仅管理员显式绑定时可用，且每次执行都走 dry-run + 一次性 token + 强制 operator 审批 + 审计；
+  `create_skill` / `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
 - **`pentest`**：默认是 S、`WebFetch`、`api-recon`；DB 默认绑定只剩 chat 可用的资产库工具
   `list_assets`、`get_asset_context`、`insert_assets`、`ingest_asset_observations`、`list_companies`
   （§5.2 已修复）。`report_finding`、`list_findings`、凭据、`ask_operator`、`get_finding_traffic`、A13
@@ -341,7 +349,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
-| `auto` | 定位是平台管理员/全局编排，但默认集仍含“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
+| `auto` | 平台管理员/全局编排，默认集不含破坏性工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 已移出默认绑定，仅管理员显式绑定后可用，且每次执行强制 dry-run 一次性 token + operator 审批 + 审计（§5.17 已修复）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
 | `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 任务型默认绑定已移除（§5.2 已修复），但 prompt 仍引用未绑定/不可用工具；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑（§5.9、§5.11）；`run_seconds=0`（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
@@ -356,7 +364,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `planner` | 无（可按领域推荐只读评审类，默认关） | 无 | 图/finding/fact/资产/公司只读、`expand_digest`、`knowledge_lookup`、`upsert_hypothesis`、`record_capability`、`add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、`steer_work`、`report_finding`、`add_task_scope`、`list_untested_assets`、优先级工具、`create_scan_job`/`get_scan_status`/`list_scan_results`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP |
 | `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
 | `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
-| `auto` | 无（代码硬排除） | 无（代码硬排除） | `list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`resume_task`（§3.5 补）、`get_task_graph`、`list_task_findings`、`add_task_hint`、`get/list/search_task_worker_trace(s)`、`get_task_node_detail`、资产 `list/insert/ingest/get_asset_context`、`list_companies`、`add_company_scope`、`set_goals`/`set_constraints`（显式 task_id）、`mcp_status`（脱敏）、`create/update_skill`、`create/update_custom_tool`、`create/update_mcp`（全部保留持久化审批） | `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`（无 task 上下文或语义不符）、`access_list`/`access_get`/`access_c2_list`（当前无 task 必失败）、`delete_assets_by_host`（移出默认；需要时走高危确认/dry-run + 审计） |
+| `auto` | 无（代码硬排除） | 无（代码硬排除） | `list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`resume_task`（§3.5 补）、`get_task_graph`、`list_task_findings`、`add_task_hint`、`get/list/search_task_worker_trace(s)`、`get_task_node_detail`、资产 `list/insert/ingest/get_asset_context`、`list_companies`、`add_company_scope`、`set_goals`/`set_constraints`（显式 task_id）、`mcp_status`（脱敏）、`create/update_skill`、`create/update_custom_tool`、`create/update_mcp`（全部保留持久化审批） | `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`（无 task 上下文或语义不符）、`access_list`/`access_get`/`access_c2_list`（当前无 task 必失败）、`delete_assets_by_host`（已移出默认；管理员显式绑定后仍需 dry-run + 一次性 token + 强制 operator 审批 + 审计，§5.17 已修复） |
 | `pentest` | 方案 A：`api-recon`（修附件与上下文后）；方案 B：无默认（只读评审类按需） | 无 | 方案 A（推荐）：升级为带 operator 批准 scope 的 task/sandbox 会话，默认资产读写、`record_fact`、`list_findings`、`report_finding`、`ask_operator`、任务凭据、P3、scan ingest、`get_finding_traffic`、capture 开启时 TT4+TA7、按需 A13 + 受控 Skill；方案 B（短期止血）：纯 chat 工具面——资产读写 + 文件工具 + 可选 Skill/MCP，删除任务型工具与 Bash/WebFetch 默认 | 方案 B 下 `report_finding`、`list_findings`、凭据、`ask_operator`、A13、`api-recon`、Bash/WebFetch、`mcp_status` 均移出默认；两种方案都不要默认 MCP |
 | `reporter` | 无 | 无 | `update_finding_report`（限 `SourceTasks`）、`get_task_graph`/`list_task_findings`/`get_task_node_detail`/worker trace（全部限 `SourceTasks`）、`get_finding_traffic`（限 `SourceTasks`、只读） | 不带来源范围的 6 个任务读取工具、`bind_finding_traffic`、S/WebFetch（或明确标注为不可用的固定能力且不默认注入）、手工会话入口、默认 Skill/MCP |
 | `retester` | 无（可按复测类型显式授权验证类 Skill） | 无 | S（文件部分）+ WebFetch（retest sandbox）、`get_finding_retest_context`、`record_finding_retest_result` | 其它任务/全局工具、手工会话入口、默认 Skill/MCP |
@@ -420,7 +428,7 @@ Skill/MCP 推荐包；
 | 发起 finding 复测 | `POST /api/exploration/findings/{id}/retests`（`server/server.go:1452`） | 无；retester 只执行已有复测（§3.3） | **刻意不开放**：复测由 finding 详情入口人工发起；防止 Agent 自触发复测循环 |
 | FindingCase 人工决策（accept/reject、merge/split、批处理 recompute/regenerate/dissolve、severity confirm/reset、报告生成/恢复、reconcile、规则自动接受开关） | 后端完整 API（`server/server.go:1427`–`:1450`；规则建议运行/开关在 `:1425`–`:1427`） | 仅 FC5 的 suggestion/review | **刻意不开放**：保持“Agent 建议、人工确认”（§6.1、§8）；系统例外为指纹投影、operator 显式开启后的基础规则自动接受，以及一致性 reconcile 的自动拆分/解散（§6.1） |
 | LLM profile / 全局设置（`traffic_capture`、`web_search_enabled`、guardrail、通知等） | `/api/llm`、`/api/settings` 在 `SystemAdmin` 权限下（`server/server.go:1121`–`:1123`、`:1499`–`:1500`） | 无（`list_llm_profiles` 只读；`web_search` 是每 Agent 布尔开关） | **刻意不开放**：密钥与全局开关不能由模型改；仅在需要的角色上开放只读/受控字段 |
-| 单资产更新/删除 | 资产页/DB 有管理能力 | Auto 只有 `delete_assets_by_host`（全局、精确 host、级联子域），worker/planner 无单资产删除 | 先收紧 `delete_assets_by_host`（§5.17）；单资产更新/删除是否开放需产品决策，若开放必须审批 + dry-run + 审计 |
+| 单资产更新/删除 | 资产页/DB 有管理能力 | `delete_assets_by_host` 已移出 Auto 默认绑定，管理员显式绑定后也只能走 dry-run + 一次性 token + 强制 operator 审批 + 审计（§5.17 已修复）；worker/planner 无单资产删除 | 单资产更新/删除是否开放需产品决策，若开放必须审批 + dry-run + 审计 |
 
 **小结。** 真正值得补的 Agent 工具缺口集中在：`set_finding_severity`（§6.3）、受控的 `set_finding_status`
 （先产品决策）、`resume_task`/`resume_planning`、`delete_task_credential`、Skill/MCP/工具绑定闭环（§5.18），
@@ -808,7 +816,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     HTTP 管理 API 没有设置 Agent `enabled` 的入口，字段更像未完成的管理语义。若它是停用开关，应在会话创建
     与每次 turn、trigger 入队/执行、task role 解析处统一 fail-closed，并定义运行中停用如何收尾；若不是，
     应删除该展示或把它明确标成只用于 retester 的种子检查，避免运维以为禁用已生效。
-17. **全局资产硬删除没有进入持久化/破坏性审批边界。**
+17. **【已修复 §5.17】全局资产硬删除没有进入持久化/破坏性审批边界。**
     `delete_assets_by_host` 默认绑给 Auto，并在 Auto 默认 prompt 中被列为平台管理工具
     （`agent/promptcatalog.go:27`）；它按精确 host 删除全局资产库，传根域还会连带子域及 service/endpoint，
     且没有 task scope（`server/platform_tools.go:45`）。工具由 `wrTool` 构造，自身 `Permissions` 直接
@@ -819,6 +827,30 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     仅管理员显式启用；每次调用强制 operator 审批（不因 `PermissionModeBypass` 跳过），先返回匹配范围/数量
     的 dry-run，再用确认令牌或二次确认提交，并记录 actor、host、删除计数审计。任何 Agent 绑定都不能
     绕过该确认。
+    - **已修复：** `delete_assets_by_host` 已离开 Auto 默认绑定（`platformToolKeys` 移除，
+      `defaultAgentsForSeededTool` 返回空列表，旧库由一次性 `seedDestructorToolUnbind` 从 `auto` 摘除；
+      工具行仍保留，管理员可在工具页显式绑定，之后再启动不会被再次摘除），Auto 默认 prompt 也改为说明它
+      不是默认工具（`reseedAutoPrompt` 升至 v2）。新增代码内置的 destructor 闸门
+      （`intercept/destructor.go` 的 `MatchDestructor`，在 `guard/guard.go` 的 `applyIntercept` 中与
+      persistence 并列、对 full guard 与 target-only guard 都生效）：只对会真正执行的调用（input 带非空
+      `confirm_token`）应答；匹配的启用 deny 规则优先 deny，否则一律返回 `Action=ask`、
+      `NonDelegable=true`、`Obligations=["destructor"]`、`Repeatable=false`、`TimeoutEnabled=false`、
+      `RiskLevel=high` 的决策——allow 规则、Agent 绑定、`PermissionModeBypass`、重复批准缓存和超时
+      自动放行都无法跳过，规则存储不可读时 fail-closed 为 deny。工具改为两步（`server/platform_tools.go`）：
+      仅传 `host` 是只读 dry-run，`db.AssetStore.PreviewDeleteByHost` 按与删除完全相同的谓词返回
+      `matched`/`by_type`/`hosts`（最多 50 个 host 标签，超出标 `hosts_truncated`）和匹配集合摘要，并签发
+      绑定 host+摘要+调用方（agent/task/conversation）的 10 分钟一次性 `confirm_token`（
+      `server/destruct_confirm.go`，内存保存、单次消费、表满淘汰最先过期者）；带 token 的 confirm 调用在
+      闸门批准后校验 token 与当前匹配摘要，摘要变化（dry-run 后新增/减少了匹配资产）即拒绝并要求重新
+      dry-run；删除与审计在同一事务提交（`db.AssetStore.DeleteByHostAudited` 写 `audit_events`：
+      `actor_type=agent`、`actor_id=<agent key>`、`task_id`、`action=asset.delete_by_host`、
+      `target=assets:host:<host>`、`after={host,deleted,deleted_by_type,conversation_id}`），审计写失败则
+      删除回滚。未确认、token 无效/过期/复用/不匹配、范围变化时全局资产零变化。测试：
+      `intercept/destructor_test.go`（含 deny 优先与 allow 不可降级）、`intercept/store_error_test.go`
+      （`MatchDestructor` fail-closed）、`guard/destructor_gate_test.go`（full 与 target-only guard 下
+      allow 规则仍弹审批、批准放行/拒绝拦截、dry-run 不触发审批）、`server/delete_assets_by_host_test.go`
+      （伪造 token、dry-run、跨 host token、confirm 删除与审计、token 复用、范围变化拒绝）、
+      `server/destructor_unbind_test.go`（默认不绑定、旧库一次性摘除、手动重绑保留）。
 18. **Auto 能创建 Skill/MCP，却不能完成 Agent 授权，平台“管理”能力是半闭合的。**
     `platformTools()` 只有 `create_skill` / `update_skill_file` 与 `create_mcp` / `update_mcp`
     （`server/platform_tools.go:19`），没有 Skill/MCP 的 visibility/bind 工具；`create_skill` 只写目录，
@@ -1337,9 +1369,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `finding_node_id`，`finding_id` 作为同一 node id 的 legacy alias 保留，二者冲突拒绝，成功回执同时给出
    两类 ID（§5.6 已修复；`TestUpdateFindingReportNodeIDParamMigration`、
    `TestUpdateFindingReportAcceptsFindingNodeIDAndLegacyAlias` 覆盖）。
-10. **P1：给全局资产硬删除增加强制确认。** `delete_assets_by_host` 必须离开普通 Auto 默认能力，或每次
-    经不可绕过的 operator 审批；提交前提供匹配范围 dry-run，并记录完整审计，不能让模型一次调用即可跨任务
-    清空资产（§5.17）。
+10. **【已落地】P1：给全局资产硬删除增加强制确认。** `delete_assets_by_host` 已离开 Auto 默认绑定
+    （`seedDestructorToolUnbind` 兼容旧库）；每次执行都必须经代码内置 destructor 闸门的 operator 审批，
+    allow 规则/绑定/target-only guard 均不能跳过；提交前必须先用只读 dry-run 取得一次性 `confirm_token`
+    并展示匹配范围，删除与 `asset.delete_by_host` 审计同事务提交（§5.17 已修复）。
 11. **P1：给远程 MCP 增加任务执行边界。** `required` 下普通 HTTP/SSE MCP 仍由面板直接执行且不受任务
     egress 约束；区分受信任外部服务与任务执行面，后者必须绑定 task sandbox/proxy，无 `SandboxRunInfo`
     时拒绝，并保留 ScopeSentry 一类受信任外部服务的正常使用（§5.15）。
@@ -1413,7 +1446,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 §3.4 的目标默认分配表是本节的收敛目标，§3.5 列出了“该补的工具”与“刻意保留 operator-only 的能力”；
 实施时先做 §5.9/§5.11/§5.13/§5.19/§5.25/§5.8 这些“默认绑了也跑不了/越权”的问题，再改默认绑定，
 最后按 §3.5 补 `resume_task`、`delete_task_credential` 与 Skill/MCP/tool 绑定闭环；
-§5.9、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.31 的分项统计仍待补；
+§5.9、§5.17、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.31 的分项统计仍待补；
 §7 第 2 项的“工具页如实展示代码固定能力”仍待做。
 
 ## 8. 验收与回归标准
@@ -1529,9 +1562,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 - **MCP 状态可见性：** `worker`、`pentest` 调用 `mcp_status` 时只能看到自己可见（含可见 Skill 门控）的
   server；未授权 server 的名称、tool 数量与错误不出现在输出里。错误文本不得包含 URL userinfo/query 原文，
   并截断、标注为不可信数据；`auto` 的全局诊断若保留，也必须脱敏。
-- **全局资产硬删除：** `delete_assets_by_host` 不再无条件属于 Auto 默认能力；若保留绑定，每次执行都必须
-  有不可由 `PermissionModeBypass`、自定义 Agent 绑定或 target-only guard 绕过的 operator 确认，提交前
-  展示匹配 host/资产数量的 dry-run，成功后审计实际删除计数。未确认时全局资产零变化。
+- **全局资产硬删除（§5.17 已落地）：** `delete_assets_by_host` 默认不绑定任何 Agent；每次执行都必须
+  有不可由 `PermissionModeBypass`、自定义 Agent 绑定、allow 规则或 target-only guard 绕过的 operator
+  确认；提交前必须先经只读 dry-run 取得一次性 `confirm_token` 并展示匹配 host/资产数量/类型，删除与
+  `asset.delete_by_host` 审计（actor/host/删除计数）同事务提交。未确认、token 无效或范围变化时全局资产零变化。
 - **Skill/MCP 授权闭环：** 若人工授权是产品边界，创建工具必须明确返回“created, not assigned”，在人工
   绑定前对任何 Agent 都不可见；若提供 Agent 绑定工具，它必须经过持久化审批、校验 Agent 与资源存在，并
   遵守 MCP 工具级最小权限。两条路径都不能隐式绑定给调用方。

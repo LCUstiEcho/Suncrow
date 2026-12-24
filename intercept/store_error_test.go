@@ -44,15 +44,21 @@ func TestStoreErrorFailsClosed(t *testing.T) {
 		"MatchBlocking":    ic.MatchBlocking,
 		"MatchBuiltin":     ic.MatchBuiltin,
 		"MatchPersistence": ic.MatchPersistence,
+		"MatchDestructor":  ic.MatchDestructor,
 	} {
 		tool := "Bash"
 		if name == "MatchPersistence" {
 			tool = "create_mcp"
 		}
+		if name == "MatchDestructor" {
+			tool = "delete_assets_by_host"
+			input = []byte(`{"host":"example.com","confirm_token":"tok"}`)
+		}
 		dec, ok := match(tool, input)
 		if !ok || dec.Action != "deny" || !strings.Contains(dec.Message, "could not be loaded") {
 			t.Errorf("%s with an unreadable store = %+v, %v; want a deny that names the cause", name, dec, ok)
 		}
+		input = []byte(`{"command":"ls -la"}`)
 	}
 	if n := strings.Count(logged.String(), "rule store cannot be read"); n != 1 {
 		t.Errorf("the store error was logged %d times, want once:\n%s", n, logged.String())

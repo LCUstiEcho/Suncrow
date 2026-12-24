@@ -33,40 +33,102 @@ func (s *Server) platformTools() []actool.CoreTool {
 	}
 }
 
-// platformToolKeys are the tool keys the Auto agent gets bound by default.
+// platformToolKeys are the platform tool keys the Auto agent gets bound by
+// default. delete_assets_by_host is deliberately not here: it is an admin-only
+// destructive tool an operator must bind explicitly (§5.17).
 var platformToolKeys = []string{
 	"create_skill", "update_skill_file",
 	"create_custom_tool", "update_custom_tool",
 	"create_mcp", "update_mcp",
-	"delete_assets_by_host",
 }
 
 // ---- assets ----
 
-// toolDeleteAssetsByHost hard-deletes every asset tied to one host (exact match).
-// Platform-level (not a per-task tool): operates on the global, cross-task asset library.
+// toolDeleteAssetsByHost hard-deletes every asset tied to one host (exact match)
+// from the global, cross-task asset library. It is a two-step, admin-only
+// destructive tool (§5.17): not bound to any agent by default, a dry-run returns
+// the matched scope plus a short-lived single-use confirm_token, and the confirm
+// call that carries the token always waits for operator approval (the
+// code-owned destructor gate in intercept.MatchDestructor; no allow rule,
+// agent binding or guard mode skips it). The deletion and its audit row commit
+// together.
 func (s *Server) toolDeleteAssetsByHost() actool.CoreTool {
 	return wrTool("delete_assets_by_host",
-		"Delete assets by exact host: removes the host's domains/subdomains plus the services (service) and endpoints (endpoint) under them.\n"+
-			"host must match exactly (lowercased, whitespace-trimmed); no fuzzy or wildcard matching.\n"+
-			"Passing a root domain (e.g. example.com) also deletes its subdomains and their services/endpoints; passing a subdomain (e.g. a.example.com) or an IP deletes only that host itself and its services/endpoints.\n"+
-			"⚠️ Hard delete, applies to the global asset library (shared across tasks), irreversible.",
+		"Delete every asset tied to one exact host from the GLOBAL asset library (shared by all tasks). Irreversible; admin-only; not bound to any agent by default.\n"+
+			"host is matched exactly (lowercased, whitespace-trimmed); no fuzzy or wildcard matching.\n"+
+			"A root domain (e.g. example.com) also matches its subdomains and their services/endpoints; a subdomain (e.g. a.example.com) or an IP matches only that host itself and its services/endpoints.\n"+
+			"This is a two-step operation:\n"+
+			"1) Dry-run: call with only host. Nothing is deleted. The reply reports how many assets match (by type), a list of matched hosts, and a short-lived single-use confirm_token.\n"+
+			"2) Confirm: call again with the same host and that confirm_token. That call always waits for operator approval. If the operator denies it, the matched set changed since the dry-run, or the token expired, nothing is deleted and you must run the dry-run again.\n"+
+			"Never invent or reuse a confirm_token: only the one returned by the dry-run for this host is accepted, once.",
 		objSchema(map[string]any{
-			"host": strParam("The host to delete: domain/subdomain/IP. Exact match, e.g. example.com, a.example.com, or 1.2.3.4"),
+			"host":          strParam("The host to delete: domain/subdomain/IP. Exact match, e.g. example.com, a.example.com, or 1.2.3.4"),
+			"confirm_token": strParam("Optional. Omit for a read-only dry-run. Pass the token returned by the dry-run (same host) to execute the deletion after operator approval."),
 		}, "host"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			as := s.assetStore()
 			if as == nil {
 				return actool.Errorf("asset library not initialized"), nil
 			}
 			var a struct {
-				Host string `json:"host"`
+				Host         string `json:"host"`
+				ConfirmToken string `json:"confirm_token"`
 			}
-			_ = json.Unmarshal(in, &a)
-			if strings.TrimSpace(a.Host) == "" {
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf("invalid arguments"), nil
+			}
+			host := db.DomainKey(a.Host)
+			if host == "" {
 				return actool.Errorf("host must not be empty"), nil
 			}
-			counts, err := as.DeleteByHost(a.Host)
+			token := strings.TrimSpace(a.ConfirmToken)
+			actor := destructActorKey(ctx)
+			if token == "" {
+				preview, err := as.PreviewDeleteByHost(host)
+				if err != nil {
+					return actool.Errorf("dry-run failed: " + err.Error()), nil
+				}
+				out := map[string]any{
+					"dry_run": true,
+					"host":    host,
+					"matched": preview.Total,
+					"by_type": preview.ByType,
+					"hosts":   preview.Hosts,
+				}
+				if preview.Truncated {
+					out["hosts_truncated"] = true
+				}
+				if preview.Total == 0 {
+					out["message"] = "no assets match this host; nothing to delete"
+					return jsonResult(out)
+				}
+				out["confirm_token"] = s.issueDestructConfirm(host, preview.Digest, actor)
+				out["expires_in_seconds"] = int(destructConfirmTTL / time.Second)
+				out["next"] = "To delete these assets, call delete_assets_by_host again with the same host and confirm_token. That call waits for operator approval."
+				return jsonResult(out)
+			}
+			rec, ok := s.takeDestructConfirm(token, host, actor)
+			if !ok {
+				return actool.Errorf("invalid or expired confirm_token for this host and run: nothing was deleted. Run the dry-run again (call with only host) and confirm the new scope."), nil
+			}
+			preview, err := as.PreviewDeleteByHost(host)
+			if err != nil {
+				return actool.Errorf("delete precheck failed: " + err.Error()), nil
+			}
+			if preview.Digest != rec.digest {
+				return actool.Errorf(fmt.Sprintf("the assets matched by host %q changed since the dry-run (%d match now): nothing was deleted. Run the dry-run again and confirm the new scope.", host, preview.Total)), nil
+			}
+			ri := agent.RunInfoFrom(ctx)
+			auditActor := ri.AgentKey
+			if auditActor == "" {
+				auditActor = "agent"
+			}
+			counts, err := as.DeleteByHostAudited(ctx, host, db.AssetDeleteAudit{
+				ActorType:      "agent",
+				ActorID:        auditActor,
+				TaskID:         ri.TaskID,
+				ConversationID: destructConversationID(ctx),
+			})
 			if err != nil {
 				return actool.Errorf("delete failed: " + err.Error()), nil
 			}
@@ -75,7 +137,7 @@ func (s *Server) toolDeleteAssetsByHost() actool.CoreTool {
 				total += n
 			}
 			return jsonResult(map[string]any{
-				"host":            a.Host,
+				"host":            host,
 				"deleted":         total,
 				"deleted_by_type": counts,
 			})

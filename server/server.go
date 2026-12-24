@@ -149,6 +149,11 @@ type Server struct {
 	readCacheMu sync.Mutex
 	readCache   map[string]queryCacheEntry
 
+	// destructMu guards destructTokens, the single-use dry-run confirmation
+	// tokens of delete_assets_by_host (destruct_confirm.go).
+	destructMu     sync.Mutex
+	destructTokens map[string]destructConfirm
+
 	// Access Plane P1 execution runtime. Built lazily so servers that never
 	// enable Access do not run a dispatcher.
 	accessOnce sync.Once
@@ -446,6 +451,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		})
 		s.initScanPlane()
 		s.addSingletonRole("asset-completion", s.runAssetCompletion)
+		s.addSingletonRole("asset-priority-recompute", s.runAssetPriorityRecomputeWorker)
 		s.addSingletonRole("asset-ingest-dispatcher", func(ctx context.Context) { newAssetIngestDispatcher(s).Run(ctx) })
 		s.addSingletonRole("asset-plane-source-scheduler", func(ctx context.Context) { newAssetPlaneSourceScheduler(s).Run(ctx) })
 		s.addSingletonRole("scan-schedule-scheduler", func(ctx context.Context) { newScanScheduleScheduler(s).Run(ctx) })
@@ -1068,6 +1074,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/tasks/{id}/coverage/waiver", perm.Operate, s.taskCoverageWaive)
 	s.handle(mux, "GET /api/tasks/{id}/asset-refs", perm.View, s.taskAssetRefs)
 	s.handle(mux, "GET /api/asset-priorities", perm.View, s.globalAssetPriorities)
+	s.handle(mux, "GET /api/asset-priorities/actions", perm.View, s.listGlobalAssetPriorityActions)
+	s.handle(mux, "POST /api/asset-priorities/actions", perm.Operate, s.recordGlobalAssetPriorityAction)
 	s.handle(mux, "POST /api/asset-priorities/refresh", perm.Operate, s.refreshGlobalAssetPriorities)
 	s.handle(mux, "GET /api/asset-priorities/{scoreID}/history", perm.View, s.globalAssetPriorityHistory)
 	s.handle(mux, "GET /api/asset-priorities/{scoreID}/business-impact", perm.View, s.globalAssetPriorityBusinessImpact)

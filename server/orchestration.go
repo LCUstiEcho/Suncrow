@@ -130,6 +130,11 @@ func defaultAgentsForSeededTool(key string) []string {
 		return []string{"worker"}
 	case "mcp_status":
 		return []string{"auto", "worker", "pentest"}
+	case "delete_assets_by_host":
+		// Destructive, cross-task global hard delete: admin-only, never bound
+		// by default; an operator binds it deliberately and every confirm call
+		// still meets the code-owned destructor approval (§5.17).
+		return []string{}
 	}
 	return []string{"auto"}
 }
@@ -854,7 +859,25 @@ func (s *Server) seedOrchestrationTools() {
 	// migration (e.g. get_finding_traffic's old 6-role list) cannot re-add them
 	// after the cleanup. Fresh DBs never get these bindings in the first place;
 	// pentest's asset-store defaults come straight from BuiltinToolSeeds.
-	s.seedAutoTaskToolUnbind() // one-time, flag-guarded
+	s.seedAutoTaskToolUnbind()   // one-time, flag-guarded
+	s.seedDestructorToolUnbind() // one-time: admin-only destructive tool leaves Auto's defaults (§5.17)
+}
+
+// seedDestructorToolUnbind removes delete_assets_by_host from the Auto agent's
+// default bindings ONCE on existing DBs (guarded by a settings flag). The tool
+// row stays seeded so an operator can bind it deliberately on the tools page;
+// every confirm call then needs a dry-run token and the operator's approval
+// (§5.17). A deliberate re-bind after this migration is kept.
+func (s *Server) seedDestructorToolUnbind() {
+	const flag = "destructor_tool_unbind_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.RemoveAgentFromTool("auto", "delete_assets_by_host"); err != nil {
+		log.Printf("[auto] failed to unbind destructive tool delete_assets_by_host: %v", err)
+		return // flag not set; retried on next startup
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
 }
 
 // seedFactSourceSchema adds the source property (closed enum) to the record_fact
@@ -1050,7 +1073,8 @@ func (s *Server) reseedMainAgentPrompt() {
 // reseedAutoPrompt refreshes the Auto agent prompt to the hardened orchestration
 // default on existing DBs (once per flag; old versions remain in prompt history).
 func (s *Server) reseedAutoPrompt() {
-	const flag = "auto_prompt_orchestrator_v1"
+	// v2: delete_assets_by_host is no longer an Auto default tool (§5.17).
+	const flag = "auto_prompt_orchestrator_v2"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
