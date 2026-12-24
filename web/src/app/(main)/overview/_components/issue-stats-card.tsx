@@ -33,7 +33,7 @@ export function IssueStatsCard({ companyId }: { companyId?: number | null }) {
 
   if (!stats) return null;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3">
       <StatCard label={t("Issues")} value={stats.issue_count} compact hint={t("Primary count")} />
       <StatCard label={t("Grouped issues")} value={stats.grouped_issue_count} compact />
       <StatCard label={t("Standalone findings")} value={stats.standalone_issue_count} compact />

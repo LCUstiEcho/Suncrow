@@ -1399,7 +1399,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Profile ranking */}
-          <div className="flex min-w-0 flex-col self-start rounded-lg border bg-muted/10 p-3">
+          <div className="flex min-w-0 flex-col rounded-lg border bg-muted/10 p-3">
             <div className="mb-2 flex items-center justify-between">
               <div className="text-[10px] font-medium text-muted-foreground">{t("By profile")}</div>
             </div>
@@ -1408,7 +1408,7 @@ export default function DashboardPage() {
                 {t("No data")}
               </div>
             ) : (
-              <div className="-mr-1 flex max-h-[258px] flex-col gap-1 overflow-y-auto pr-1">
+              <div className="-mr-1 flex max-h-[258px] min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1">
                 {profileTokenRows.map((row) => {
                   const total = row.input + row.output;
                   const active = tokenTab === row.key;
@@ -1472,74 +1472,79 @@ export default function DashboardPage() {
         </div>
       </Card>
 
-      {/* ── Row 3: Activity feed | Findings ── */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* Activity feed */}
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <ActivityIcon className="size-3.5 text-muted-foreground" />
-              {t("Activity feed")}
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground">
-                {t("{count} events", { count: activity.filter((a) => a.kind !== "usage").length })}
-              </span>
-              <Link
-                href="/function/tasks"
-                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-              >
-                {t("View tasks")} <ArrowUpRightIcon className="size-3" />
-              </Link>
-            </div>
-          </div>
-
-          <div className="mb-2.5 flex flex-wrap gap-1.5">
-            {(["tool_use", "tool_result", "text", "thinking", "result"] as const).map((kind) => {
-              const count = activity.filter((a) => a.kind === kind).length;
-              if (count === 0) return null;
-              return (
-                <span key={kind} className="rounded border bg-muted/20 px-1.5 py-0.5 text-[9px] text-muted-foreground">
-                  {t(kind)} <strong className="text-foreground/70">{count}</strong>
+      {/* ── Row 3: Activity feed + issue stats | Findings ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start">
+        <div className="flex min-w-0 flex-col gap-3">
+          {/* Activity feed */}
+          <Card className="p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <ActivityIcon className="size-3.5 text-muted-foreground" />
+                {t("Activity feed")}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-muted-foreground">
+                  {t("{count} events", { count: activity.filter((a) => a.kind !== "usage").length })}
                 </span>
-              );
-            })}
-          </div>
+                <Link
+                  href="/function/tasks"
+                  className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                >
+                  {t("View tasks")} <ArrowUpRightIcon className="size-3" />
+                </Link>
+              </div>
+            </div>
 
-          <div className="divide-y">
-            {recentActivity.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">{t("No activity records")}</div>
-            ) : (
-              recentActivity.map((a) => (
-                <div key={a.seq} className="flex gap-2.5 py-2">
+            <div className="mb-2.5 flex flex-wrap gap-1.5">
+              {(["tool_use", "tool_result", "text", "thinking", "result"] as const).map((kind) => {
+                const count = activity.filter((a) => a.kind === kind).length;
+                if (count === 0) return null;
+                return (
                   <span
-                    className={cn(
-                      "shrink-0 self-start rounded border px-1.5 py-0.5 font-mono text-[9px]",
-                      workerBg(a.worker),
-                    )}
+                    key={kind}
+                    className="rounded border bg-muted/20 px-1.5 py-0.5 text-[9px] text-muted-foreground"
                   >
-                    {a.worker}
+                    {t(kind)} <strong className="text-foreground/70">{count}</strong>
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium">{kindLabel(a)}</div>
-                    <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{a.summary}</div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <Badge variant="outline" className="px-1.5 py-0 text-[9px] text-muted-foreground">
-                      {t(a.kind)}
-                    </Badge>
-                    <div className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+                );
+              })}
+            </div>
 
-        <IssueStatsCard companyId={companyId} />
+            <div className="scrollbar-soft -mr-1 max-h-[216px] divide-y overflow-y-auto pr-1">
+              {recentActivity.length === 0 ? (
+                <div className="py-4 text-center text-xs text-muted-foreground">{t("No activity records")}</div>
+              ) : (
+                recentActivity.map((a) => (
+                  <div key={a.seq} className="flex gap-2.5 py-2">
+                    <span
+                      className={cn(
+                        "shrink-0 self-start rounded border px-1.5 py-0.5 font-mono text-[9px]",
+                        workerBg(a.worker),
+                      )}
+                    >
+                      {a.worker}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-medium">{kindLabel(a)}</div>
+                      <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{a.summary}</div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <Badge variant="outline" className="px-1.5 py-0 text-[9px] text-muted-foreground">
+                        {t(a.kind)}
+                      </Badge>
+                      <div className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          <IssueStatsCard companyId={companyId} />
+        </div>
 
         {/* Findings */}
-        <Card className="p-4">
+        <Card className="flex min-w-0 flex-col p-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
               <BugIcon className="size-3.5 text-muted-foreground" />
@@ -1553,7 +1558,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          <div className="divide-y">
+          <div className="scrollbar-soft -mr-1 max-h-[400px] divide-y overflow-y-auto pr-1">
             {recentFindings.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">{t("No findings")}</div>
             ) : (
