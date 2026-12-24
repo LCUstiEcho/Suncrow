@@ -34,8 +34,9 @@ func deferredSystem(sysText string, def DeferredInfo) (system []string, boundary
 
 // skillIndexMax bounds the names-only skill index. Skills are meant to be few and
 // short-named; the bound only exists so an agent with a hundred skills cannot push
-// its own instructions out of the prompt.
-const skillIndexMax = 1200
+// its own instructions out of the prompt. 2400 holds the 63 skills shipped in
+// Suncrow-OffSec-Skills (about 1.3 KB joined) with room for a few more batches.
+const skillIndexMax = 2400
 
 // SkillIndexBlock renders the agent's skills as a system-prompt block.
 //
