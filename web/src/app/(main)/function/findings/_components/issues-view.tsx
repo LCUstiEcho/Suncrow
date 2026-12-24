@@ -574,7 +574,7 @@ export function IssuesView({ company }: { company?: string }) {
                 <span className={cn("truncate", toneText[activeIssueState.tone])}>{activeIssueState.label}</span>
               </>
             ) : (
-              <span className="truncate text-muted-foreground">{t("All states")}</span>
+              <span className="truncate">{t("All states")}</span>
             )}
           </SelectTrigger>
           <SelectContent position="popper">
@@ -622,7 +622,7 @@ export function IssuesView({ company }: { company?: string }) {
                 <span className={cn("truncate", toneText[activeIssueReport.tone])}>{activeIssueReport.label}</span>
               </>
             ) : (
-              <span className="truncate text-muted-foreground">{t("Any report state")}</span>
+              <span className="truncate">{t("Any report state")}</span>
             )}
           </SelectTrigger>
           <SelectContent position="popper">
@@ -650,7 +650,7 @@ export function IssuesView({ company }: { company?: string }) {
                 <span className={cn("truncate", toneText[activeFindingStatus.tone])}>{activeFindingStatus.label}</span>
               </>
             ) : (
-              <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+              <span className="truncate">{t("All statuses")}</span>
             )}
           </SelectTrigger>
           <SelectContent position="popper">
@@ -678,7 +678,7 @@ export function IssuesView({ company }: { company?: string }) {
                 <span className={cn("truncate", toneText[activeVerification.tone])}>{activeVerification.label}</span>
               </>
             ) : (
-              <span className="truncate text-muted-foreground">{t("All verification states")}</span>
+              <span className="truncate">{t("All verification states")}</span>
             )}
           </SelectTrigger>
           <SelectContent position="popper">

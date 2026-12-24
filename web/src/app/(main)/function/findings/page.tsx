@@ -1323,7 +1323,7 @@ export default function FindingsPage() {
                     </span>
                   </>
                 ) : (
-                  <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+                  <span className="truncate">{t("All statuses")}</span>
                 )}
               </SelectTrigger>
               <SelectContent position="popper">
@@ -1351,7 +1351,7 @@ export default function FindingsPage() {
                     <span className={cn("truncate", toneText[activeReportState.tone])}>{activeReportState.label}</span>
                   </>
                 ) : (
-                  <span className="truncate text-muted-foreground">{t("All report stages")}</span>
+                  <span className="truncate">{t("All report stages")}</span>
                 )}
               </SelectTrigger>
               <SelectContent position="popper">
@@ -1381,7 +1381,7 @@ export default function FindingsPage() {
                     </span>
                   </>
                 ) : (
-                  <span className="truncate text-muted-foreground">{t("All verification states")}</span>
+                  <span className="truncate">{t("All verification states")}</span>
                 )}
               </SelectTrigger>
               <SelectContent position="popper">

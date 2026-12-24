@@ -887,7 +887,7 @@ export default function TasksPage() {
                       <span className={cn("truncate", toneText[activeStatusMeta.tone])}>{activeStatusMeta.label}</span>
                     </span>
                   ) : (
-                    <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+                    <span className="truncate">{t("All statuses")}</span>
                   )}
                 </SelectTrigger>
                 <SelectContent>
