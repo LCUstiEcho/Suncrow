@@ -113,6 +113,27 @@ func (s *Server) orchestrationTools() []actool.CoreTool {
 	}
 }
 
+// defaultAgentsForSeededTool is the single source of truth for the default
+// binding list of an orchestration/platform tool. First-insert seeding and the
+// "restore defaults" action both use it. Task-context-only tools are never bound
+// to the task-less chat agents auto/pentest (§5.2/§5.7): update_finding_report
+// and bind_finding_traffic belong to reporter, get_finding_traffic to the
+// task-scoped readers, ask_operator to worker. mcp_status stays visible to the
+// executors as well.
+func defaultAgentsForSeededTool(key string) []string {
+	switch key {
+	case "bind_finding_traffic", "update_finding_report":
+		return []string{"reporter"}
+	case "get_finding_traffic":
+		return []string{"reporter", "worker", "planner", "mainagent"}
+	case "ask_operator":
+		return []string{"worker"}
+	case "mcp_status":
+		return []string{"auto", "worker", "pentest"}
+	}
+	return []string{"auto"}
+}
+
 // --- schema helpers ---
 
 func strParam(desc string) map[string]any {
@@ -619,29 +640,42 @@ func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
 // caller task fails closed.
 func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 	return wrTool("update_finding_report",
-		"Write/update the [detailed report] of a registered vulnerability (full Markdown text, replaces the old content wholesale). Pass as finding_id the id report_finding returned (the number in \"finding recorded: <id>\"). A report should cover: vulnerability overview, impact and harm, reproduction steps, evidence/PoC, and fix recommendations.",
+		"Write/update the [detailed report] of a registered vulnerability (full Markdown text, replaces the old content wholesale). Pass the finding's exploration node id as finding_node_id (report_finding returns it as finding_node_id and as the number in \"finding recorded: <id>\"). finding_id is accepted as a legacy alias for that same node id; never pass the standalone finding record id (the finding_id field of the report_finding JSON, used by get_finding_traffic / bind_finding_traffic / set_finding_severity) here. A report should cover: vulnerability overview, impact and harm, reproduction steps, evidence/PoC, and fix recommendations.",
 		objSchema(map[string]any{
-			"finding_id":       map[string]any{"type": "integer", "description": "target vulnerability id (the id returned by report_finding)"},
+			"finding_node_id":  map[string]any{"type": "integer", "description": "exploration node id of the finding (report_finding: finding_node_id, or the number in \"finding recorded: <id>\")"},
+			"finding_id":       map[string]any{"type": "integer", "description": "deprecated alias of finding_node_id (the same exploration node id, kept for older prompts); never the standalone finding record id"},
 			"report":           strParam("full report text, Markdown format"),
 			"evidence_version": map[string]any{"type": "integer", "description": "evidence version returned by get_finding_traffic; prevents the report from overwriting newer evidence changes"},
 			"poe_level":        map[string]any{"type": "integer", "description": "proof-of-exploitation level 0-4: 1 error/timing/response variation, 2 structural manipulation, 3 actual data extracted, 4 critical impact. L3 is the minimum for verified. Omit or 0 when not proven."},
 			"evidence_quotes":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "exact lines copied from a bound proof/verification response body (get_finding_traffic). Never from memory; the server checks each one verbatim after whitespace normalization."},
-		}, "finding_id", "report"),
+		}, "report"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if agent.RunInfoFrom(ctx).TaskMode == db.TaskModeTriage {
 				return actool.Errorf("update_finding_report is unavailable in a finding-triage task: triage never modifies original findings"), nil
 			}
 			var a struct {
 				EvidenceVersion *int64          `json:"evidence_version"`
+				FindingNodeID   json.RawMessage `json:"finding_node_id"`
 				FindingID       json.RawMessage `json:"finding_id"`
 				Report          string          `json:"report"`
 				PoELevel        *int            `json:"poe_level"`
 				EvidenceQuotes  []string        `json:"evidence_quotes"`
 			}
 			_ = json.Unmarshal(in, &a)
-			nodeID := parseProfileID(a.FindingID) // reuses the "number or numeric string" parser
+			// finding_node_id is the explicit name; finding_id stays as a legacy
+			// alias for the same exploration node id. Both are the "number or
+			// numeric string" parser input; disagreeing values are refused instead
+			// of silently picking one.
+			nodeID := parseProfileID(a.FindingNodeID)
+			legacyID := parseProfileID(a.FindingID)
+			if nodeID > 0 && legacyID > 0 && nodeID != legacyID {
+				return actool.Errorf(fmt.Sprintf("finding_node_id (%d) and legacy finding_id (%d) disagree; pass finding_node_id only", nodeID, legacyID)), nil
+			}
 			if nodeID <= 0 {
-				return actool.Errorf("invalid finding_id"), nil
+				nodeID = legacyID
+			}
+			if nodeID <= 0 {
+				return actool.Errorf("finding_node_id is required (the exploration node id report_finding returned as finding_node_id)"), nil
 			}
 			poe := 0
 			if a.PoELevel != nil {
@@ -685,7 +719,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			if err := s.m.pg.SetFindingVerification(findingID, status, poe, note); err != nil {
 				return actool.Errorf("report saved, but verification not recorded: " + err.Error()), nil
 			}
-			msg := fmt.Sprintf("finding %d report updated (%d chars)\nverification: %s", nodeID, len(a.Report), status)
+			msg := fmt.Sprintf("finding report updated: finding_node_id=%d finding_id=%d (%d chars)\nverification: %s", nodeID, findingID, len(a.Report), status)
 			if status == db.VerificationVerified {
 				msg += fmt.Sprintf(" (POE L%d)", poe)
 			} else {
@@ -693,6 +727,65 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			}
 			return actool.Text(msg), nil
 		})
+}
+
+// seedUpdateFindingReportNodeIDParam adds the explicit finding_node_id property
+// to update_finding_report on existing DBs and relaxes the old required list
+// [finding_id, report] to [report] (the handler requires one of the two ids).
+// One-time and idempotent; the rest of the stored schema and the description
+// stay untouched so user edits survive (SeedTool is first-insert only).
+func (s *Server) seedUpdateFindingReportNodeIDParam() {
+	const flag = "update_finding_report_node_id_param_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	row, err := s.m.pg.GetTool("update_finding_report")
+	if err != nil {
+		log.Printf("[tools] load update_finding_report: %v", err)
+		return
+	}
+	if row == nil || !row.System {
+		_ = s.m.pg.SetSetting(flag, "true")
+		return
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(row.Schema, &schema); err != nil || schema == nil {
+		log.Printf("[tools] update_finding_report schema unreadable: %v", err)
+		return
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	if properties == nil {
+		properties = map[string]any{}
+		schema["properties"] = properties
+	}
+	changed := false
+	if _, ok := properties["finding_node_id"]; !ok {
+		codeProps, _ := s.toolUpdateFindingReport().InputSchema()["properties"].(map[string]any)
+		if prop, ok := codeProps["finding_node_id"]; ok {
+			properties["finding_node_id"] = prop
+			changed = true
+		}
+	}
+	if req, ok := schema["required"].([]any); ok && len(req) == 2 {
+		first, ok1 := req[0].(string)
+		second, ok2 := req[1].(string)
+		if ok1 && ok2 && first == "finding_id" && second == "report" {
+			schema["required"] = []any{"report"}
+			changed = true
+		}
+	}
+	if changed {
+		raw, err := json.Marshal(schema)
+		if err != nil {
+			return
+		}
+		agents, _ := json.Marshal(row.Agents)
+		if err := s.m.pg.UpdateTool(row.Key, row.Description, json.RawMessage(raw), agents, row.Enabled); err != nil {
+			log.Printf("[tools] update update_finding_report schema: %v", err)
+			return
+		}
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
 }
 
 // deriveTaskStatus mirrors listTasks' status derivation for the list_tasks tool.
@@ -715,26 +808,14 @@ func (s *Server) deriveTaskStatus(t *Task) string {
 func (s *Server) seedOrchestrationTools() {
 	// task-op + platform tools default-bind to the built-in Auto agent (it exists to
 	// operate the platform). SeedTool takes effect on first insert; rows already seeded in old DBs get the binding backfilled by seedAutoDefaultBindings.
-	autoAgents, _ := json.Marshal([]string{"auto"})
 	for _, t := range s.orchestrationTools() {
 		schema, _ := json.Marshal(t.InputSchema())
-		bindings := autoAgents
-		if t.Name() == "bind_finding_traffic" {
-			bindings = json.RawMessage(`["reporter"]`)
-		}
+		bindings, _ := json.Marshal(defaultAgentsForSeededTool(t.Name()))
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	for _, t := range s.platformTools() {
 		schema, _ := json.Marshal(t.InputSchema())
-		bindings := autoAgents
-		if t.Name() == "mcp_status" {
-			// health visibility is for the executors too, not just the platform agent
-			bindings = json.RawMessage(`["auto","worker","pentest"]`)
-		}
-		if t.Name() == "ask_operator" {
-			// operator input requests are an executor concern (captcha/OTP walls)
-			bindings = json.RawMessage(`["worker","pentest"]`)
-		}
+		bindings, _ := json.Marshal(defaultAgentsForSeededTool(t.Name()))
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	s.seedAccessTools()
@@ -749,9 +830,8 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedCompanyScopeUnbindV2()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
 	s.seedWorkerReadbackRebind()   // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
-	s.seedTaskCredentialBindings() // save/list_task_credential onto worker + pentest (one-time, #3)
+	s.seedTaskCredentialBindings() // save/list_task_credential onto worker (one-time, #3)
 	s.healListTaskCredentialsSchema()
-	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
 	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
@@ -762,15 +842,19 @@ func (s *Server) seedOrchestrationTools() {
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
-	s.seedFindingVerificationSchema() // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
-	s.seedFindingEvidenceSchema()     // optional counterevidence / confidence_rationale on report_finding, added once per DB
-	s.seedFactInputSchema()           // restore record_fact single/batch contracts
-	s.seedFactSourceSchema()          // source enum on record_fact, added once per DB
-	s.refreshRecordFactContract()     // record_fact publishes the current contract texts (one-time per flag)
-	s.seedTaskScopeDescription()      // add_task_scope: "coverage scope, not enforced" replaces the authorization-boundary text
-	// Note: pentest's default tool bindings need no migration — BuiltinToolSeeds already seeds
-	// list_assets/insert_assets/report_finding/list_findings/list_companies together with
-	// pentest at fresh initialization (no old DBs exist in this project, so no migration).
+	s.seedFindingVerificationSchema()      // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
+	s.seedUpdateFindingReportNodeIDParam() // explicit finding_node_id param (legacy finding_id alias) on update_finding_report
+	s.seedFindingEvidenceSchema()          // optional counterevidence / confidence_rationale on report_finding, added once per DB
+	s.seedFactInputSchema()                // restore record_fact single/batch contracts
+	s.seedFactSourceSchema()               // source enum on record_fact, added once per DB
+	s.refreshRecordFactContract()          // record_fact publishes the current contract texts (one-time per flag)
+	s.seedTaskScopeDescription()           // add_task_scope: "coverage scope, not enforced" replaces the authorization-boundary text
+	// Last: strip task-context-only tools from auto/pentest default bindings on
+	// existing DBs. It must run after every other seeder above so that a legacy
+	// migration (e.g. get_finding_traffic's old 6-role list) cannot re-add them
+	// after the cleanup. Fresh DBs never get these bindings in the first place;
+	// pentest's asset-store defaults come straight from BuiltinToolSeeds.
+	s.seedAutoTaskToolUnbind() // one-time, flag-guarded
 }
 
 // seedFactSourceSchema adds the source property (closed enum) to the record_fact
@@ -1059,7 +1143,7 @@ func (s *Server) reseedWorkerPrompt() {
 const reporterToolCallMessage = "A vulnerability was just registered via report_finding. Read finding_id (the standalone vulnerability record ID) and finding_node_id (the exploration node ID) from the returned JSON, " +
 	"then read the current evidence list and its version with get_finding_traffic(finding_id) first (an empty list is normal — write the report as usual); " +
 	"if your run instructions enable auto-binding, verify and associate this vulnerability's traffic before reading. Use finding_node_id for node details." +
-	"Finally call update_finding_report(finding_id=finding_node_id, report, evidence_version=the version actually read) to save; " +
+	"Finally call update_finding_report(finding_node_id=finding_node_id, report, evidence_version=the version actually read) to save; " +
 	"evidence_version must be passed, or the report will be permanently marked as needing an update. Do not mix up the two kinds of id."
 
 // Legacy trigger message (0.3.8 and earlier). Only records still matching it verbatim are migrated/overwritten; user-modified ones stay as-is.
@@ -1146,16 +1230,62 @@ func (s *Server) seedReporterAgent() {
 	log.Printf("[reporter] seeded the 'report writer' agent + finding trigger")
 }
 
-// seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so
-// conversation-context agents can call it without requiring an intent_id.
-func (s *Server) seedAutoReportFindingBinding() {
-	const flag = "auto_report_finding_v1"
+// autoTaskOnlyTools are tools whose handler requires a task run context
+// (RunInfo.TaskID > 0) or an exploration store. Auto and pentest run as task-less
+// chat agents, so a default binding to them would refuse every call. They are
+// removed from those defaults on existing DBs by seedAutoTaskToolUnbind and are
+// never added by the seeders above (BuiltinToolSeeds / accessToolBindings /
+// platform tool seeds). Explicit opt-in on the tools page still works.
+var autoTaskOnlyTools = []string{
+	"report_finding",        // auto + pentest
+	"update_finding_report", // auto
+	"get_finding_traffic",   // auto (requires findingCallerTaskIDs)
+	"bind_finding_traffic",  // auto (seed default is reporter only, §5.7)
+	"list_findings",         // pentest (exploration graph)
+	"save_task_credential",  // pentest
+	"list_task_credentials", // pentest
+	"ask_operator",          // pentest
+	"access_list",           // auto + pentest (all access_* need RunInfo.TaskID)
+	"access_get",            // auto + pentest
+	"access_exec",           // pentest
+	"access_c2_task",        // pentest
+	"access_c2_list",        // auto + pentest
+	"access_c2_listener_start",
+	"access_c2_listener_stop",
+	"access_c2_payload_generate",
+	"access_c2_payload_delete",
+	"access_c2_payload_stage",
+	"access_file_list",
+	"access_file_read",
+	"access_download",
+}
+
+func isAutoTaskOnlyTool(key string) bool {
+	for _, k := range autoTaskOnlyTools {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// seedAutoTaskToolUnbind strips the task-context-only tools off auto's and
+// pentest's default bindings ONCE on existing DBs (guarded by a settings flag).
+// Fresh DBs never get these bindings any more (BuiltinToolSeeds / accessToolBindings
+// / platform tool seeds above). A user who deliberately re-binds one of them after
+// this migration keeps it: the flag makes the removal one-shot.
+func (s *Server) seedAutoTaskToolUnbind() {
+	const flag = "auto_task_tool_unbind_v1"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("auto", []string{"report_finding"}); err != nil {
-		log.Printf("[auto] report_finding default binding failed: %v", err)
-		return
+	for _, agentKey := range []string{"auto", "pentest"} {
+		for _, key := range autoTaskOnlyTools {
+			if err := s.m.pg.RemoveAgentFromTool(agentKey, key); err != nil {
+				log.Printf("[%s] failed to unbind task-only tool %s: %v", agentKey, key, err)
+				return // flag not set; retried on next startup
+			}
+		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 }
@@ -1288,20 +1418,18 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 // they had been added to WorkerTools(), so any DB that ran that migration lost them.
 // Fresh DBs already have them via WorkerTools() and this is a harmless no-op there.
 // One-shot + flag-guarded so a user who later deliberately unbinds them isn't overridden.
-// seedTaskCredentialBindings binds the task-credential tools onto worker and
-// pentest ONCE (guarded by a settings flag), so existing DBs seeded before #3
-// still get them — fresh DBs already have them via WorkerTools()/the pentest
-// catalog seed. A user who deliberately unbinds them is not overridden.
+// seedTaskCredentialBindings binds the task-credential tools onto worker ONCE
+// (guarded by a settings flag), so existing DBs seeded before #3 still get them -
+// fresh DBs already have them via WorkerTools(). Pentest is a task-less chat and no
+// longer gets them (seedAutoTaskToolUnbind strips old bindings).
 func (s *Server) seedTaskCredentialBindings() {
 	const flag = "task_credential_bindings_v1"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	for _, agentKey := range []string{"worker", "pentest"} {
-		if err := s.m.pg.AddAgentToToolBinding(agentKey, []string{"save_task_credential", "list_task_credentials"}); err != nil {
-			log.Printf("[%s] task-credential default binding failed: %v", agentKey, err)
-			return // flag not set; retried on next startup
-		}
+	if err := s.m.pg.AddAgentToToolBinding("worker", []string{"save_task_credential", "list_task_credentials"}); err != nil {
+		log.Printf("[worker] task-credential default binding failed: %v", err)
+		return // flag not set; retried on next startup
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 }
@@ -1344,6 +1472,9 @@ func (s *Server) seedAutoDefaultBindings() {
 	}
 	keys := make([]string, 0, len(platformToolKeys)+12)
 	for _, t := range s.orchestrationTools() {
+		if isAutoTaskOnlyTool(t.Name()) {
+			continue // task-context-only: a task-less Auto chat can never call it
+		}
 		keys = append(keys, t.Name())
 	}
 	keys = append(keys, platformToolKeys...)

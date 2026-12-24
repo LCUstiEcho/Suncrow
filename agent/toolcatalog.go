@@ -56,15 +56,20 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// into the store. Shares the same managed tools with mainagent; the web UI can
 		// edit description/schema and check them per agent.
 		"goals": {ts.setGoals(), ts.setConstraints()},
-		// auto binds the orchestration/goal/constraint + finding/asset tools by default;
-		// other domain tools can be checked on demand in the UI.
+		// auto binds the orchestration/goal/constraint + asset tools by default;
+		// other domain tools can be checked on demand in the UI. Task-context-only
+		// tools (report_finding, the access_* plane) are NOT default-bound: Auto runs
+		// as a task-less chat and they would refuse every call (see server
+		// autoTaskOnlyTools / seedAutoTaskToolUnbind).
 		// New databases are seeded from here; old databases are migrated by seedAutoDefaultBindings
 		// and seedAutoGoalConstraintBindings.
-		"auto": {ts.addFinding(), ts.insertAssets(), ts.ingestAssetObservations(), ts.addCompanyScope(), ts.listAssets(), ts.getAssetContext(), ts.listCompanies(), ts.setGoals(), ts.setConstraints()},
-		// pentest (solo pentest agent) binds by default: list assets / insert assets /
-		// report finding / list findings / list companies.
-		// New databases are seeded from here; old databases are migrated by seedPentestDefaultBindings.
-		"pentest": {ts.listAssets(), ts.getAssetContext(), ts.insertAssets(), ts.ingestAssetObservations(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials()},
+		"auto": {ts.insertAssets(), ts.ingestAssetObservations(), ts.addCompanyScope(), ts.listAssets(), ts.getAssetContext(), ts.listCompanies(), ts.setGoals(), ts.setConstraints()},
+		// pentest (solo pentest agent) is a task-less chat run: it binds only the
+		// asset-store tools that work without a task context (list/insert/ingest/
+		// get_asset_context/list_companies). Task-context-only tools
+		// (report_finding, list_findings, task credentials, A13 access tools,
+		// ask_operator) would refuse every call in chat and are no longer default-bound.
+		"pentest": {ts.listAssets(), ts.getAssetContext(), ts.insertAssets(), ts.ingestAssetObservations(), ts.listCompanies()},
 	}
 }
 

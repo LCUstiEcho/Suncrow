@@ -89,6 +89,56 @@ func TestAddCompanyScopeDefaultBinding(t *testing.T) {
 	t.Fatal("add_company_scope not seeded")
 }
 
+// TestTaskOnlyToolsNotDefaultBoundToTasklessChat pins §5.2: auto and pentest run
+// as task-less chat agents, so task-context-only tools must not be default-bound
+// to them (their handlers refuse without RunInfo.TaskID / an exploration store).
+// The task roles keep them; pentest keeps the asset-store tools that do work in
+// chat.
+func TestTaskOnlyToolsNotDefaultBoundToTasklessChat(t *testing.T) {
+	seeds := map[string][]string{}
+	for _, s := range BuiltinToolSeeds() {
+		seeds[s.Key] = s.Agents
+	}
+	hasAgent := func(key, role string) bool {
+		for _, a := range seeds[key] {
+			if a == role {
+				return true
+			}
+		}
+		return false
+	}
+	for _, tc := range []struct{ key, role string }{
+		{"report_finding", "auto"},
+		{"report_finding", "pentest"},
+		{"list_findings", "pentest"},
+		{"save_task_credential", "pentest"},
+		{"list_task_credentials", "pentest"},
+	} {
+		if _, ok := seeds[tc.key]; !ok {
+			t.Fatalf("%s not seeded", tc.key)
+		}
+		if hasAgent(tc.key, tc.role) {
+			t.Errorf("%s must not be default-bound to task-less %s (agents=%v)", tc.key, tc.role, seeds[tc.key])
+		}
+	}
+	for _, tc := range []struct{ key, role string }{
+		{"report_finding", "worker"},
+		{"report_finding", "planner"},
+		{"report_finding", "mainagent"},
+		{"save_task_credential", "worker"},
+		{"list_task_credentials", "worker"},
+	} {
+		if !hasAgent(tc.key, tc.role) {
+			t.Errorf("%s lost its %s default binding (agents=%v)", tc.key, tc.role, seeds[tc.key])
+		}
+	}
+	for _, key := range []string{"list_assets", "get_asset_context", "insert_assets", "ingest_asset_observations", "list_companies"} {
+		if !hasAgent(key, "pentest") {
+			t.Errorf("pentest lost chat-capable asset tool %s (agents=%v)", key, seeds[key])
+		}
+	}
+}
+
 // TestObjDropsBlankRequired: obj never emits a blank required name, and omits the
 // "required" key entirely when no real name is left.
 func TestObjDropsBlankRequired(t *testing.T) {

@@ -17,6 +17,10 @@
 > `callerTaskID` 并逐项校验 finding 与 target case；同时落地 §5.26：任务运行通过
 > `WithRunToolSet` 挂载的 per-task ToolSet 解析“额外绑定”的域工具，`ToolResolve` 不再把 task-less
 > 全局实例或 `task_id` 委托包装注入任务角色。未标注“已修复/已落地”的条目仍是待办。
+> 第四轮（2026-12-24）落地 §5.2、§5.6、§5.7：`auto`/`pentest` 的默认绑定去掉任务型工具并加一次性清理
+> 迁移（`seedAutoTaskToolUnbind`）；`update_finding_report` 增加显式 `finding_node_id`，`finding_id` 保留为
+> 同义 legacy alias 且冲突拒绝；orchestration/platform 工具的默认绑定统一由 `defaultAgentsForSeededTool`
+> 给出，首次 seed 与“恢复默认”不再叠加出 `auto` 绑定。未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -193,8 +197,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `planner` | 否 | 任务循环内运行，有 task sandbox | 自动（任务引擎） |
 | `mainagent` | 否 | 任务内会话/编排，有 task 上下文 | 任务详情 → 会话 |
 | `worker` | 否 | 任务内执行 intent，有 task sandbox | 自动（任务引擎） |
-| `auto` | 是 | 编排/平台工具可用（无 S/WebFetch）；`report_finding`、`update_finding_report`、3 个 access 是死绑定（§5.2） | 聊天页 |
-| `pentest` | 是 | 只剩文件工具 + 资产库读写；Bash/WebFetch/api-recon 不可用，任务型绑定必失败（§5.9、§5.11） | 聊天页（当前默认难以完成渗透） |
+| `auto` | 是 | 编排/平台工具可用（无 S/WebFetch）；任务型工具默认绑定已移除（§5.2、§5.7 已修复） | 聊天页 |
+| `pentest` | 是 | 只剩文件工具 + 资产库读写；任务型默认绑定已移除（§5.2 已修复），Bash/WebFetch/api-recon 仍不可用（§5.9、§5.11） | 聊天页（当前默认难以完成渗透） |
 | `reporter` | 是（误露） | 仅 `report_finding` 触发的运行可用（带 `SourceTasks`）；手工会话失败（§5.10） | 自动（`report_finding` 触发） |
 | `retester` | 是（误露） | 仅 finding 复测入口可用（有 retest sandbox 上下文）；手工会话失败（§5.10） | finding 详情 → 开始复测 |
 
@@ -255,32 +259,30 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   `get_worker_trace`、`node_detail`、`knowledge_lookup`、`lease_status`、`wait_for_lease`、`task_brief`、FC2。
   它故意不拿 `MultiEdit`、`Glob`、`Grep`；资产覆盖关闭时移除 `record_coverage`。
   见 `agent/tools_insert.go:991`、`agent/worker.go:652`。
-- **`auto`**：无 S、`WebFetch`、Skill、MCP。默认由 DB 绑定注入 14 个 orchestration 工具
+- **`auto`**：无 S、`WebFetch`、Skill、MCP。默认由 DB 绑定注入 chat 可用的 orchestration 工具
   （`list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`get_task_graph`、
   `list_task_findings`、`add_task_hint`、`get_task_worker_trace`、`list_task_worker_traces`、
-  `search_task_worker_traces`、`get_task_node_detail`、`update_finding_report`、`get_finding_traffic`、
-  `bind_finding_traffic`）、平台工具（`mcp_status`、`create_skill`、`update_skill_file`、
-  `create_custom_tool`、`update_custom_tool`、`create_mcp`、`update_mcp`、`delete_assets_by_host`）、
-  3 个 access 工具（`access_list`、`access_get`、`access_c2_list`），以及 `insert_assets`、
-  `ingest_asset_observations`、`add_company_scope`、`list_assets`、`get_asset_context`、`list_companies`、
-  `set_goals`、`set_constraints`、`report_finding`。**但 Auto 也是无任务上下文的 chat 运行**：
-  `report_finding`、`update_finding_report` 会因无任务上下文失败；`access_list`、`access_get`、
-  `access_c2_list` 会在 `accessToolTask` 处报 “access tools require a task run context”。
-  `get_finding_traffic` 不校验 TaskID（§5.8）；`bind_finding_traffic` 默认被
-  `agent_traffic_binding=false` 隐藏，开启后同样走无归属校验的 `agentFindingTrafficAccess`。
+  `search_task_worker_traces`、`get_task_node_detail`）、平台工具（`mcp_status`、`create_skill`、
+  `update_skill_file`、`create_custom_tool`、`update_custom_tool`、`create_mcp`、`update_mcp`、
+  `delete_assets_by_host`），以及 `insert_assets`、`ingest_asset_observations`、`add_company_scope`、
+  `list_assets`、`get_asset_context`、`list_companies`、`set_goals`、`set_constraints`。任务型工具
+  `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`、`ask_operator`
+  与全部 `access_*` 不再默认绑定（§5.2、§5.7 已修复），旧库由 `seedAutoTaskToolUnbind` 一次性摘除。
   平台工具中 `delete_assets_by_host` 是无强制确认的全局硬删除（§5.17）；`create_skill` /
-   `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
-- **`pentest`**：默认是 S、`WebFetch`、`api-recon`；DB 默认绑定为 `list_assets`、`get_asset_context`、
-  `insert_assets`、`ingest_asset_observations`、`report_finding`、`list_findings`、`list_companies`、
-  `save_task_credential`、`list_task_credentials`、`mcp_status`、`ask_operator`、`get_finding_traffic` 和
-  A13；默认没有 traffic analysis 工具。见 `agent/toolcatalog.go:67`、`server/access_tools.go:49`。
+  `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
+- **`pentest`**：默认是 S、`WebFetch`、`api-recon`；DB 默认绑定只剩 chat 可用的资产库工具
+  `list_assets`、`get_asset_context`、`insert_assets`、`ingest_asset_observations`、`list_companies`
+  （§5.2 已修复）。`report_finding`、`list_findings`、凭据、`ask_operator`、`get_finding_traffic`、A13
+  不再默认绑定；默认没有 traffic analysis 工具。prompt 仍引用这些工具、运行上下文仍无 sandbox
+  （§5.9、§5.11）。见 `agent/toolcatalog.go`、`server/access_tools.go`。
   **但 `pentest` 是 chat 运行**（`ChatAgent` 只写 `RunInfo{SessionID}`，没有 `TaskID`，见
-  `agent/chat.go:264`），上述默认绑定里依赖任务/exploration 上下文的工具在对话中会直接报错：
+  `agent/chat.go:264`），任务型工具若被手动重新绑定，在对话中仍会直接报错：
   `report_finding`、`list_findings`、`save_task_credential`、`list_task_credentials`、`ask_operator`
-  （还要求 `IntentID`）以及全部 A13 access 工具。真正可用的是 S 中的文件工具与 `Sleep`、`mcp_status`
+  （还要求 `IntentID`）、`get_finding_traffic`（需要所属任务或触发来源，见 §5.8）以及全部 A13 access 工具。
+  默认真正可用的是 S 中的文件工具与 `Sleep`、`mcp_status`
   和直接基于 AssetStore 的资产工具：资产读工具在 `taskID<=0` 时不做 task scope 过滤
-  （`db/asset_dsl.go:777`），写入类工具另受 ingest 授权公司范围约束。`get_finding_traffic` 不要求
-  TaskID，见 §5.8。`api-recon` Skill 虽然默认开启，但其步骤依赖 Bash/python3/curl，required 的 chat
+  （`db/asset_dsl.go:777`），写入类工具另受 ingest 授权公司范围约束。
+  `api-recon` Skill 虽然默认开启，但其步骤依赖 Bash/python3/curl，required 的 chat
   里无法执行脚本（`skills/api-recon/SKILL.md:95`、`:151`）。S 中的 `Bash` 与 `WebFetch` 只在
   `SUNCROW_SANDBOX=off` 时才真正可执行；默认 `required` 下调用必失败，见 §5.9。它的默认 prompt 还引用
   多个未绑定或只在任务上下文才可用的工具，见 §5.11。
@@ -335,11 +337,11 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
-| `auto` | 定位是平台管理员/全局编排，但默认集混入“必失败”和“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；默认含 `report_finding`、`update_finding_report`、3 个 access 等无任务上下文必失败项（§5.2）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18）；`bind_finding_traffic` 被叠加绑定（§5.7） |
-| `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 默认绑定中 `report_finding`/`list_findings`/凭据/`ask_operator`/A13 均需 Task/Intent 上下文；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑；prompt 引用未绑定/不可用工具（§5.9、§5.11）；`run_seconds=0`（§5.12） |
+| `auto` | 定位是平台管理员/全局编排，但默认集仍含“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
+| `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 任务型默认绑定已移除（§5.2 已修复），但 prompt 仍引用未绑定/不可用工具；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑（§5.9、§5.11）；`run_seconds=0`（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
-| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；可误绑任务型工具（必失败或越界，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
+| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败或越界；工具作用域元数据/告警仍待办，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
 | triage 任务模式 | 最小 allowlist 设计正确，FC5 范围已统一 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 共用同一“本任务 + 直接来源任务”范围谓词（§5.25 已修复） |
 
 **目标默认分配（建议）。** 不改变“默认保守、按需显式授权”的总原则，只收敛与运行上下文/职责不匹配的默认项。
@@ -381,7 +383,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   继续走目标门禁/代理；工具级白名单（`mcp_tool_name`）落地前，UI 必须写明“一台 server 全量暴露”。
 
 **迁移顺序。** 先修运行上下文和失败面（§5.9、§5.11、§5.19、§5.25、§5.13、§5.8），再移除默认集中的
-死绑定与越界写入（§5.2、§5.24、§5.27、§5.17），最后补工具缺口（§3.5）和按角色的 Skill/MCP 推荐包；
+死绑定与越界写入（§5.2 已落地；§5.24、§5.27、§5.17 待办），最后补工具缺口（§3.5）和按角色的
+Skill/MCP 推荐包；
 否则“改了默认分配”也可能只是把不可用工具换成另一个不可用工具。工具页层面建议补“作用域元数据”
 （`chat-capable` / `task-run` / `global-admin` / `destructive`）并按组展示：`enabled=false` 的工具不建议
 进入“全选”的默认结果（当前全选只过滤 capture 门控的流量工具，仍会勾选 disabled 工具，形成重新启用后
@@ -530,7 +533,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    “只写报告”的 `reporter` 实际默认拥有 Bash、文件写和 WebFetch，取消工具绑定也关不掉（required 模式下
    Bash/WebFetch 不可执行，见 §5.9）。建议为 reporter 这类角色裁剪代码侧基础工具，或在工具页明确分成
    “代码固定能力 / DB 可配置绑定 / Skill / MCP”。
-2. **无任务上下文角色被绑定了任务型工具（`auto`、`pentest`、自建对话 Agent）。**
+2. **【已修复 §5.2】无任务上下文角色被绑定了任务型工具（`auto`、`pentest`、自建对话 Agent）。**
    `auto` 默认绑定 `report_finding`，但 Auto 的域工具来自 `buildDomainReg` 的无任务 ToolSet，
    `report_finding` 会直接返回“requires a task context”；它的 `update_finding_report` 与 3 个 access 工具
    也会在无 TaskID 时失败。`pentest` 同样是 chat 运行
@@ -543,6 +546,19 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    global）并在工具页阻止或警告错误绑定；短期至少移除 Auto 的 `report_finding`、`update_finding_report`
    与 3 个 access 工具的默认绑定，并收敛 `pentest` 的任务型默认绑定。
    见 `server/assembly.go:416`、`agent/tools.go:2037`、`agent/tools.go:611`、`server/access_tools.go:149`。
+   **已修复（默认绑定部分）：** `agent/toolcatalog.go` 的 `builtinToolsByAgent()` 不再给 `auto` 默认
+   `report_finding`，`pentest` 只保留 chat 可用的资产库工具（`list_assets`/`get_asset_context`/
+   `insert_assets`/`ingest_asset_observations`/`list_companies`）；`server/access_tools.go` 的
+   `accessToolBindings` 改为只绑 `worker`；`server/orchestration.go` 的 `defaultAgentsForSeededTool` 统一
+   给出 orchestration/platform 工具的默认绑定（`ask_operator`→worker、`update_finding_report`/
+   `bind_finding_traffic`→reporter、`get_finding_traffic`→reporter/worker/planner/mainagent、
+   `mcp_status`→auto/worker/pentest），首次 seed 与工具页“恢复默认”共用它；`seedTaskCredentialBindings`
+   只绑 worker。旧库由 `seedAutoTaskToolUnbind`（flag `auto_task_tool_unbind_v1`）在
+   `seedOrchestrationTools` 末尾一次性从 `auto`/`pentest` 摘除 `autoTaskOnlyTools`；之后用户主动重绑不会被
+   覆盖。**仍待办：** 工具作用域元数据、工具页阻止/告警、自建 chat Agent 的绑定提示。测试：
+   `agent/toolcatalog_test.go` 的 `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
+   `server/taskless_chat_default_bindings_test.go` 的 `TestAccessToolBindingsExcludeTasklessChat`、
+   `TestAutoAndPentestTaskToolUnbindMigration`、`TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat`。
 3. **`goals` 绕过统一工具治理。**
    `goals` 直接构造固定工具并启动 session，不经过 `AugmentTools/ToolResolve`；它实际还硬编码了 catalog
    未声明为 goals 默认工具的 `add_task_scope`。因此 UI 解绑、禁用和 schema 覆盖对 goals 不生效。建议让
@@ -553,19 +569,33 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 5. **能力清单需要通过合同测试防漂移。**
    现有测试主要验证代码基础集，较少验证“默认 DB 绑定 + AugmentTools + ToolResolve”后的最终有效工具。
    建议为每个内置角色补一条解析后工具集合断言，并与本文清单对应。
-6. **Finding ID 语义不统一，容易让 Agent 用错 ID。**
+6. **【已修复 §5.6】Finding ID 语义不统一，容易让 Agent 用错 ID。**
    `get_finding_traffic`、`bind_finding_traffic` 和新的 `set_finding_severity` 应使用 standalone finding ID；
    `update_finding_report` 的参数虽然叫 `finding_id`，实际仍要求 exploration node ID。当前只靠 prompt
    guidance 区分。建议新增工具统一使用 standalone ID，`update_finding_report` 增加明确的
    `finding_node_id` 名称并保留兼容别名，同时返回结构始终带 `id_kind` 或两类 ID 的显式字段。见
    `agent/finding_workflow.go:13`。
-7. **一次性默认绑定迁移会叠加出与 seed 意图不一致的结果。**
+   **已修复：** `update_finding_report` 新增显式 `finding_node_id`（exploration node id），`finding_id` 保留
+   为同一 node id 的 legacy alias；两者同时给出且不一致时拒绝，schema 的 `required` 改为 `[report]`；
+   成功回执同时输出 `finding_node_id` 与 standalone `finding_id`。旧库由
+   `seedUpdateFindingReportNodeIDParam`（flag `update_finding_report_node_id_param_v1`）一次性补属性/放宽
+   required，保留用户编辑过的描述与自定义属性。reporter prompt、`get_finding_traffic` 描述与
+   `findingIDGuidance` 同步。测试：`TestUpdateFindingReportNodeIDParamMigration`、
+   `TestUpdateFindingReportAcceptsFindingNodeIDAndLegacyAlias`。
+7. **【已修复 §5.7】一次性默认绑定迁移会叠加出与 seed 意图不一致的结果。**
    `seedOrchestrationTools` 对 `bind_finding_traffic` 特意只写 `["reporter"]`，但同一函数随后调用的
    `seedAutoDefaultBindings` 会在首次启动时把 `orchestrationTools()` 全量补绑给 `auto`（含该工具），
    因此全新库上 Auto 实际也持有 `bind_finding_traffic`（当前由默认关闭的 `agent_traffic_binding` 隐藏）。
    新增“只默认绑定给某个角色”的工具时，必须核对 `seedOrchestrationTools`、`seedAutoDefaultBindings` 与
    各 `seedXxxBindings` 的叠加结果，必要时在 seed 之后显式覆盖绑定，并补一条默认绑定断言测试。
    见 `server/orchestration.go:677`、`:1280`。
+   **已修复：** `seedAutoDefaultBindings` 跳过 `autoTaskOnlyTools`；`seedAutoReportFindingBinding` 移除；
+   `seedOrchestrationTools` 与工具页“恢复默认”（`pgResetTool`）统一用 `defaultAgentsForSeededTool`，
+   `bind_finding_traffic`/`update_finding_report` 只默认绑 reporter、`get_finding_traffic` 只绑
+   task-scoped readers；`seedFindingWorkflowTools` 的 `get_finding_traffic` 迁移目标也不再包含
+   auto/pentest；`seedAutoTaskToolUnbind` 位于 `seedOrchestrationTools` 末尾做一次性清理，避免被后续
+   seeder 重新加回。测试：`TestAutoAndPentestTaskToolUnbindMigration`、
+   `TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat`。
 8. **【已修复】流量证据读写的归属校验在 chat 运行下缺位。**
    `get_finding_traffic` 与 `bind_finding_traffic` 只调用 `agentFindingTrafficAccess`；该函数只在
    `RunInfo.TaskID > 0` 时校验 `findingProvenanceInTask`，`TaskID == 0` 直接放行
@@ -1271,9 +1301,13 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `hostTools(ctx)` 按 `SandboxRunInfo` 决定是否注入 Bash/WebFetch 与 command/script/http 自定义工具
    （含 deferred 广告），并在 prompt 说明无沙箱执行上下文；fail-closed 未放宽（§5.9）。中期方案（为
    `pentest` 提供独立 sandbox 会话）仍需产品决策，尚未实施。
-4. **P1：处理无任务上下文的死绑定。** 移除 Auto 的 `report_finding`、`update_finding_report` 与 3 个
-   access 工具的默认绑定；同步收敛 `pentest` 的任务型默认绑定（或按角色拆出真正的 chat 工具集）；为
-   任务型工具增加作用域元数据、绑定阻止或告警。
+4. **【部分已落地】P1：处理无任务上下文的死绑定。** 已落地：`auto`/`pentest` 的默认绑定去掉任务型工具
+   （`report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`、`ask_operator`、
+   凭据工具、全部 `access_*`），`accessToolBindings`/`ask_operator`/凭据只默认绑任务角色，旧库由
+   `seedAutoTaskToolUnbind` 一次性清理；`seedAutoDefaultBindings` 不再把 `autoTaskOnlyTools` 叠加给
+   `auto`（§5.2、§5.7 已修复；`TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
+   `TestAccessToolBindingsExcludeTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration` 覆盖）。
+   **仍待办：** 为任务型工具增加作用域元数据、工具页绑定阻止或告警、自建 chat Agent 的绑定提示。
 5. **P1：对齐 `pentest` 的 prompt、默认绑定与运行上下文。** 要么给它真正的 task 运行时（TaskID/
    IntentID、sandbox scope、finding 归属），要么把 prompt 改成 chat 专用并只保留 chat 可用的工具；
    prompt 引用的每个工具必须在默认工具面和当前运行上下文里真实可用（§5.11），并确认 `run_seconds=0`
@@ -1284,8 +1318,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `RunInfo.AgentKey` / `RunInfo.TaskID` / `SourceTasks` 收窄：`auto` 保留全局编排，其它调用方只能访问
    自己的任务或触发来源任务，手工会话拒绝（§5.13）。仍待做：可显式授予的自定义全局能力。
 8. **P1：统一 goals 的工具治理路径。** 让 DB 禁用、schema 覆盖和代码固定工具的行为一致。
-9. **P1：统一 Finding ID 语义。** 新工具只接受 standalone ID；旧 `update_finding_report` 改成显式
-   `finding_node_id` 并提供兼容期，降低 Agent 因同名 ID 语义不同而写错目标的风险。
+9. **【已落地】P1：统一 Finding ID 语义。** 新工具只接受 standalone ID；`update_finding_report` 增加显式
+   `finding_node_id`，`finding_id` 作为同一 node id 的 legacy alias 保留，二者冲突拒绝，成功回执同时给出
+   两类 ID（§5.6 已修复；`TestUpdateFindingReportNodeIDParamMigration`、
+   `TestUpdateFindingReportAcceptsFindingNodeIDAndLegacyAlias` 覆盖）。
 10. **P1：给全局资产硬删除增加强制确认。** `delete_assets_by_host` 必须离开普通 Auto 默认能力，或每次
     经不可绕过的 operator 审批；提交前提供匹配范围 dry-run，并记录完整审计，不能让模型一次调用即可跨任务
     清空资产（§5.17）。
@@ -1431,9 +1467,12 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   在会话创建路径仍默认不继承。
 - **角色基础能力：** 按最终产品策略决定 reporter 是否保留 S/WebFetch；无论保留与否，工具页或文档都必须
   如实列出不可由 DB 绑定关闭的能力，不能把它们显示成普通可解绑工具。
-- **任务型绑定：** Auto 的解析后工具集中不再出现必然报错的 `report_finding`、`update_finding_report` 与
-  3 个 access 工具；`pentest` 默认绑定不再包含 chat 运行下必然报错的任务型工具（或工具页明确标注不可用）；
-  任务型工具被错误绑定到无任务 Agent 时有阻止或明确告警。
+- **任务型绑定：** Auto 的解析后工具集中不再出现必然报错的 `report_finding`、`update_finding_report`、
+  `get_finding_traffic`、`bind_finding_traffic`、`ask_operator` 与 access 工具；`pentest` 默认绑定不再包含
+  chat 运行下必然报错的任务型工具（§5.2、§5.7 已落地：默认绑定 + 一次性清理迁移，
+  `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration`、
+  `TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat` 覆盖）。**仍待办：** 任务型工具被手动错误
+  绑定到无任务 Agent 时的阻止或明确告警（工具作用域元数据）。
 - **`pentest` 可用性：** `pentestDefaultTmpl` 引用的每个工具要么默认绑定且在默认运行上下文真实可用，
   要么从 prompt 中移除；默认 `required` 部署下 `pentest` 要么具备可用的执行/联网能力（绑定 operator
   批准 scope 的 sandbox），要么不作为“可完成 solo 渗透”的入口暴露；`report_finding`/`list_findings`/

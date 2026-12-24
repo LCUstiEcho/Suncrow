@@ -103,7 +103,9 @@ func (s *Server) seedFindingWorkflowTools() {
 			return
 		}
 	}
-	if _, err := s.m.pg.Exec(`UPDATE tools SET agents=$1::jsonb WHERE key='get_finding_traffic' AND system AND agents @> '["auto","reporter"]'::jsonb AND jsonb_array_length(agents)=2`, `["auto","reporter","worker","planner","mainagent","pentest"]`); err != nil {
+	// auto/pentest are task-less chats and are not bound: only the task-scoped
+	// readers (plus reporter) keep get_finding_traffic.
+	if _, err := s.m.pg.Exec(`UPDATE tools SET agents=$1::jsonb WHERE key='get_finding_traffic' AND system AND agents @> '["auto","reporter"]'::jsonb AND jsonb_array_length(agents)=2`, `["reporter","worker","planner","mainagent"]`); err != nil {
 		return
 	}
 	// Replace the previous code default only; preserve customized binding lists.

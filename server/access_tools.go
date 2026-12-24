@@ -46,20 +46,25 @@ func (s *Server) accessTools() []actool.CoreTool {
 
 // accessToolBindings is also used by the one-time backfill for databases that
 // already seeded the tools table before these tools existed.
+//
+// Every access_* handler refuses without a task run context
+// (accessToolTask -> RunInfo.TaskID > 0). Auto and pentest are task-less chat
+// agents, so they are NOT default-bound any more: the bindings are worker-only
+// (explicit opt-in for other roles stays available in the tools page).
 var accessToolBindings = map[string][]string{
-	"access_list":                {"auto", "worker", "pentest"},
-	"access_get":                 {"auto", "worker", "pentest"},
-	"access_exec":                {"worker", "pentest"},
-	"access_c2_task":             {"worker", "pentest"},
-	"access_c2_list":             {"auto", "worker", "pentest"},
-	"access_c2_listener_start":   {"worker", "pentest"},
-	"access_c2_listener_stop":    {"worker", "pentest"},
-	"access_c2_payload_generate": {"worker", "pentest"},
-	"access_c2_payload_delete":   {"worker", "pentest"},
-	"access_c2_payload_stage":    {"worker", "pentest"},
-	"access_file_list":           {"worker", "pentest"},
-	"access_file_read":           {"worker", "pentest"},
-	"access_download":            {"worker", "pentest"},
+	"access_list":                {"worker"},
+	"access_get":                 {"worker"},
+	"access_exec":                {"worker"},
+	"access_c2_task":             {"worker"},
+	"access_c2_list":             {"worker"},
+	"access_c2_listener_start":   {"worker"},
+	"access_c2_listener_stop":    {"worker"},
+	"access_c2_payload_generate": {"worker"},
+	"access_c2_payload_delete":   {"worker"},
+	"access_c2_payload_stage":    {"worker"},
+	"access_file_list":           {"worker"},
+	"access_file_read":           {"worker"},
+	"access_download":            {"worker"},
 	"access_file_write":          {},
 	"access_upload":              {},
 }

@@ -931,14 +931,15 @@ func (s *Server) pgResetTool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
-	// orchestration/platform tools (auto agent) — default-bind to "auto".
-	autoAgents, _ := json.Marshal([]string{"auto"})
+	// orchestration/platform tools — same default bindings as first-insert seeding,
+	// so "restore defaults" never re-creates a task-less auto/pentest binding.
 	for _, t := range append(s.orchestrationTools(), s.platformTools()...) {
 		if t.Name() != key {
 			continue
 		}
 		schema, _ := json.Marshal(t.InputSchema())
-		if err := pg.UpsertToolForce(t.Name(), t.Description(), schema, autoAgents); err != nil {
+		agents, _ := json.Marshal(defaultAgentsForSeededTool(t.Name()))
+		if err := pg.UpsertToolForce(t.Name(), t.Description(), schema, agents); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
