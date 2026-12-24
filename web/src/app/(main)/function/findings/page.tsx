@@ -1270,7 +1270,7 @@ export default function FindingsPage() {
             <InputGroup className="w-full sm:w-72">
               <InputGroupInput
                 type="search"
-                className="text-xs"
+                className="text-xs md:text-xs"
                 value={search}
                 onChange={(event) => dispatch({ type: "filterChanged", patch: { search: event.target.value } })}
                 placeholder={t("Search findings")}

@@ -517,7 +517,7 @@ export function IssuesView({ company }: { company?: string }) {
         <InputGroup className="w-full sm:w-72">
           <InputGroupInput
             type="search"
-            className="text-xs"
+            className="text-xs md:text-xs"
             value={searchInput}
             onChange={(e) => {
               setSearchInput(e.target.value);
