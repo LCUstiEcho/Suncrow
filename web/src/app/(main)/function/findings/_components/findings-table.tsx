@@ -335,7 +335,7 @@ export function FindingsTable({
           </TableHead>
           <TableHead className="w-8" />
           <TableHead className="w-16 text-right">{t("ID")}</TableHead>
-          <TableHead className="w-20">{t("Severity")}</TableHead>
+          <TableHead className="w-28">{t("Severity")}</TableHead>
           <TableHead className="w-[34%]">{t("Vulnerability")}</TableHead>
           <TableHead className="w-[13%]">{t("Asset")}</TableHead>
           <TableHead className="w-26 text-center">{t("Status")}</TableHead>
