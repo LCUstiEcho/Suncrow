@@ -960,6 +960,13 @@ export function IssuesView({ company }: { company?: string }) {
                         onCheckedChange={(v) => toggleSelectIssue(c.id, v === true)}
                         aria-label={t("Select issue")}
                       />
+                      <Link
+                        href={`/function/findings/issue?id=${c.id}`}
+                        className="w-14 shrink-0 text-right font-mono text-muted-foreground text-xs tabular-nums hover:text-primary hover:underline"
+                        title={t("Issue #{id}", { id: c.id })}
+                      >
+                        #{c.id}
+                      </Link>
                       <button
                         type="button"
                         className="shrink-0 rounded-md transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:opacity-100"
@@ -984,21 +991,13 @@ export function IssuesView({ company }: { company?: string }) {
                           )}
                         />
                         <div className="flex min-w-0 flex-col gap-0.5">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <Link
-                              href={`/function/findings/issue?id=${c.id}`}
-                              className="truncate font-medium text-sm hover:underline"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {c.title || t("Issue #{id}", { id: c.id })}
-                            </Link>
-                            <Badge
-                              variant="outline"
-                              className="shrink-0 px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums"
-                            >
-                              #{c.id}
-                            </Badge>
-                          </span>
+                          <Link
+                            href={`/function/findings/issue?id=${c.id}`}
+                            className="truncate font-medium text-sm hover:underline"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {c.title || t("Issue #{id}", { id: c.id })}
+                          </Link>
                           <span className="truncate text-muted-foreground text-xs">
                             {c.relation_summary || c.root_cause || c.summary || t("Issue #{id}", { id: c.id })}
                           </span>
@@ -1057,9 +1056,13 @@ export function IssuesView({ company }: { company?: string }) {
                                 >
                                   {m.name || m.vulnclass || `#${m.finding_id}`}
                                 </Link>
-                                <span className="text-muted-foreground">
-                                  #{m.finding_id} · {m.status}
-                                </span>
+                                <Link
+                                  href={`/function/findings/detail?id=${m.finding_id}`}
+                                  className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums hover:text-primary hover:underline"
+                                >
+                                  #{m.finding_id}
+                                </Link>
+                                <span className="text-muted-foreground">· {m.status}</span>
                               </div>
                             ))}
                             {detail.relations && detail.relations.length > 0 && (
