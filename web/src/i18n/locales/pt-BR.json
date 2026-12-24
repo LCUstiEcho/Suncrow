@@ -1977,6 +1977,7 @@
   "Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)": "Cabeçalhos da requisição (um KEY=VALUE por linha, ex.: Authorization=Bearer xxx)",
   "Request method": "Método da requisição",
   "Request timeout (seconds, default 120)": "Tempo limite da requisição (em segundos, padrão 120)",
+  "Request timed out": "Tempo limite da requisição esgotado",
   "Requested at": "Solicitado em",
   "Requests and responses organized in reproduction order. Bound evidence is kept even after raw traffic is purged.": "Requisições e respostas organizadas na ordem de reprodução. As evidências vinculadas são mantidas mesmo após a purga do tráfego bruto.",
   "Required": "Obrigatório",

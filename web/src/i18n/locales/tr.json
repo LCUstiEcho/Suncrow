@@ -1977,6 +1977,7 @@
   "Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)": "İstek başlıkları (her satıra bir KEY=VALUE, ör. Authorization=Bearer xxx)",
   "Request method": "İstek yöntemi",
   "Request timeout (seconds, default 120)": "İstek zaman aşımı (saniye, varsayılan 120)",
+  "Request timed out": "İstek zaman aşımına uğradı",
   "Requested at": "İstenme zamanı",
   "Requests and responses organized in reproduction order. Bound evidence is kept even after raw traffic is purged.": "İstekler ve yanıtlar yeniden üretme sırasına göre düzenlenir. Bağlanan kanıt, ham trafik temizlendikten sonra da saklanır.",
   "Required": "Zorunlu",

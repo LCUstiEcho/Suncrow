@@ -16,6 +16,7 @@
     "check:themes": "ts-node -P tsconfig.scripts.json src/scripts/generate-theme-presets.ts --check",
     "test:themes": "node --test scripts/theme-system.test.mjs && npm run check:themes",
     "test:polling": "node --import ./scripts/register-alias.mjs --test scripts/polling.test.mjs src/lib/target-gate-posture.test.mjs src/lib/mock/posture-integration.test.mjs",
+    "test:deadline": "node --test src/lib/request-deadline.test.mjs",
     "test:replay": "node --test scripts/replay.test.mjs",
     "test:tamper-hooks": "node --test scripts/tamper-hooks.test.mjs",
     "test:upload": "node --test scripts/upload.test.mjs",

@@ -9,6 +9,7 @@ import type { AssetSourceRuntimeResponse } from "@/lib/asset-source-runtime";
 import { clearSession } from "@/lib/auth";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
+import { withDeadline } from "@/lib/request-deadline";
 import { SSEStream } from "@/lib/sse";
 import type {
   AccessActionAccepted,
@@ -500,7 +501,7 @@ export function openSSE(path: string): SSEStream {
   return new SSEStream(sseUrl(path), getToken, clearSession);
 }
 
-const get = <T>(p: string) => http<T>(p);
+const get = <T>(p: string, init?: RequestInit) => http<T>(p, init);
 const post = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined });
 const put = <T>(p: string, body?: unknown) =>
@@ -509,6 +510,13 @@ const patch = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "PATCH", body: body ? JSON.stringify(body) : undefined });
 const del = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "DELETE", body: body ? JSON.stringify(body) : undefined });
+
+// Risk reads must settle: a stalled proxy or a slow query would otherwise keep
+// the page's refresh indicator and its polling loop waiting forever.
+const RISK_READ_TIMEOUT_MS = 20_000;
+function riskRead<T>(load: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return withDeadline(load, RISK_READ_TIMEOUT_MS, t("Request timed out"));
+}
 
 // Access mutating calls return structured errors (target_approval_pending,
 // risk_requires_approval) that the UI must render, not just a message. Keep
@@ -3752,7 +3760,7 @@ export const api = {
     if (params.findingOffset) q.set("finding_offset", String(params.findingOffset));
     if (params.findingLimit) q.set("finding_limit", String(params.findingLimit));
     const suffix = q.size > 0 ? `?${q.toString()}` : "";
-    return get<RiskCalendarResponse>(`/scan/risk-calendar${suffix}`).then((r) => ({
+    return riskRead((signal) => get<RiskCalendarResponse>(`/scan/risk-calendar${suffix}`, { signal })).then((r) => ({
       ...r,
       today: r.today ?? r.day,
       as_of: r.as_of ?? "",
@@ -4033,9 +4041,9 @@ export const api = {
     if (params.reviewStatus) q.set("review_status", params.reviewStatus);
     q.set("limit", String(params.limit ?? 50));
     q.set("offset", String(params.offset ?? 0));
-    return get<RiskIntelQueuePage>(`/scan/risk/matches?${q.toString()}`);
+    return riskRead((signal) => get<RiskIntelQueuePage>(`/scan/risk/matches?${q.toString()}`, { signal }));
   },
-  riskMatch: (id: number) => get<RiskIntelMatchDetail>(`/scan/risk/matches/${id}`),
+  riskMatch: (id: number) => riskRead((signal) => get<RiskIntelMatchDetail>(`/scan/risk/matches/${id}`, { signal })),
   riskMatchTriage: (id: number, input: { state: RiskTriageState; reason: string; revision: number }) =>
     patch<import("@/lib/types").RiskIntelQueueItem>(`/scan/risk/matches/${id}/triage`, input),
   riskMatchEvidence: (
@@ -4057,7 +4065,7 @@ export const api = {
     const q = new URLSearchParams();
     if (companyId) q.set("company_id", String(companyId));
     const suffix = q.toString() ? `?${q.toString()}` : "";
-    return get<RiskReviewSummary>(`/scan/risk/review/summary${suffix}`);
+    return riskRead((signal) => get<RiskReviewSummary>(`/scan/risk/review/summary${suffix}`, { signal }));
   },
   riskReviewStartRun: (
     input: {

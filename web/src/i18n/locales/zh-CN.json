@@ -2001,6 +2001,7 @@
   "Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)": "请求头（每行 KEY=VALUE，如 Authorization=Bearer xxx）",
   "Request method": "请求方法",
   "Request timeout (seconds, default 120)": "请求超时（秒，默认 120）",
+  "Request timed out": "请求超时",
   "Requested at": "申请时间",
   "Requests and responses organized in reproduction order. Bound evidence is kept even after raw traffic is purged.": "按复现顺序组织请求与响应。清理原始流量后，已绑定证据仍然保留。",
   "Required": "必填",

@@ -1977,6 +1977,7 @@
   "Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)": "Header yêu cầu (mỗi dòng một KEY=VALUE, ví dụ Authorization=Bearer xxx)",
   "Request method": "Phương thức yêu cầu",
   "Request timeout (seconds, default 120)": "Thời gian chờ yêu cầu (giây, mặc định 120)",
+  "Request timed out": "Yêu cầu đã hết thời gian chờ",
   "Requested at": "Thời điểm yêu cầu",
   "Requests and responses organized in reproduction order. Bound evidence is kept even after raw traffic is purged.": "Yêu cầu và phản hồi được tổ chức theo thứ tự tái hiện. Bằng chứng đã liên kết vẫn được giữ ngay cả sau khi lưu lượng thô bị xóa sạch.",
   "Required": "Bắt buộc",

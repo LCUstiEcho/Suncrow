@@ -500,8 +500,9 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
 
   const load = React.useCallback(async () => {
     const seq = ++loadSeq.current;
+    let next: RiskIntelQueuePage;
     try {
-      const next = await api.riskMatches({
+      next = await api.riskMatches({
         companyId,
         state: state === "all" ? "" : state,
         evidence: evidence === "all" ? "" : evidence,
@@ -516,21 +517,24 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
         limit: pageSize,
         offset: (pageIndex - 1) * pageSize,
       });
-      if (seq !== loadSeq.current) return;
-      setPage(next);
-      try {
-        const nextSummary = await api.riskReviewSummary(companyId);
-        if (seq === loadSeq.current) setSummary(nextSummary);
-      } catch {
-        // The review summary is optional when the feature is disabled.
-      }
     } catch (error) {
       if (seq !== loadSeq.current) return;
+      setLoading(false);
       toast.error(t("Failed to load the risk queue"), {
         description: error instanceof Error ? error.message : undefined,
       });
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      return;
+    }
+    if (seq !== loadSeq.current) return;
+    setPage(next);
+    // The queue is usable now: the optional review summary must not keep the
+    // refresh button spinning while it loads.
+    setLoading(false);
+    try {
+      const nextSummary = await api.riskReviewSummary(companyId);
+      if (seq === loadSeq.current) setSummary(nextSummary);
+    } catch {
+      // The review summary is optional when the feature is disabled.
     }
   }, [
     companyId,
