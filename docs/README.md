@@ -36,6 +36,7 @@ in Chinese.
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Component diagram plus the code-level map: asset/exploration graphs, package ownership, execution flow and trust boundaries. | Reference |
+| [`agent-capability-matrix.zh-CN.md`](agent-capability-matrix.zh-CN.md) | Agent roles, effective default tools, Skill/MCP injection, finding severity capability and optimization priorities (Chinese). | Reference |
 | [`ai-guardrails.zh-CN.md`](ai-guardrails.zh-CN.md) | Deterministic AI guardrails, rule precedence, target gates, approvals and hardening baseline. | Guide / Reference |
 | [`ai-guardrail-auto-tuning.zh-CN.md`](ai-guardrail-auto-tuning.zh-CN.md) | Automatic guardrail tuning: approval statistics, noise detection, narrowing suggestions and roadmap. | Design / Roadmap |
 | [`managed-execution-scope-and-audit.md`](managed-execution-scope-and-audit.md) | Managed execution, scope enforcement and access audit design. | Reference |
@@ -69,7 +70,7 @@ in Chinese.
 | Document | What it covers | Status |
 | --- | --- | --- |
 | [`scan-plane-roadmap.zh-CN.md`](scan-plane-roadmap.zh-CN.md) | Native scan-plane architecture, milestones, current status and remaining work. | Roadmap / Reference |
-| [`tool-inventory.zh-CN.md`](tool-inventory.zh-CN.md) | Agent tools, execution layers, pinned scan engines, workflows and image differences. | Reference |
+| [`tool-inventory.zh-CN.md`](tool-inventory.zh-CN.md) | Execution layers, pinned scan engines, workflows and image differences; see `agent-capability-matrix.zh-CN.md` for effective Agent capabilities. | Reference |
 | [`scan-content-quality.zh-CN.md`](scan-content-quality.zh-CN.md) | Release gates for bundled fingerprints and wordlists, including reproducible metrics. | Guide |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | Verified content-source lifecycle and publishing. | Guide |
 | [`scan-benchmark.zh-CN.md`](scan-benchmark.zh-CN.md) | Reproducible scan-node throughput and scale benchmarks. | Guide |

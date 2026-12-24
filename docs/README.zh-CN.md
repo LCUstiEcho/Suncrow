@@ -34,6 +34,7 @@ English: [Documentation index](README.md)
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 组件架构图与代码级地图：资产/探索图、包职责、执行流程与信任边界。 | 参考 |
+| [`agent-capability-matrix.zh-CN.md`](agent-capability-matrix.zh-CN.md) | Agent 角色、默认有效工具、Skills/MCP 注入、finding 等级能力与优化优先级。 | 参考 |
 | [`ai-guardrails.zh-CN.md`](ai-guardrails.zh-CN.md) | 确定性 AI 护栏、规则优先级、目标门禁、审批与加固基线。 | 指南 / 参考 |
 | [`ai-guardrail-auto-tuning.zh-CN.md`](ai-guardrail-auto-tuning.zh-CN.md) | AI 护栏自动优化机制：审批统计、噪声识别、规则收窄建议与迭代路线。 | 设计 / 路线图 |
 | [`managed-execution-scope-and-audit.md`](managed-execution-scope-and-audit.md) | 托管执行、范围约束与访问审计设计。 | 参考 |
@@ -67,7 +68,7 @@ English: [Documentation index](README.md)
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
 | [`scan-plane-roadmap.zh-CN.md`](scan-plane-roadmap.zh-CN.md) | 原生扫描面架构、里程碑、当前状态与剩余工作。 | 路线图 / 参考 |
-| [`tool-inventory.zh-CN.md`](tool-inventory.zh-CN.md) | Agent 工具、执行层、固定版本扫描引擎、工作流与镜像差异。 | 参考 |
+| [`tool-inventory.zh-CN.md`](tool-inventory.zh-CN.md) | 执行层、固定版本扫描引擎、工作流与镜像差异；Agent 有效能力以 `agent-capability-matrix.zh-CN.md` 为准。 | 参考 |
 | [`scan-content-quality.zh-CN.md`](scan-content-quality.zh-CN.md) | 内置指纹与字典的发布门禁，包括可复现指标。 | 指南 |
 | [`scan-content-sources.zh-CN.md`](scan-content-sources.zh-CN.md) | 经过校验的内容源生命周期与发布方式。 | 指南 |
 | [`scan-benchmark.zh-CN.md`](scan-benchmark.zh-CN.md) | 可复现的扫描节点吞吐与规模基准。 | 指南 |

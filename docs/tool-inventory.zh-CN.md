@@ -6,6 +6,10 @@
 >
 > 本文回答两个不同的问题：**“平台支持什么能力”** 与 **“某个执行位置真的能调到什么”**。
 > 二者在 Suncrow 里不是一回事，混用会得出错误结论。
+>
+> **当前 Agent / Skill / MCP 口径以
+> [`agent-capability-matrix.zh-CN.md`](agent-capability-matrix.zh-CN.md) 为准。**
+> 本文 §2–§5 保留 2026-12-12 旧基线，仅用于对照当时的工具目录数量，不再代表当前 Agent 有效能力。
 
 ## 1. 三层执行模型
 
@@ -196,6 +200,11 @@ Python 依赖：`requests` `beautifulsoup4` `lxml` `urllib3` `pyyaml` `jinja2` `
 3. **naabu 只在扫描节点**：面板镜像不提供，任务 Bash 也不提供。
 4. **Ghidra 不是默认能力**：没有 sidecar 时 7 个工具会失败。
 5. **MCP 默认不可用**：`rea` / `scopesentry` / `browser` 相关调用需先启用并连通。
+6. **`tools` 表不是完整能力面**：它不包含 SDK 的 S、`WebFetch`、Skills、MCP 和部分代码条件注入工具；
+   页面取消绑定不能关闭这些能力。
+7. **FindingCase severity 不是 Finding severity**：修改 case 的统一等级不会回写成员 finding。
+8. **Agent 目前不能修改已创建 finding 的 severity**：只有创建时的 `report_finding` 和人工 API 可以写入；
+   具体缺口与建议见 [`agent-capability-matrix.zh-CN.md`](agent-capability-matrix.zh-CN.md) 的“Finding 等级能力”。
 
 ## 11. 复验命令
 
@@ -218,6 +227,12 @@ SQL
 
 ## 12. 维护约定
 
+- 改 `agent/toolcatalog.go`、角色工具集、`BuiltinToolSeeds`、默认绑定迁移或 `AugmentTools/ToolResolve`
+  的过滤规则 → 同步更新 `agent-capability-matrix.zh-CN.md`，并补解析后工具集断言。
+- 增删 `skills/` 目录、改 `builtinSkillVisibility` 或 Skill 的 `mcps:` 声明 → 同步更新
+  `agent-capability-matrix.zh-CN.md`。
+- 新增或限制 finding 字段写工具（尤其是 severity/status/verification）→ 同步更新
+  `agent-capability-matrix.zh-CN.md` 和权限/归属说明。
 - 改 `Dockerfile.worker` 的 apt 列表 → 同步 `server/tool_environment.go` 的 `workerToolchain`
   与 `server/tool_environment_test.go` 的 `workerPackage`，否则测试失败。
 - 改 `Dockerfile` 的工具箱 → 同步 `panelToolchain`；面板项是实时探测，缺失会显示为不可用。
