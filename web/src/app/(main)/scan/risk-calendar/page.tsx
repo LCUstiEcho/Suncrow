@@ -550,7 +550,7 @@ export default function RiskCalendarPage() {
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4">
       <PageHeader
-        title={t("External risk calendar")}
+        title={t("Risk calendar")}
         description={t(
           "External vulnerability intel matched to external assets, plus internal findings. CISA due dates are external reference dates, not company SLAs.",
         )}
