@@ -12,6 +12,7 @@ import { BackLink } from "@/components/back-link";
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,6 +44,7 @@ import {
   type ReportDiffLine,
   type ReportTemplateKey,
 } from "@/lib/report-tools";
+import { statusMeta } from "@/lib/status";
 import type { FindingAssetNode, FindingAssetTree, FindingCase, FindingCaseReportVersion, Severity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -771,12 +773,14 @@ function IssueDetailInner() {
                         <SelectTrigger size="sm" className="w-28">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
-                          {SEVERITIES.map((s) => (
-                            <SelectItem key={s} value={s}>
-                              {s}
-                            </SelectItem>
-                          ))}
+                        <SelectContent position="popper" className="min-w-[8rem]">
+                          <SelectGroup>
+                            {SEVERITIES.map((s) => (
+                              <StatusSelectItem key={s} value={s} tone={statusMeta("severity", s).tone}>
+                                {statusMeta("severity", s).label}
+                              </StatusSelectItem>
+                            ))}
+                          </SelectGroup>
                         </SelectContent>
                       </Select>
                       <Button

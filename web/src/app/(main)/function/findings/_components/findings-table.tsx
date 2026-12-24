@@ -35,7 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
@@ -396,19 +396,18 @@ export function FindingsTable({
                       <SelectTrigger
                         size="sm"
                         aria-label={t("Severity")}
-                        className={cn(
-                          "h-7 w-24 justify-center gap-1 border px-2 font-medium text-xs shadow-none",
-                          toneClasses[statusMeta("severity", f.severity).tone],
-                        )}
+                        className="h-7 w-24 justify-center gap-1 border-none bg-transparent px-0.5 shadow-none hover:bg-transparent focus-visible:ring-0 dark:bg-transparent dark:hover:bg-transparent"
                       >
-                        <SelectValue />
+                        <StatusBadge domain="severity" value={f.severity} dot />
                       </SelectTrigger>
-                      <SelectContent position="popper">
-                        {SEVERITIES.map((sv) => (
-                          <SelectItem key={sv} value={sv}>
-                            {statusMeta("severity", sv).label}
-                          </SelectItem>
-                        ))}
+                      <SelectContent position="popper" align="center" className="min-w-[8rem]">
+                        <SelectGroup>
+                          {SEVERITIES.map((sv) => (
+                            <StatusSelectItem key={sv} value={sv} tone={statusMeta("severity", sv).tone}>
+                              {statusMeta("severity", sv).label}
+                            </StatusSelectItem>
+                          ))}
+                        </SelectGroup>
                       </SelectContent>
                     </Select>
                   ) : (
@@ -637,12 +636,14 @@ export function FindingsTable({
                               <SelectTrigger size="sm" className="w-28">
                                 <SelectValue />
                               </SelectTrigger>
-                              <SelectContent>
-                                {SEVERITIES.map((sv) => (
-                                  <SelectItem key={sv} value={sv}>
-                                    {statusMeta("severity", sv).label}
-                                  </SelectItem>
-                                ))}
+                              <SelectContent position="popper" className="min-w-[8rem]">
+                                <SelectGroup>
+                                  {SEVERITIES.map((sv) => (
+                                    <StatusSelectItem key={sv} value={sv} tone={statusMeta("severity", sv).tone}>
+                                      {statusMeta("severity", sv).label}
+                                    </StatusSelectItem>
+                                  ))}
+                                </SelectGroup>
                               </SelectContent>
                             </Select>
                           </div>

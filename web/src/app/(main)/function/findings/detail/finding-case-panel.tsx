@@ -18,6 +18,7 @@ import { toast } from "sonner";
 
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api-fetch";
+import { statusMeta } from "@/lib/status";
 import type {
   Finding,
   FindingCase,
@@ -506,9 +508,9 @@ export function FindingCasePanel({
                     <SelectContent position="popper">
                       <SelectGroup>
                         {SEVERITIES.map((item) => (
-                          <SelectItem key={item} value={item}>
-                            {t(item[0].toUpperCase() + item.slice(1))}
-                          </SelectItem>
+                          <StatusSelectItem key={item} value={item} tone={statusMeta("severity", item).tone}>
+                            {statusMeta("severity", item).label}
+                          </StatusSelectItem>
                         ))}
                       </SelectGroup>
                     </SelectContent>
@@ -588,9 +590,9 @@ export function FindingCasePanel({
                     <SelectContent position="popper">
                       <SelectGroup>
                         {SEVERITIES.map((item) => (
-                          <SelectItem key={item} value={item}>
-                            {t(item[0].toUpperCase() + item.slice(1))}
-                          </SelectItem>
+                          <StatusSelectItem key={item} value={item} tone={statusMeta("severity", item).tone}>
+                            {statusMeta("severity", item).label}
+                          </StatusSelectItem>
                         ))}
                       </SelectGroup>
                     </SelectContent>

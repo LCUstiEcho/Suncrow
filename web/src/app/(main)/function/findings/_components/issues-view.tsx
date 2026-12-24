@@ -36,7 +36,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -1214,12 +1214,14 @@ export function IssuesView({ company }: { company?: string }) {
                   <SelectTrigger size="sm" className="w-40" aria-label={t("Severity")}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
-                    {ISSUE_SEVERITIES.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {statusMeta("severity", s).label}
-                      </SelectItem>
-                    ))}
+                  <SelectContent position="popper" className="min-w-[8rem]">
+                    <SelectGroup>
+                      {ISSUE_SEVERITIES.map((s) => (
+                        <StatusSelectItem key={s} value={s} tone={statusMeta("severity", s).tone}>
+                          {statusMeta("severity", s).label}
+                        </StatusSelectItem>
+                      ))}
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
               </Field>
