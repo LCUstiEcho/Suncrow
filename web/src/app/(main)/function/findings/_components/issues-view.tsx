@@ -4,11 +4,12 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ChevronRightIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { BugIcon, ChevronRightIcon, FilterXIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusBadge, ToneDot } from "@/components/status-badge";
+import { StatusSelectItem } from "@/components/status-select-item";
 import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,11 +28,12 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/format";
-import { statusMeta } from "@/lib/status";
+import { statusMeta, type Tone, toneText } from "@/lib/status";
 import type {
   FindingCase,
   FindingCaseGlobalStats,
@@ -64,6 +66,13 @@ const ISSUE_SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 const ISSUE_GROUP_KINDS = ["dedup", "same_root_cause", "composite", "mixed", "legacy"] as const;
 const ISSUE_REPORT_STATES = ["dirty", "pending", "ready", "failed", "none"] as const;
 const ISSUE_SORTS = ["recent", "severity", "members"] as const;
+const ISSUE_REPORT_META: Record<(typeof ISSUE_REPORT_STATES)[number], { label: string; tone: Tone }> = {
+  dirty: { label: t("Outdated"), tone: "amber" },
+  pending: { label: t("Generating"), tone: "amber" },
+  ready: { label: t("Ready"), tone: "green" },
+  failed: { label: t("Failed"), tone: "red" },
+  none: { label: t("Not generated"), tone: "slate" },
+};
 const BATCH_ACTION_KEYS: Record<"recompute" | "regenerate" | "dissolve", string> = {
   recompute: "Recompute",
   regenerate: "Regenerate reports",
@@ -426,6 +435,33 @@ export function IssuesView({ company }: { company?: string }) {
     }
   };
 
+  const activeFindingStatus = findingStatus === "all" ? null : statusMeta("finding", findingStatus);
+  const activeVerification = verificationStatus === "all" ? null : VERIFICATION_META[verificationStatus];
+  const activeIssueReport = reportState === "all" ? null : ISSUE_REPORT_META[reportState];
+  const hasIssueFilters =
+    state !== "active" ||
+    severity !== "all" ||
+    groupKind !== "all" ||
+    reportState !== "all" ||
+    findingStatus !== "all" ||
+    verificationStatus !== "all" ||
+    vulnclass !== "all" ||
+    task !== "all" ||
+    query !== "";
+  const clearIssueFilters = () => {
+    setState("active");
+    setSeverity("all");
+    setGroupKind("all");
+    setReportState("all");
+    setFindingStatus("all");
+    setVerificationStatus("all");
+    setVulnclass("all");
+    setTask("all");
+    setSearchInput("");
+    setQuery("");
+    setPage(1);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
       {stats && (
@@ -438,7 +474,7 @@ export function IssuesView({ company }: { company?: string }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="w-full sm:w-64">
+        <InputGroup className="w-full sm:w-72">
           <InputGroupInput
             type="search"
             value={searchInput}
@@ -453,6 +489,32 @@ export function IssuesView({ company }: { company?: string }) {
             <SearchIcon aria-hidden="true" />
           </InputGroupAddon>
         </InputGroup>
+        <ToggleGroup
+          type="single"
+          value={severity}
+          onValueChange={(value) => {
+            if (!value) return;
+            setSeverity(value as "all" | Severity);
+            setPage(1);
+          }}
+          variant="outline"
+          size="sm"
+          spacing={0}
+        >
+          {(
+            [
+              ["all", t("All")],
+              ["critical", t("Critical")],
+              ["high", t("High")],
+              ["medium", t("Medium")],
+              ["low", t("Low")],
+            ] as const
+          ).map(([val, label]) => (
+            <ToggleGroupItem key={val} value={val} aria-label={t("Filter by {label} severity", { label })}>
+              {label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         <Select
           value={state}
           onValueChange={(v) => {
@@ -460,32 +522,13 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-40" aria-label={t("Issue state")}>
+          <SelectTrigger size="sm" className="w-32" aria-label={t("Issue state")}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper">
             <SelectItem value="active">{t("Active")}</SelectItem>
             <SelectItem value="dissolved">{t("Dissolved")}</SelectItem>
             <SelectItem value="all">{t("All states")}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={severity}
-          onValueChange={(v) => {
-            setSeverity(v as "all" | Severity);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger size="sm" className="w-36" aria-label={t("Severity")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("All severities")}</SelectItem>
-            {ISSUE_SEVERITIES.map((s) => (
-              <SelectItem key={s} value={s}>
-                {s}
-              </SelectItem>
-            ))}
           </SelectContent>
         </Select>
         <Select
@@ -496,9 +539,9 @@ export function IssuesView({ company }: { company?: string }) {
           }}
         >
           <SelectTrigger size="sm" className="w-40" aria-label={t("Group kind")}>
-            <SelectValue />
+            <SelectValue placeholder={t("Group kind")} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper">
             <SelectItem value="all">{t("All group kinds")}</SelectItem>
             {ISSUE_GROUP_KINDS.map((k) => (
               <SelectItem key={k} value={k}>
@@ -514,15 +557,24 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-40" aria-label={t("Report state")}>
-            <SelectValue />
+          <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
+            {activeIssueReport ? (
+              <>
+                <ToneDot tone={activeIssueReport.tone} />
+                <span className={cn("truncate", toneText[activeIssueReport.tone])}>{activeIssueReport.label}</span>
+              </>
+            ) : (
+              <span className="truncate text-muted-foreground">{t("Any report state")}</span>
+            )}
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("Any report state")}</SelectItem>
+          <SelectContent position="popper">
+            <SelectItem value="all" className="justify-center pl-8 text-center">
+              {t("Any report state")}
+            </SelectItem>
             {ISSUE_REPORT_STATES.map((r) => (
-              <SelectItem key={r} value={r}>
-                {r === "dirty" ? t("Outdated") : r === "pending" ? t("Generating") : reportStatusLabel(r)}
-              </SelectItem>
+              <StatusSelectItem key={r} value={r} tone={ISSUE_REPORT_META[r].tone}>
+                {ISSUE_REPORT_META[r].label}
+              </StatusSelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -533,15 +585,24 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-36" aria-label={t("Status")}>
-            <SelectValue />
+          <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
+            {activeFindingStatus ? (
+              <>
+                <ToneDot tone={activeFindingStatus.tone} />
+                <span className={cn("truncate", toneText[activeFindingStatus.tone])}>{activeFindingStatus.label}</span>
+              </>
+            ) : (
+              <span className="truncate text-muted-foreground">{t("All statuses")}</span>
+            )}
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("All statuses")}</SelectItem>
+          <SelectContent position="popper">
+            <SelectItem value="all" className="justify-center pl-8 text-center">
+              {t("All statuses")}
+            </SelectItem>
             {FINDING_STATUSES.map((st) => (
-              <SelectItem key={st} value={st}>
+              <StatusSelectItem key={st} value={st} tone={statusMeta("finding", st).tone}>
                 {statusMeta("finding", st).label}
-              </SelectItem>
+              </StatusSelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -552,15 +613,24 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label={t("Verification")}>
-            <SelectValue />
+          <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
+            {activeVerification ? (
+              <>
+                <ToneDot tone={activeVerification.tone} />
+                <span className={cn("truncate", toneText[activeVerification.tone])}>{activeVerification.label}</span>
+              </>
+            ) : (
+              <span className="truncate text-muted-foreground">{t("All verification states")}</span>
+            )}
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("All verification states")}</SelectItem>
+          <SelectContent position="popper">
+            <SelectItem value="all" className="justify-center pl-8 text-center">
+              {t("All verification states")}
+            </SelectItem>
             {VERIFICATION_STATUSES.map((st) => (
-              <SelectItem key={st} value={st}>
+              <StatusSelectItem key={st} value={st} tone={VERIFICATION_META[st].tone}>
                 {VERIFICATION_META[st].label}
-              </SelectItem>
+              </StatusSelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -572,9 +642,9 @@ export function IssuesView({ company }: { company?: string }) {
           }}
         >
           <SelectTrigger size="sm" className="w-40" aria-label={t("Vulnerability type")}>
-            <SelectValue />
+            <SelectValue placeholder={t("Vulnerability type")} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper">
             <SelectItem value="all">{t("All types")}</SelectItem>
             {vulnclasses.map((vc) => (
               <SelectItem key={vc} value={vc}>
@@ -591,9 +661,9 @@ export function IssuesView({ company }: { company?: string }) {
           }}
         >
           <SelectTrigger size="sm" className="w-48" aria-label={t("Task")}>
-            <SelectValue />
+            <SelectValue placeholder={t("Task")} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper">
             <SelectItem value="all">{t("All tasks")}</SelectItem>
             <SelectItem value={UNASSIGNED_TASK}>{t("Unlinked / task deleted")}</SelectItem>
             {taskOptions.map((option) => {
@@ -601,7 +671,15 @@ export function IssuesView({ company }: { company?: string }) {
               const label = option.name || option.description || t("Task #{id} (deleted)", { id });
               return (
                 <SelectItem key={id} value={id}>
-                  {label}
+                  <span className="flex w-full items-center gap-2">
+                    <span className="max-w-[14rem] truncate" title={label}>
+                      {label}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
+                      <BugIcon className="size-3.5" aria-hidden="true" />
+                      {option.count}
+                    </span>
+                  </span>
                 </SelectItem>
               );
             })}
@@ -623,6 +701,12 @@ export function IssuesView({ company }: { company?: string }) {
             <SelectItem value="members">{t("By members")}</SelectItem>
           </SelectContent>
         </Select>
+        {hasIssueFilters && (
+          <Button variant="ghost" size="sm" onClick={clearIssueFilters}>
+            <FilterXIcon className="size-3.5" />
+            {t("Clear filters")}
+          </Button>
+        )}
         <span className="text-sm text-muted-foreground">
           {stats
             ? t("{issues} issues / {observations} observations", {
