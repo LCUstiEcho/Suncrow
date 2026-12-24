@@ -11,7 +11,10 @@
 > §5.13（`delegateToTask` 按 `RunInfo.AgentKey`/`TaskID`/`SourceTasks` 收窄跨任务读取，`auto` 保留全局）、
 > §5.20（`mcp_status` 按调用 Agent 可见性过滤 + 连接错误脱敏/截断）。第二轮的关键机制是
 > `agent.RunInfo.AgentKey`（server-owned，由 `Chat`/`MainAgent`/`Planner`/`Worker` 运行构造器写入），
-> 见 §5.10、§5.13、§5.20 与 §7 第 7/15/20 项；未标注“已修复/已落地”的条目仍是待办。
+> 见 §5.10、§5.13、§5.20 与 §7 第 7/15/20 项。第三轮（2026-12-24）落地 §5.25：抽出统一的
+> “任务可见 finding/case”谓词（`findingCaseVisibleToTask` / `findingsOutsideTaskScope`），
+> `list_finding_cases` 补齐 triage 来源任务分支，`CreateFindingCaseSuggestion` 增加 server-owned
+> `callerTaskID` 并逐项校验 finding 与 target case。未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -106,9 +109,11 @@
 - FindingCase 除投影与规则自动接受外，还有一致性 reconciliation：recompute 队列和每 30 分钟的巡检会按
   公司范围、关系连通性与成员数自动拆分或解散 issue（§6.1、§8）。它不是相似度合并，但属于无需逐条人工确认的
   系统成员变更路径，不能再用“只有两条自动路径”描述。
-- 但 FindingCase 的任务范围在三处不一致：`get_finding_case`/`review_finding_case` 按
+- **【已修复 §5.25】FindingCase 的任务范围**：`get_finding_case`/`review_finding_case` 原本按
   “本任务 + triage 的直接来源任务”校验，`list_finding_cases` 漏掉来源任务分支，而两个 suggestion
-  工具完全没有任务边界，可对任意任务的 finding/case 提交 pending suggestion（§5.25）。
+  工具完全没有任务边界。现在 list/get/review/suggestion 共用 `findingCaseVisibleToTask` /
+  `findingsOutsideTaskScope` 谓词，`CreateFindingCaseSuggestion` 带 server-owned `callerTaskID`
+  （工具传 `t.taskID`，规则扫描/归档/人工传 0），越界 finding/case 统一按 not found 拒绝。
 - 任务角色（planner/worker/mainagent）经 DB 额外绑定“本角色基础集之外”的域工具时，`ToolResolve`
   补注入的是启动期 task-less 全局实例：如给 worker 绑 `add_task_scope` 会永远报无任务上下文，绑
   `set_goals`/`set_constraints` 会得到可写任意 `task_id` 的委托包装，绑 `add_company_scope` 会直接写
@@ -324,15 +329,15 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | Agent | 评估结论 | 主要依据 |
 |---|---|---|
 | `goals` | 权限面最窄且符合职责；但绕过统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；但目录/解绑/禁用对 goals 不生效，catalog 未声明 `add_task_scope`（§5.3） |
-| `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议无任务范围（§5.25）；Skill/MCP 默认无是合理的 |
-| `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口（§5.25）；默认无 Skill/MCP 合理 |
+| `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
+| `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 定位是平台管理员/全局编排，但默认集混入“必失败”和“无审批破坏性”工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；默认含 `report_finding`、`update_finding_report`、3 个 access 等无任务上下文必失败项（§5.2）；`delete_assets_by_host` 全局硬删除无审批（§5.17）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18）；`bind_finding_traffic` 被叠加绑定（§5.7） |
 | `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 默认绑定中 `report_finding`/`list_findings`/凭据/`ask_operator`/A13 均需 Task/Intent 上下文；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑；prompt 引用未绑定/不可用工具（§5.9、§5.11）；`run_seconds=0`（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
 | 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；可误绑任务型工具（必失败或越界，§5.2/§5.26）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
-| triage 任务模式 | 最小 allowlist 设计正确，FC5 范围待修 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 任务范围不一致（§5.25） |
+| triage 任务模式 | 最小 allowlist 设计正确，FC5 范围已统一 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 共用同一“本任务 + 直接来源任务”范围谓词（§5.25 已修复） |
 
 **目标默认分配（建议）。** 不改变“默认保守、按需显式授权”的总原则，只收敛与运行上下文/职责不匹配的默认项。
 
@@ -980,6 +985,26 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       验收：triage 能列出并评审来源任务已有的 case，能对来源任务 findings 提建议；对邻近任务的
       finding/case 提建议或 review 必须拒绝且 `finding_case_suggestions` 无新增行；非 triage 任务只能操作
       本任务；operator 的全局人工合并/确认入口保持原有能力，不被误收窄。
+    - **【已修复】**
+      - `db/finding_cases.go` 抽出 `findingCaseVisibleToTask(q, caseID, taskID)`（`*DB`/`*sql.Tx` 共用）
+        与 `findingsOutsideTaskScope(q, taskID, ids)`：任务自身 finding，以及仅 triage 任务额外包含的
+        直接来源任务（`task_relations.source_task_id`）finding；`MergeIntoFindingCase` 也改用同一谓词。
+      - `db/finding_case_global.go` 的 `ListGlobalFindingCasesForTask` 补上 triage 来源任务分支，与
+        `findingCaseVisibleToTask` 的判据一致（`list_finding_cases` 与 legacy `GET /tasks/{id}/finding-cases`
+        都随之生效）。
+      - `db/finding_case_suggestions.go` 的 `CreateFindingCaseSuggestion` 末尾新增 server-owned
+        `callerTaskID int64`：>0 时先用 `findingsOutsideTaskScope` 校验 `finding_id` + `other_finding_ids`
+        （全部在范围内才继续），并校验 `target_case_id` 对调用任务可见；越界 finding 返回与不存在 ID
+        完全一致的 `finding ids ... not found`（共用 `findingIDsNotFoundError`），越界 case 返回
+        `ErrFindingCaseNotFound`。`0` 保留给系统/operator 路径：规则建议扫描（`finding_case_rule_suggestions.go`、
+        `finding_case_rule_composite.go`）、归档恢复直接 SQL 与人工 `DecideFindingCaseSuggestion` 均不受影响。
+      - `agent/finding_case_tools.go` 的 `suggest_finding_case_merge` / `suggest_finding_case_detach`
+        传入 `t.taskID`（ToolSet 的服务端任务上下文，不是模型参数）。
+      - 测试：`db/finding_case_task_scope_test.go` 的 `TestFindingCaseTriageListsAndReviewsSourceTaskCases`、
+        `TestFindingCaseSuggestionCallerTaskScopeForTriage`、`TestFindingCaseSuggestionCallerTaskScopeForGoalTask`
+        （覆盖 triage 列出/评审来源任务 case、对来源任务 finding 与来源任务 case 提建议成功、邻近任务
+        finding/case 被拒且无新增行、越界与不存在报错文案不可区分、非 triage 仅本任务、`callerTaskID=0`
+        的跨任务系统建议仍可用）。
 26. **任务角色通过 DB 额外绑定“本角色基础集之外”的域工具时，`ToolResolve` 注入的是启动期 task-less
     全局实例，不是当前任务的 ToolSet 实例：要么必失败，要么脱离任务范围。**
     - 装配路径：planner/worker/mainagent 先由各自的 per-task ToolSet 构造 base；随后 `ToolResolve`
@@ -1004,7 +1029,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
         当前任务的 scope 过滤。
     - 影响：运营/Agent 配置在工具页多勾一个域工具，实际得到的不是“在本任务内使用这个工具”，而是
       “必失败的 task-less 副本”或“全局/任意 task_id 副本”；部分绑定还把本应限定在当前任务的写入
-      扩大为全局入口，与 §5.13（`task_id` 信任参数）、§5.25（FC5 建议无任务范围）同类。
+      扩大为全局入口，与 §5.13（`task_id` 信任参数）、§5.25（FC5 建议无任务范围，已修复）同类。
     - 建议：`ToolResolve` 的 domain 补注入应区分运行类型——无任务上下文（Auto、手工 chat）继续使用
       server 级实例；有 `RunInfo.TaskID` 的任务运行应从该 run 的 per-task ToolSet 构建被绑定工具，
       或直接在 per-task base 构建阶段按最终绑定名单统一生成；无法在任务上下文构造的域工具应拒绝
@@ -1285,10 +1310,13 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `agentChatRunContext` → `WithRunActor` 作为 server-owned 运行属性进入 `spawn_task`，聊天创建的任务
     `created_by_user_id` 等于发送者；无 actor 的触发/系统运行保持 `NULL`，不继承 company operator 授权；
     `server/spawn_task_actor_test.go` 覆盖（§5.24）。
-25. **P1：统一 FindingCase 的任务范围。** `list_finding_cases` 在 triage 任务里漏掉来源任务已有的 case；
+25. **【已落地】P1：统一 FindingCase 的任务范围。** `list_finding_cases` 在 triage 任务里漏掉来源任务已有的 case；
     `suggest_finding_case_merge` / `suggest_finding_case_detach` 则完全没有任务边界，可跨任意任务提交建议
     并探测 finding ID。抽出统一的“本任务 + triage 直接来源任务”可见性谓词，list/get/review/suggestion
     全部复用；建议写入必须由服务端传入 `callerTaskID` 并校验 finding 与 target case（§5.25）。
+    已落地：`findingCaseVisibleToTask` / `findingsOutsideTaskScope` 统一谓词，`ListGlobalFindingCasesForTask`
+    补 triage 分支，`CreateFindingCaseSuggestion` 新增 `callerTaskID`（工具传 `t.taskID`，规则扫描/归档/人工
+    传 0）；测试 `db/finding_case_task_scope_test.go`。
 26. **P1：修复任务运行额外绑定域工具时的 task-less 补注入。** `ToolResolve` 现在把任务角色 base 之外
     的已绑定 domain 工具一律从 server 级 `domainReg`（taskID=0）补入：worker 绑 `add_task_scope` 必报
     无任务上下文，绑 `set_goals`/`set_constraints` 得到可写任意 `task_id` 的委托包装，绑

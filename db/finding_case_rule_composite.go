@@ -284,7 +284,7 @@ ORDER BY fr.asset_ref_id, f.id`, limit)
 			assetRefID, strings.Join(enablerClasses, ", "), impactClass, suggested, derived), findingCaseMaxNote)
 		res.CompositeCandidates++
 		sg, err := d.CreateFindingCaseSuggestion("rule", SuggestionActionMerge, primary, others, targetCaseID,
-			CaseRelationComposite, rationale, 0.5, chain, "", "", CaseGroupComposite, suggested)
+			CaseRelationComposite, rationale, 0.5, chain, "", "", CaseGroupComposite, suggested, 0)
 		if err != nil {
 			if errors.Is(err, ErrFindingCaseConflict) || errors.Is(err, ErrFindingCaseInvalid) ||
 				errors.Is(err, ErrFindingNotFound) {

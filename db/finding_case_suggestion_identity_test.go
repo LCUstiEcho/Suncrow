@@ -46,7 +46,7 @@ func TestRuleAutoAcceptNeverAcceptsPendingAISuggestion(t *testing.T) {
 	vuln := fmt.Sprintf("auto-ai-%d", time.Now().UnixNano())
 	f1, f2 := mk(vuln, "first", SeverityMedium), mk(vuln, "second", SeverityMedium)
 	ai, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionMerge, f1, []int64{f2}, 0,
-		CaseRelationSameRootCause, "AI sees the same root cause", 0.9, nil, "model", "v1", CaseGroupSameRootCause, "")
+		CaseRelationSameRootCause, "AI sees the same root cause", 0.9, nil, "model", "v1", CaseGroupSameRootCause, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestRejectedAISuggestionDoesNotBlockRuleSuggestion(t *testing.T) {
 	vuln := fmt.Sprintf("rejected-ai-%d", time.Now().UnixNano())
 	f1, f2 := mk(vuln, "first", SeverityMedium), mk(vuln, "second", SeverityMedium)
 	ai, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionMerge, f1, []int64{f2}, 0,
-		CaseRelationSameRootCause, "AI proposal", 0.8, nil, "model", "v1", CaseGroupSameRootCause, "")
+		CaseRelationSameRootCause, "AI proposal", 0.8, nil, "model", "v1", CaseGroupSameRootCause, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestSuggestionDedupIdentityIncludesSourceAndProposalSemantics(t *testing.T)
 	f2 := mk("class-b", "second", SeverityMedium)
 	create := func(source, relation, group, severity, rationale string) *FindingCaseSuggestion {
 		s, err := d.CreateFindingCaseSuggestion(source, SuggestionActionMerge, f1, []int64{f2}, 0,
-			relation, rationale, 0.7, nil, "model", "v1", group, severity)
+			relation, rationale, 0.7, nil, "model", "v1", group, severity, 0)
 		if err != nil {
 			t.Fatalf("create %s/%s/%s/%s: %v", source, relation, group, severity, err)
 		}
@@ -150,7 +150,7 @@ func TestCompositeSuggestionSeverityIsNeverSilentlyConfirmed(t *testing.T) {
 	f1 := mk("enabler-a", "enabler", SeverityMedium)
 	f2 := mk("impact-a", "impact", SeverityMedium)
 	empty, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionMerge, f1, []int64{f2}, 0,
-		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, "")
+		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestCompositeSuggestionSeverityIsNeverSilentlyConfirmed(t *testing.T) {
 	f3 := mk("enabler-b", "enabler", SeverityHigh)
 	f4 := mk("impact-b", "impact", SeverityHigh)
 	if _, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionMerge, f3, []int64{f4}, 0,
-		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, SeverityLow); !errors.Is(err, ErrFindingCaseInvalid) {
+		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, SeverityLow, 0); !errors.Is(err, ErrFindingCaseInvalid) {
 		t.Fatalf("low proposal error = %v, want ErrFindingCaseInvalid", err)
 	}
 
@@ -181,7 +181,7 @@ func TestCompositeSuggestionSeverityIsNeverSilentlyConfirmed(t *testing.T) {
 	f5 := mk("enabler-c", "enabler", SeverityMedium)
 	f6 := mk("impact-c", "impact", SeverityMedium)
 	sg, err := d.CreateFindingCaseSuggestion("ai", SuggestionActionMerge, f5, []int64{f6}, 0,
-		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, SeverityHigh)
+		CaseRelationComposite, "chain shown", 0.8, nil, "model", "v1", CaseGroupComposite, SeverityHigh, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

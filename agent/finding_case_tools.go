@@ -163,7 +163,7 @@ func (t *ToolSet) findingCaseSuggestMergeTool() actool.CoreTool {
 			}
 			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionMerge, a.FindingIDs[0], a.FindingIDs[1:],
 				a.TargetCaseID, a.RelationKind, a.Rationale, a.Confidence, chain, "", findingCaseAgentSuggestionPromptVersion,
-				groupKind, a.ProposedSev)
+				groupKind, a.ProposedSev, t.taskID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -201,7 +201,7 @@ func (t *ToolSet) findingCaseSuggestDetachTool() actool.CoreTool {
 				return actool.Errorf("case_id, finding_id and rationale are required"), nil
 			}
 			sg, err := d.CreateFindingCaseSuggestion("ai", db.SuggestionActionDetach, a.FindingID, nil, a.CaseID,
-				"", a.Rationale, 0, nil, "", findingCaseAgentSuggestionPromptVersion, "", "")
+				"", a.Rationale, 0, nil, "", findingCaseAgentSuggestionPromptVersion, "", "", t.taskID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}

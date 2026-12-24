@@ -172,7 +172,7 @@ LIMIT $1`, limit)
 			"vulnclass":    c.vulnclass,
 		}})
 		sg, err := d.CreateFindingCaseSuggestion("rule", SuggestionActionMerge, standalone[0], others, targetCaseID,
-			CaseRelationSameRootCause, rationale, 0.6, chain, "", "", CaseGroupSameRootCause, "")
+			CaseRelationSameRootCause, rationale, 0.6, chain, "", "", CaseGroupSameRootCause, "", 0)
 		if err != nil {
 			// Candidate became invalid between scan and insert (membership,
 			// block or company scope changed); skip it without aborting the pass.

@@ -112,8 +112,14 @@ const findingCaseSuggestionCols = `id, action, finding_id, array_to_json(other_f
 
 // CreateFindingCaseSuggestion records a pending suggestion. Agent / triage
 // callers can only reach the suggestion table; they never mutate cases.
+//
+// callerTaskID is server-owned (never a model parameter): when positive, every
+// finding id and target_case_id must be visible to that task (the task itself,
+// plus direct source tasks for triage tasks); otherwise they are rejected with
+// the same not-found errors as ids that do not exist. Zero means an
+// unrestricted system/operator caller (rule scans, archive restore, tests).
 func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64, otherIDs []int64, targetCaseID int64,
-	relationKind, rationale string, confidence float64, chain []byte, model, promptVersion, proposedGroupKind, proposedSeverity string) (*FindingCaseSuggestion, error) {
+	relationKind, rationale string, confidence float64, chain []byte, model, promptVersion, proposedGroupKind, proposedSeverity string, callerTaskID int64) (*FindingCaseSuggestion, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
 	source = strings.ToLower(strings.TrimSpace(source))
 	if action != SuggestionActionMerge && action != SuggestionActionDetach {
@@ -181,6 +187,15 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 	}
 	defer tx.Rollback() //nolint:errcheck
 	ids := append([]int64{findingID}, otherIDs...)
+	if callerTaskID > 0 {
+		outside, err := findingsOutsideTaskScope(tx, callerTaskID, ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(outside) > 0 {
+			return nil, findingIDsNotFoundError(outside)
+		}
+	}
 	basics, err := loadCaseFindingBasicsTx(tx, ids)
 	if err != nil {
 		return nil, err
@@ -189,6 +204,15 @@ func (d *DB) CreateFindingCaseSuggestion(source, action string, findingID int64,
 		return nil, err
 	}
 	if targetCaseID > 0 {
+		if callerTaskID > 0 {
+			visible, err := findingCaseVisibleToTask(tx, targetCaseID, callerTaskID)
+			if err != nil {
+				return nil, err
+			}
+			if !visible {
+				return nil, ErrFindingCaseNotFound
+			}
+		}
 		var state string
 		err := tx.QueryRow(`SELECT state FROM finding_cases WHERE id=$1`, targetCaseID).Scan(&state)
 		if errors.Is(err, sql.ErrNoRows) {

@@ -911,8 +911,10 @@ FROM finding_case_reviews WHERE case_id=$1 ORDER BY id DESC LIMIT 50`, caseID)
 	return c, nil
 }
 
-// ListGlobalFindingCasesForTask returns cases whose origin task is taskID or
-// that currently contain a member finding from that task.
+// ListGlobalFindingCasesForTask returns cases visible to the task: its origin
+// task is taskID or they contain a member finding from that task. Triage tasks
+// additionally see cases whose members come from their directly related source
+// tasks, mirroring findingCaseVisibleToTask.
 func (d *DB) ListGlobalFindingCasesForTask(taskID int64, limit int) ([]*FindingCase, error) {
 	if taskID <= 0 {
 		return nil, fmt.Errorf("%w: task id is required", ErrFindingCaseInvalid)
@@ -926,7 +928,11 @@ func (d *DB) ListGlobalFindingCasesForTask(taskID int64, limit int) ([]*FindingC
 	rows, err := d.Query(`SELECT c.id FROM finding_cases c
 WHERE c.task_id=$1 OR EXISTS (
     SELECT 1 FROM finding_case_members m JOIN findings f ON f.id = m.finding_id
-    WHERE m.case_id = c.id AND f.task_id = $1)
+    WHERE m.case_id = c.id AND (
+      f.task_id = $1
+      OR (f.task_id IN (SELECT source_task_id FROM task_relations WHERE task_id=$1)
+          AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=$1 AND t.task_mode='triage'))
+    ))
 ORDER BY c.id DESC LIMIT $2`, taskID, limit)
 	if err != nil {
 		return nil, err
@@ -1004,16 +1010,27 @@ FROM findings WHERE id = ANY($1::bigint[])`, ids)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	var missing []string
+	var missing []int64
 	for _, id := range ids {
 		if _, ok := out[id]; !ok {
-			missing = append(missing, fmt.Sprint(id))
+			missing = append(missing, id)
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%w: finding ids %s not found", ErrFindingNotFound, strings.Join(missing, ", "))
+		return nil, findingIDsNotFoundError(missing)
 	}
 	return out, nil
+}
+
+// findingIDsNotFoundError is the single not-found error for finding ids. It
+// intentionally does not distinguish "missing" from "outside the caller's task
+// scope" so a scoped caller cannot probe other tasks' finding ids.
+func findingIDsNotFoundError(missing []int64) error {
+	parts := make([]string, 0, len(missing))
+	for _, id := range missing {
+		parts = append(parts, fmt.Sprint(id))
+	}
+	return fmt.Errorf("%w: finding ids %s not found", ErrFindingNotFound, strings.Join(parts, ", "))
 }
 
 func sharedOriginTask(basics map[int64]caseFindingBasic, ids []int64) sql.NullInt64 {

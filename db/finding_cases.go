@@ -274,12 +274,29 @@ func caseMembersTx(tx *sql.Tx, caseID int64) ([]int64, error) {
 // agent/tests that still call them). They delegate to the global issue model.
 // ---------------------------------------------------------------------------
 
-func (d *DB) findingCaseVisibleToTask(caseID, taskID int64) (bool, error) {
+// findingCaseQueryer is satisfied by *DB and *sql.Tx so the task-scope
+// predicate can run both outside and inside suggestion transactions.
+type findingCaseQueryer interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// findingScopeQueryer is the query surface needed by the task finding-scope
+// lookup; both *DB and *sql.Tx implement it.
+type findingScopeQueryer interface {
+	findingCaseQueryer
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// findingCaseVisibleToTask is the single "is this case visible to the task"
+// predicate: the case belongs to the task, or one of its member findings does.
+// Only triage tasks additionally see cases whose members come from their
+// directly related source tasks (task_relations).
+func findingCaseVisibleToTask(q findingCaseQueryer, caseID, taskID int64) (bool, error) {
 	if caseID <= 0 || taskID <= 0 {
 		return false, nil
 	}
 	var visible bool
-	err := d.QueryRow(`SELECT EXISTS (
+	err := q.QueryRow(`SELECT EXISTS (
   SELECT 1 FROM finding_cases c WHERE c.id=$1 AND c.task_id=$2
 ) OR EXISTS (
   SELECT 1 FROM finding_case_members m JOIN findings f ON f.id = m.finding_id
@@ -292,8 +309,50 @@ func (d *DB) findingCaseVisibleToTask(caseID, taskID int64) (bool, error) {
 	return visible, err
 }
 
+// findingsOutsideTaskScope returns the ids that are NOT visible to the task:
+// findings of other tasks, missing ids, or (unless the task is a triage task)
+// findings of directly related source tasks. Missing ids are included so a
+// caller cannot distinguish "does not exist" from "belongs to another task".
+func findingsOutsideTaskScope(q findingScopeQueryer, taskID int64, ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var triage bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=$1 AND t.task_mode='triage')`, taskID).Scan(&triage); err != nil {
+		return nil, err
+	}
+	query := `SELECT id FROM findings WHERE id = ANY($1::bigint[]) AND task_id = $2`
+	if triage {
+		query = `SELECT id FROM findings WHERE id = ANY($1::bigint[])
+  AND (task_id = $2 OR task_id IN (SELECT source_task_id FROM task_relations WHERE task_id = $2))`
+	}
+	rows, err := q.Query(query, ids, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	inScope := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		inScope[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var outside []int64
+	for _, id := range ids {
+		if !inScope[id] {
+			outside = append(outside, id)
+		}
+	}
+	return outside, nil
+}
+
 func (d *DB) requireFindingCaseForTask(taskID, caseID int64) (*FindingCase, error) {
-	visible, err := d.findingCaseVisibleToTask(caseID, taskID)
+	visible, err := findingCaseVisibleToTask(d, caseID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -344,19 +403,11 @@ func (d *DB) MergeIntoFindingCase(taskID, caseID int64, findingIDs []int64, acto
 	if err != nil {
 		return nil, err
 	}
-	var inScope int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM findings WHERE id = ANY($1::bigint[]) AND (
-  task_id = $2
-  OR (task_id IN (SELECT source_task_id FROM task_relations WHERE task_id=$2)
-      AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=$2 AND t.task_mode='triage'))
-)`, ids, taskID).Scan(&inScope); err != nil {
+	outside, err := findingsOutsideTaskScope(d, taskID, ids)
+	if err != nil {
 		return nil, err
 	}
-	var total int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM findings WHERE id = ANY($1::bigint[])`, ids).Scan(&total); err != nil {
-		return nil, err
-	}
-	if inScope != total {
+	if len(outside) > 0 {
 		return nil, fmt.Errorf("%w: findings must belong to task %d", ErrFindingNotFound, taskID)
 	}
 	c, err := d.MergeIntoGlobalFindingCaseLegacy(caseID, ids, actor)
