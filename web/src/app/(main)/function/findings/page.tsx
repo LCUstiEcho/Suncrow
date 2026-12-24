@@ -1270,6 +1270,7 @@ export default function FindingsPage() {
             <InputGroup className="w-full sm:w-72">
               <InputGroupInput
                 type="search"
+                className="text-xs"
                 value={search}
                 onChange={(event) => dispatch({ type: "filterChanged", patch: { search: event.target.value } })}
                 placeholder={t("Search findings")}
@@ -1287,7 +1288,6 @@ export default function FindingsPage() {
                 value && dispatch({ type: "filterChanged", patch: { severity: value as "all" | Severity } })
               }
               variant="outline"
-              size="sm"
               spacing={0}
             >
               {(
@@ -1299,7 +1299,12 @@ export default function FindingsPage() {
                   ["low", t("Low")],
                 ] as const
               ).map(([val, label]) => (
-                <ToggleGroupItem key={val} value={val} aria-label={t("Filter by {label} severity", { label })}>
+                <ToggleGroupItem
+                  key={val}
+                  value={val}
+                  className="text-xs"
+                  aria-label={t("Filter by {label} severity", { label })}
+                >
                   {label}
                 </ToggleGroupItem>
               ))}
@@ -1309,7 +1314,7 @@ export default function FindingsPage() {
               value={status}
               onValueChange={(v) => dispatch({ type: "filterChanged", patch: { status: v as "all" | FindingStatus } })}
             >
-              <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
+              <SelectTrigger className="w-[7.5rem] justify-center gap-1.5 px-2 text-xs">
                 {activeFindingStatus ? (
                   <>
                     <ToneDot tone={activeFindingStatus.tone} />
@@ -1339,7 +1344,7 @@ export default function FindingsPage() {
                 dispatch({ type: "filterChanged", patch: { reportState: v as "all" | FindingReportState } })
               }
             >
-              <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
+              <SelectTrigger className="w-36 justify-center gap-1.5 px-2 text-xs">
                 {activeReportState ? (
                   <>
                     <ToneDot tone={activeReportState.tone} />
@@ -1367,7 +1372,7 @@ export default function FindingsPage() {
                 dispatch({ type: "filterChanged", patch: { verificationStatus: v as "all" | VerificationStatus } })
               }
             >
-              <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
+              <SelectTrigger className="w-44 justify-center gap-1.5 px-2 text-xs">
                 {activeVerification ? (
                   <>
                     <ToneDot tone={activeVerification.tone} />
@@ -1395,7 +1400,7 @@ export default function FindingsPage() {
               value={vulnclass}
               onValueChange={(v) => dispatch({ type: "filterChanged", patch: { vulnclass: v } })}
             >
-              <SelectTrigger size="sm" className="w-40">
+              <SelectTrigger className="w-40 text-xs">
                 <SelectValue placeholder={t("Vulnerability type")} />
               </SelectTrigger>
               <SelectContent>
@@ -1409,7 +1414,7 @@ export default function FindingsPage() {
             </Select>
 
             <Select value={task} onValueChange={(v) => dispatch({ type: "filterChanged", patch: { task: v } })}>
-              <SelectTrigger size="sm" className="w-48">
+              <SelectTrigger className="w-48 text-xs">
                 <SelectValue placeholder={t("Task")} />
               </SelectTrigger>
               <SelectContent>
@@ -1439,7 +1444,7 @@ export default function FindingsPage() {
               value={sort}
               onValueChange={(v) => dispatch({ type: "filterChanged", patch: { sort: v as "severity" | "time" } })}
             >
-              <SelectTrigger size="sm" className="w-36">
+              <SelectTrigger className="w-36 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1449,7 +1454,7 @@ export default function FindingsPage() {
             </Select>
 
             {hasActiveFilters && (
-              <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={clearFilters}>
                 <FilterXIcon className="size-3.5" />
                 {t("Clear filters")}
               </Button>
@@ -1468,7 +1473,7 @@ export default function FindingsPage() {
                     }}
                     disabled={bulkBusy}
                   >
-                    <SelectTrigger size="sm" className="w-32" aria-label={t("Set the status of the selected findings")}>
+                    <SelectTrigger className="w-32 text-xs" aria-label={t("Set the status of the selected findings")}>
                       <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set status")} />
                     </SelectTrigger>
                     <SelectContent>
@@ -1487,8 +1492,7 @@ export default function FindingsPage() {
                     disabled={bulkBusy}
                   >
                     <SelectTrigger
-                      size="sm"
-                      className="w-36"
+                      className="w-36 text-xs"
                       aria-label={t("Set the report stage of the selected findings")}
                     >
                       <SelectValue placeholder={bulkBusy ? t("Updating…") : t("Set report stage")} />
@@ -1503,7 +1507,7 @@ export default function FindingsPage() {
                   </Select>
                 </div>
               )}
-              <Button size="sm" variant="outline" onClick={openExport}>
+              <Button size="sm" variant="outline" className="h-8 text-xs" onClick={openExport}>
                 <DownloadIcon /> {t("Export")}
               </Button>
             </div>

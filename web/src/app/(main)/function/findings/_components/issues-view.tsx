@@ -4,7 +4,18 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { BugIcon, ChevronRightIcon, FilterXIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import {
+  BugIcon,
+  ChevronRightIcon,
+  FileTextIcon,
+  FilterXIcon,
+  GitMergeIcon,
+  LayersIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  ScanEyeIcon,
+  SearchIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { StatCard } from "@/components/stat-card";
@@ -72,6 +83,10 @@ const ISSUE_REPORT_META: Record<(typeof ISSUE_REPORT_STATES)[number], { label: s
   ready: { label: t("Ready"), tone: "green" },
   failed: { label: t("Failed"), tone: "red" },
   none: { label: t("Not generated"), tone: "slate" },
+};
+const ISSUE_STATE_META: Record<"active" | "dissolved", { label: string; tone: Tone }> = {
+  active: { label: t("Active"), tone: "green" },
+  dissolved: { label: t("Dissolved"), tone: "slate" },
 };
 const BATCH_ACTION_KEYS: Record<"recompute" | "regenerate" | "dissolve", string> = {
   recompute: "Recompute",
@@ -438,6 +453,7 @@ export function IssuesView({ company }: { company?: string }) {
   const activeFindingStatus = findingStatus === "all" ? null : statusMeta("finding", findingStatus);
   const activeVerification = verificationStatus === "all" ? null : VERIFICATION_META[verificationStatus];
   const activeIssueReport = reportState === "all" ? null : ISSUE_REPORT_META[reportState];
+  const activeIssueState = state === "all" ? null : ISSUE_STATE_META[state];
   const hasIssueFilters =
     state !== "active" ||
     severity !== "all" ||
@@ -466,10 +482,34 @@ export function IssuesView({ company }: { company?: string }) {
     <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
       {stats && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard label={t("Issues")} value={stats.issue_count} compact />
-          <StatCard label={t("Grouped issues")} value={stats.grouped_issue_count} compact />
-          <StatCard label={t("Standalone findings")} value={stats.standalone_issue_count} compact />
-          <StatCard label={t("Observations")} value={stats.observation_count} compact />
+          <StatCard
+            label={t("Issues")}
+            value={stats.issue_count}
+            tone="primary"
+            icon={<LayersIcon className="size-4" aria-hidden="true" />}
+            compact
+          />
+          <StatCard
+            label={t("Grouped issues")}
+            value={stats.grouped_issue_count}
+            tone="sky"
+            icon={<GitMergeIcon className="size-4" aria-hidden="true" />}
+            compact
+          />
+          <StatCard
+            label={t("Standalone findings")}
+            value={stats.standalone_issue_count}
+            tone="amber"
+            icon={<FileTextIcon className="size-4" aria-hidden="true" />}
+            compact
+          />
+          <StatCard
+            label={t("Observations")}
+            value={stats.observation_count}
+            tone="muted"
+            icon={<ScanEyeIcon className="size-4" aria-hidden="true" />}
+            compact
+          />
         </div>
       )}
 
@@ -477,6 +517,7 @@ export function IssuesView({ company }: { company?: string }) {
         <InputGroup className="w-full sm:w-72">
           <InputGroupInput
             type="search"
+            className="text-xs"
             value={searchInput}
             onChange={(e) => {
               setSearchInput(e.target.value);
@@ -498,7 +539,6 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
           variant="outline"
-          size="sm"
           spacing={0}
         >
           {(
@@ -510,7 +550,12 @@ export function IssuesView({ company }: { company?: string }) {
               ["low", t("Low")],
             ] as const
           ).map(([val, label]) => (
-            <ToggleGroupItem key={val} value={val} aria-label={t("Filter by {label} severity", { label })}>
+            <ToggleGroupItem
+              key={val}
+              value={val}
+              className="text-xs"
+              aria-label={t("Filter by {label} severity", { label })}
+            >
               {label}
             </ToggleGroupItem>
           ))}
@@ -522,13 +567,26 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-32" aria-label={t("Issue state")}>
-            <SelectValue />
+          <SelectTrigger className="w-32 justify-center gap-1.5 px-2 text-xs" aria-label={t("Issue state")}>
+            {activeIssueState ? (
+              <>
+                <ToneDot tone={activeIssueState.tone} />
+                <span className={cn("truncate", toneText[activeIssueState.tone])}>{activeIssueState.label}</span>
+              </>
+            ) : (
+              <span className="truncate text-muted-foreground">{t("All states")}</span>
+            )}
           </SelectTrigger>
           <SelectContent position="popper">
-            <SelectItem value="active">{t("Active")}</SelectItem>
-            <SelectItem value="dissolved">{t("Dissolved")}</SelectItem>
-            <SelectItem value="all">{t("All states")}</SelectItem>
+            <SelectItem value="all" className="justify-center pl-8 text-center">
+              {t("All states")}
+            </SelectItem>
+            <StatusSelectItem value="active" tone={ISSUE_STATE_META.active.tone}>
+              {ISSUE_STATE_META.active.label}
+            </StatusSelectItem>
+            <StatusSelectItem value="dissolved" tone={ISSUE_STATE_META.dissolved.tone}>
+              {ISSUE_STATE_META.dissolved.label}
+            </StatusSelectItem>
           </SelectContent>
         </Select>
         <Select
@@ -538,7 +596,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-40" aria-label={t("Group kind")}>
+          <SelectTrigger className="w-40 text-xs" aria-label={t("Group kind")}>
             <SelectValue placeholder={t("Group kind")} />
           </SelectTrigger>
           <SelectContent position="popper">
@@ -557,7 +615,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-36 justify-center gap-1 text-xs">
+          <SelectTrigger className="w-36 justify-center gap-1.5 px-2 text-xs">
             {activeIssueReport ? (
               <>
                 <ToneDot tone={activeIssueReport.tone} />
@@ -585,7 +643,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-[7.5rem] justify-center gap-1 text-xs">
+          <SelectTrigger className="w-[7.5rem] justify-center gap-1.5 px-2 text-xs">
             {activeFindingStatus ? (
               <>
                 <ToneDot tone={activeFindingStatus.tone} />
@@ -613,7 +671,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-44 justify-center gap-1 text-xs">
+          <SelectTrigger className="w-44 justify-center gap-1.5 px-2 text-xs">
             {activeVerification ? (
               <>
                 <ToneDot tone={activeVerification.tone} />
@@ -641,7 +699,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-40" aria-label={t("Vulnerability type")}>
+          <SelectTrigger className="w-40 text-xs" aria-label={t("Vulnerability type")}>
             <SelectValue placeholder={t("Vulnerability type")} />
           </SelectTrigger>
           <SelectContent position="popper">
@@ -660,7 +718,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-48" aria-label={t("Task")}>
+          <SelectTrigger className="w-48 text-xs" aria-label={t("Task")}>
             <SelectValue placeholder={t("Task")} />
           </SelectTrigger>
           <SelectContent position="popper">
@@ -692,7 +750,7 @@ export function IssuesView({ company }: { company?: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="w-36" aria-label={t("Sort")}>
+          <SelectTrigger className="w-36 text-xs" aria-label={t("Sort")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -702,12 +760,12 @@ export function IssuesView({ company }: { company?: string }) {
           </SelectContent>
         </Select>
         {hasIssueFilters && (
-          <Button variant="ghost" size="sm" onClick={clearIssueFilters}>
+          <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={clearIssueFilters}>
             <FilterXIcon className="size-3.5" />
             {t("Clear filters")}
           </Button>
         )}
-        <span className="text-sm text-muted-foreground">
+        <span className="text-muted-foreground text-xs">
           {stats
             ? t("{issues} issues / {observations} observations", {
                 issues: stats.issue_count,
@@ -721,16 +779,28 @@ export function IssuesView({ company }: { company?: string }) {
               <span className="text-muted-foreground text-xs">
                 {t("{count} selected", { count: selectedIds.length })}
               </span>
-              <Button size="sm" variant="outline" onClick={() => void runBatch("recompute")} disabled={batchBusy}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                onClick={() => void runBatch("recompute")}
+                disabled={batchBusy}
+              >
                 {t("Recompute")}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => void runBatch("regenerate")} disabled={batchBusy}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                onClick={() => void runBatch("regenerate")}
+                disabled={batchBusy}
+              >
                 {t("Regenerate reports")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="text-destructive"
+                className="h-8 text-xs text-destructive"
                 onClick={() => {
                   setBatchReason("");
                   setBatchDissolveOpen(true);
@@ -739,7 +809,13 @@ export function IssuesView({ company }: { company?: string }) {
               >
                 {t("Dissolve")}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])} disabled={batchBusy}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs"
+                onClick={() => setSelectedIds([])}
+                disabled={batchBusy}
+              >
                 {t("Clear selection")}
               </Button>
             </div>
@@ -747,31 +823,39 @@ export function IssuesView({ company }: { company?: string }) {
           <Button
             size="sm"
             variant={ruleAutoAccept ? "secondary" : "outline"}
+            className="h-8 text-xs"
             onClick={() => void toggleRuleAutoAccept(!ruleAutoAccept)}
             disabled={ruleBusy}
             title={t("Auto-accept base rule suggestions")}
           >
             {ruleAutoAccept ? t("Auto-accept base rule suggestions: on") : t("Auto-accept base rule suggestions: off")}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void runRuleScan()} disabled={ruleBusy}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            onClick={() => void runRuleScan()}
+            disabled={ruleBusy}
+          >
             {t("Scan now")}
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            className="h-8 text-xs"
             onClick={() => void runReconcile()}
             disabled={reconcileBusy}
             title={t("Reconcile issue caches and relations")}
           >
             {t("Reconcile")}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setExportOpen(true)}>
+          <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setExportOpen(true)}>
             {t("Export issues")}
           </Button>
-          <Button size="sm" variant="outline" onClick={refresh} disabled={loading}>
+          <Button size="sm" variant="outline" className="h-8 text-xs" onClick={refresh} disabled={loading}>
             <RefreshCwIcon className={cn(loading && "animate-spin")} /> {t("Refresh")}
           </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" className="h-8 text-xs" onClick={() => setCreateOpen(true)}>
             <PlusIcon /> {t("New issue")}
           </Button>
         </div>
