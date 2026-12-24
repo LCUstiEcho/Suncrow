@@ -184,7 +184,7 @@ function MetricTile({
     <div className="rounded-md border bg-muted/20 px-2.5 py-2">
       <div className={cn("text-xl font-semibold leading-7 tabular-nums", tone)}>{value}</div>
       <div className="text-[10px] font-medium text-muted-foreground">{label}</div>
-      {sub && <div className="mt-0.5 truncate text-[10px] text-muted-foreground/80">{sub}</div>}
+      {sub && <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{sub}</div>}
     </div>
   );
 }
@@ -1003,7 +1003,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="flex items-baseline justify-center gap-1">
                     <span className="font-semibold text-[16px] leading-none tabular-nums">{intel}</span>
-                    <span className="hidden text-[8px] font-medium text-muted-foreground/80 sm:inline">CVE</span>
+                    <span className="hidden text-[8px] font-medium text-muted-foreground sm:inline">CVE</span>
                   </div>
                   <span className="mt-auto h-1 overflow-hidden rounded-full bg-muted">
                     <span
@@ -1302,7 +1302,7 @@ export default function DashboardPage() {
             >
               <div className="text-lg font-semibold leading-6 tabular-nums tracking-tight">{tile.value}</div>
               <div className="text-[9px] font-medium text-muted-foreground">{tile.label}</div>
-              <div className="mt-0.5 truncate text-[9px] text-muted-foreground/80">{tile.sub}</div>
+              <div className="mt-0.5 truncate text-[9px] text-muted-foreground">{tile.sub}</div>
             </div>
           ))}
         </div>

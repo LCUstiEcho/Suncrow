@@ -46,9 +46,9 @@ value: suncrow-dusk
   --popover-foreground: var(--foreground);
   --primary: oklch(0.78 0.14 250);
   --primary-foreground: #16143b;
-  --secondary: #1b1c30;
+  --secondary: #20223c;
   --secondary-foreground: #e3e1f5;
-  --muted: #141527;
+  --muted: #1d2037;
   --muted-foreground: #adaec9;
   --accent: #242247;
   --accent-foreground: #dad7ff;

@@ -272,6 +272,19 @@ test("shared finish and login layers are theme-agnostic", () => {
   assert.ok(!family.includes("data-theme-preset"), "suncrow-family.css should key off data-theme-family only");
   assert.ok(!login.includes("data-theme-preset"), "login.css should not hardcode individual presets");
   assert.ok(family.includes(':root[data-theme-family="suncrow"]'), "family finish must target data-theme-family");
+  assert.ok(
+    !globals.includes(':not([data-theme-preset="default"])'),
+    "shadow utilities must include the default Mono preset in the shared family finish",
+  );
+  assert.ok(
+    globals.includes('[data-theme-family="suncrow"] .shadow-sm'),
+    "shadow utilities must key off data-theme-family",
+  );
+  assert.match(
+    family,
+    /\[data-slot="sidebar-group-label"\][\s\S]*?var\(--sidebar-foreground\) 68%/,
+    "sidebar group labels must keep AA contrast across light presets",
+  );
 
   const themeSource = readFileSync(themeSourcePath, "utf8");
   assert.match(
@@ -452,6 +465,25 @@ test("dark surfaces keep a readable card and popover hierarchy", () => {
     const popover = lightnessStar(resolvedColor(tokens, "popover"));
     assert.ok(card - background >= 2, `${theme.value} dark card is too close to background`);
     assert.ok(popover - card >= 1, `${theme.value} dark popover is too close to card`);
+  }
+});
+
+test("dark muted and secondary surfaces stay distinct from cards", () => {
+  for (const theme of allThemes) {
+    const tokens = tokensFor(theme, "dark");
+    const card = resolvedColor(tokens, "card");
+    const muted = resolvedColor(tokens, "muted");
+    const secondary = resolvedColor(tokens, "secondary");
+    const mutedRatio = contrast(muted, card);
+    const secondaryRatio = contrast(secondary, card);
+    assert.ok(
+      mutedRatio >= 1.1,
+      `${theme.value} dark muted/card contrast is ${mutedRatio.toFixed(2)}:1 (expected >= 1.1:1)`,
+    );
+    assert.ok(
+      secondaryRatio >= 1.1,
+      `${theme.value} dark secondary/card contrast is ${secondaryRatio.toFixed(2)}:1 (expected >= 1.1:1)`,
+    );
   }
 });
 

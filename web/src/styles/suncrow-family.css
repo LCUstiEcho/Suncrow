@@ -151,7 +151,7 @@
 :root[data-theme-family="suncrow"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-button"] .nav-icon {
   width: 18px;
   height: 18px;
-  opacity: 0.66;
+  opacity: 0.72;
   transition:
     opacity 150ms ease,
     color 150ms ease,
@@ -208,7 +208,7 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.14em;
-  color: color-mix(in srgb, var(--sidebar-foreground) 58%, transparent);
+  color: color-mix(in srgb, var(--sidebar-foreground) 68%, transparent);
 }
 
 /* Controls: soft metal rather than a flat block of the primary colour. */
