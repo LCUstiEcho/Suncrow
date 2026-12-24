@@ -16,14 +16,17 @@ const (
 )
 
 type companyRiskTopAsset struct {
-	AssetID       int64      `json:"asset_id"`
-	Name          string     `json:"name"`
-	Type          string     `json:"type"`
-	PriorityScore *float64   `json:"priority_score"`
-	PriorityBand  string     `json:"priority_band"`
-	EntryKind     string     `json:"entry_kind"`
-	ScoreStatus   string     `json:"score_status"`
-	ScoredAt      *time.Time `json:"scored_at,omitempty"`
+	AssetID        int64      `json:"asset_id"`
+	Name           string     `json:"name"`
+	Type           string     `json:"type"`
+	PriorityScore  *float64   `json:"priority_score"`
+	PriorityBand   string     `json:"priority_band"`
+	EffectiveScore *float64   `json:"effective_score"`
+	EffectiveBand  string     `json:"effective_band"`
+	ScoreBasis     string     `json:"score_basis"`
+	EntryKind      string     `json:"entry_kind"`
+	ScoreStatus    string     `json:"score_status"`
+	ScoredAt       *time.Time `json:"scored_at,omitempty"`
 }
 
 type companyRiskExternal struct {
@@ -129,14 +132,17 @@ func (s *Server) companyRiskAssets(w http.ResponseWriter, r *http.Request) {
 		}
 		summary := asset.Priority
 		top = append(top, companyRiskTopAsset{
-			AssetID:       asset.ID,
-			Name:          externalAssetDisplayName(asset),
-			Type:          asset.Type,
-			PriorityScore: summary.PriorityScore,
-			PriorityBand:  summary.PriorityBand,
-			EntryKind:     summary.EntryKind,
-			ScoreStatus:   summary.ScoreStatus,
-			ScoredAt:      summary.ScoredAt,
+			AssetID:        asset.ID,
+			Name:           externalAssetDisplayName(asset),
+			Type:           asset.Type,
+			PriorityScore:  summary.PriorityScore,
+			PriorityBand:   summary.PriorityBand,
+			EffectiveScore: summary.EffectiveScore,
+			EffectiveBand:  summary.EffectiveBand,
+			ScoreBasis:     summary.ScoreBasis,
+			EntryKind:      summary.EntryKind,
+			ScoreStatus:    summary.ScoreStatus,
+			ScoredAt:       summary.ScoredAt,
 		})
 	}
 	resp := companyRiskAssetsResponse{

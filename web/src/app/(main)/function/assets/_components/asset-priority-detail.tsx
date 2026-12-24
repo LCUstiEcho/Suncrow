@@ -51,6 +51,19 @@ export function priorityBandLabel(band: string): string {
   }
 }
 
+export function priorityScoreBasisLabel(basis: string | undefined): string {
+  if (basis === "risk_backed") return t("Risk evidence");
+  if (basis === "inspection_only") return t("Needs inspection");
+  if (basis === "unobserved") return t("No locator");
+  return "";
+}
+
+export function priorityScoreBasisClass(basis: string | undefined): string {
+  if (basis === "risk_backed") return "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400";
+  if (basis === "inspection_only") return "border-slate-400/30 bg-slate-500/10 text-slate-600 dark:text-slate-300";
+  return "border-border bg-muted/50 text-muted-foreground";
+}
+
 // A score that is stale, waiting for a recompute or failed must not look like
 // a current score. It keeps its numeric value (no silent demotion or zeroing)
 // and is flagged with an explicit status note instead.
@@ -137,7 +150,9 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
     );
   }
   const statusNote = priorityStatusNote(summary.score_status);
-  if (summary.priority_score == null) {
+  const score = summary.effective_score ?? summary.priority_score;
+  const band = summary.effective_band ?? summary.priority_band;
+  if (score == null) {
     return (
       <span
         className="inline-flex items-center gap-1.5 text-muted-foreground text-xs"
@@ -151,17 +166,28 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
   return (
     <span
       className="inline-flex min-w-0 items-center gap-1.5"
-      title={t("Priority score {score} / 100", { score: Math.round(summary.priority_score) })}
+      title={
+        summary.priority_score != null &&
+        Math.abs((summary.effective_score ?? summary.priority_score) - summary.priority_score) > 0.01
+          ? t("Effective score {score} / 100; model score {raw} / 100", {
+              score: Math.round(score),
+              raw: Math.round(summary.priority_score),
+            })
+          : t("Priority score {score} / 100", { score: Math.round(score) })
+      }
     >
       <span
         className={cn(
           "inline-flex h-5 min-w-8 items-center justify-center rounded-md border px-1.5 font-semibold text-[11px] tabular-nums",
-          priorityBandClass(summary.priority_band),
+          priorityBandClass(band),
         )}
       >
-        {Math.round(summary.priority_score)}
+        {Math.round(score)}
       </span>
-      <span className="truncate text-[11px] text-muted-foreground">{priorityBandLabel(summary.priority_band)}</span>
+      <span className="truncate text-[11px] text-muted-foreground">{priorityBandLabel(band)}</span>
+      {summary.score_basis === "inspection_only" && (
+        <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">{t("Inspect")}</span>
+      )}
       {statusNote && <span className={cn("size-1.5 shrink-0 rounded-full", statusNote.dot)} title={statusNote.label} />}
     </span>
   );
@@ -308,8 +334,19 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
         { key: "weakness", label: t("Weakness"), ...componentInfo(selected.components, "weakness") },
         { key: "exposure", label: t("Exposure"), ...componentInfo(selected.components, "exposure") },
         { key: "impact", label: t("Business impact"), ...componentInfo(selected.components, "impact") },
+        {
+          key: "inspection_value",
+          label: t("Inspection value"),
+          ...componentInfo(selected.components, "inspection_value"),
+        },
       ]
     : [];
+  const selectedScore = selected ? (selected.effective_score ?? selected.priority_score) : null;
+  const selectedBand = selected?.effective_band ?? selected?.priority_band ?? "insufficient_data";
+  const fieldEvidence =
+    selected?.components && typeof selected.components === "object"
+      ? ((selected.components as Record<string, unknown>).profile_fields as Record<string, unknown> | undefined)
+      : undefined;
 
   let scoreDisplay: React.ReactNode;
   if (loading) {
@@ -320,22 +357,33 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
         <span
           className={cn(
             "font-semibold text-2xl tabular-nums",
-            selected.priority_score == null ? "text-muted-foreground" : priorityScoreClass(selected.priority_band),
+            selectedScore == null ? "text-muted-foreground" : priorityScoreClass(selectedBand),
           )}
         >
-          {selected.priority_score == null ? "—" : Math.round(selected.priority_score)}
+          {selectedScore == null ? "—" : Math.round(selectedScore)}
         </span>
-        <Badge variant="outline" className={cn("font-normal", priorityBandClass(selected.priority_band))}>
-          {priorityBandLabel(selected.priority_band)}
+        <Badge variant="outline" className={cn("font-normal", priorityBandClass(selectedBand))}>
+          {priorityBandLabel(selectedBand)}
         </Badge>
-        {selected.priority_score != null && (
-          <span className="text-[11px] text-muted-foreground">{t("Review order score")}</span>
+        {selected.score_basis && (
+          <Badge
+            variant="outline"
+            className={cn("font-normal text-[10px]", priorityScoreBasisClass(selected.score_basis))}
+          >
+            {priorityScoreBasisLabel(selected.score_basis)}
+          </Badge>
+        )}
+        {selectedScore != null && (
+          <span className="text-[11px] text-muted-foreground">{t("Effective review order")}</span>
         )}
         {selected.effective_score != null &&
           selected.priority_score != null &&
           Math.abs(selected.effective_score - selected.priority_score) > 0.01 && (
             <span className="text-[11px] text-sky-600 dark:text-sky-400">
-              {t("Ranked as {score} with active feedback", { score: Math.round(selected.effective_score) })}
+              {t("Model score {raw}; ranking adjustment {delta}", {
+                raw: Math.round(selected.priority_score),
+                delta: `${selected.feedback?.adjustment && selected.feedback.adjustment > 0 ? "+" : ""}${selected.feedback?.adjustment ?? Math.round(selected.effective_score - selected.priority_score)}`,
+              })}
             </span>
           )}
       </div>
@@ -389,7 +437,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
       {selected && (
         <>
           {reasons.length > 0 && (
-            <ul className="mt-2 space-y-1 border-border/60 border-t pt-2 text-muted-foreground text-[11px]">
+            <ul className="mt-2 space-y-1 border-border/60 border-t pt-2 text-[11px] text-muted-foreground">
               {reasons.map((reason) => (
                 <li key={`${selected.score_id}-${reason}`}>{reason}</li>
               ))}
@@ -403,6 +451,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
               </div>
               {entries.map((entry) => {
                 const active = entry.score_id === selected.score_id;
+                const displayScore = entry.effective_score ?? entry.priority_score;
                 return (
                   <button
                     key={entry.score_id}
@@ -418,12 +467,15 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <span className="font-semibold tabular-nums">
-                        {entry.priority_score == null ? "—" : Math.round(entry.priority_score)}
+                        {displayScore != null ? Math.round(displayScore) : "—"}
                       </span>
                       <span
-                        className={cn("rounded border px-1 py-0.5 text-[10px]", priorityBandClass(entry.priority_band))}
+                        className={cn(
+                          "rounded border px-1 py-0.5 text-[10px]",
+                          priorityBandClass(entry.effective_band ?? entry.priority_band),
+                        )}
                       >
-                        {priorityBandLabel(entry.priority_band)}
+                        {priorityBandLabel(entry.effective_band ?? entry.priority_band)}
                       </span>
                     </span>
                   </button>
@@ -432,7 +484,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             </div>
           )}
 
-          <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {components.map((component) => (
               <div key={component.key} className="rounded-md border border-border/60 bg-background/60 px-2 py-1.5">
                 <div className="truncate text-[10px] text-muted-foreground">
@@ -445,6 +497,36 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
               </div>
             ))}
           </div>
+
+          {fieldEvidence && Object.keys(fieldEvidence).length > 0 && (
+            <details className="mt-2 border-border/60 border-t pt-2">
+              <summary className="cursor-pointer select-none text-muted-foreground text-xs">
+                {t("Profile field evidence")}
+              </summary>
+              <div className="mt-1.5 grid gap-1">
+                {Object.entries(fieldEvidence).map(([field, raw]) => {
+                  const info = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+                  const status = typeof info.status === "string" ? info.status : "";
+                  return (
+                    <div key={field} className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-mono text-muted-foreground">{field}</span>
+                      <span
+                        className={cn(
+                          "truncate",
+                          status === "missing" && "text-amber-600 dark:text-amber-400",
+                          status === "stale" && "text-red-600 dark:text-red-400",
+                          status === "current" && "text-emerald-600 dark:text-emerald-400",
+                        )}
+                        title={typeof info.source === "string" ? info.source : undefined}
+                      >
+                        {status || (info.present === true ? t("Present") : t("Missing"))}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          )}
 
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
             <span>

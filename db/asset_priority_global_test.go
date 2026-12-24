@@ -159,6 +159,38 @@ func TestGlobalAssetPriorityQueriesAreCompanyScoped(t *testing.T) {
 	if len(scoreHistory) != 2 {
 		t.Fatalf("score history length=%d, want two snapshots after recompute", len(scoreHistory))
 	}
+	// Recomputing the same values must reuse the score row without appending
+	// another identical snapshot to the append-only history table.
+	dedupeAsset := createAsset("dedupe", &companyA)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	score := 88.0
+	stable := AssetEntryScoreInput{
+		AssetID: dedupeAsset, EntryKind: "asset", EntryKey: "self",
+		PriorityScore: &score, PriorityBand: "normal", Confidence: &score,
+		ProfileCompleteness: &score, ProfileStatus: "incomplete", ScoreStatus: "current",
+		Components:  map[string]any{"weakness": map[string]any{"rating": 2}},
+		Reasons:     []map[string]any{{"selection_reason": "stable snapshot"}},
+		MissingData: []string{}, ModelVersion: "test-priority", ProfileModelVersion: "test-profile",
+		EvidenceUpdatedAt: &at,
+	}
+	firstScoreID, err := store.UpsertAssetEntryScore(stable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondScoreID, err := store.UpsertAssetEntryScore(stable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstScoreID != secondScoreID {
+		t.Fatalf("unchanged recompute returned score %d, want existing %d", secondScoreID, firstScoreID)
+	}
+	stableHistory, err := store.ListGlobalAssetPriorityHistory(firstScoreID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stableHistory) != 1 {
+		t.Fatalf("unchanged recompute wrote %d history rows, want 1", len(stableHistory))
+	}
 	if _, err := d.Exec(`UPDATE asset_entry_scores SET scored_at=now()+interval '2 days' WHERE score_id=ANY($1::bigint[])`,
 		[]int64{scoreA, scoreB, scoreUnassigned}); err != nil {
 		t.Fatal(err)

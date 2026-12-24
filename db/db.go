@@ -269,6 +269,9 @@ func openWithMigrations(dsn string, migrations fs.FS) (*DB, error) {
 		if err := applyMigrations(context.Background(), conn, migrations); err != nil {
 			return fmt.Errorf("apply migrations: %w", err)
 		}
+		if err := ensureAssetPrioritySchema(context.Background(), conn); err != nil {
+			return err
+		}
 		if err := d.seedBuiltins(); err != nil {
 			return fmt.Errorf("seed builtins: %w", err)
 		}

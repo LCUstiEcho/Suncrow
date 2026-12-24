@@ -113,6 +113,9 @@ type AssetPrioritySummary struct {
 	PriorityScore       *float64   `json:"priority_score"`
 	PriorityBand        string     `json:"priority_band"`
 	ScoreStatus         string     `json:"score_status"`
+	ScoreBasis          string     `json:"score_basis,omitempty"`
+	EffectiveScore      *float64   `json:"effective_score"`
+	EffectiveBand       string     `json:"effective_band"`
 	ProfileCompleteness *float64   `json:"profile_completeness,omitempty"`
 	EntryCount          int        `json:"entry_count"`
 	ScoredAt            *time.Time `json:"scored_at,omitempty"`
@@ -1607,7 +1610,8 @@ func ParseAssetSort(field, order string) (AssetSort, error) {
 // tiebreaker. The column name comes from the constants above, never from input.
 func (s AssetSort) orderByClause() string {
 	if s.Field == AssetSortPriority {
-		return `(pri.priority_score IS NULL) ASC, pri.priority_score DESC NULLS LAST, ` +
+		return `(pri.effective_score IS NULL) ASC, pri.effective_score DESC NULLS LAST, ` +
+			`CASE WHEN pri.score_basis='risk_backed' THEN 0 ELSE 1 END ASC, ` +
 			`(CASE WHEN pri.evidence_updated_at IS NULL OR pri.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE pri.score_status END = 'stale') ASC, ` +
 			`pri.scored_at DESC, pri.score_id DESC, assets.id DESC`
 	}

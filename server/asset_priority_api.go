@@ -88,6 +88,235 @@ func (s *Server) globalAssetPriorities(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// recordGlobalAssetPriorityAction accepts an observed result from an execution
+// wrapper. The endpoint writes the canonical action log and lets the database
+// trigger enqueue an incremental recompute when new evidence was produced.
+func (s *Server) recordGlobalAssetPriorityAction(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var body struct {
+		ActionID          string   `json:"action_id"`
+		ScoreID           *int64   `json:"score_id"`
+		AssetID           int64    `json:"asset_id"`
+		EntryKind         string   `json:"entry_kind"`
+		EntryKey          string   `json:"entry_key"`
+		TaskID            *int64   `json:"task_id"`
+		ActionType        string   `json:"action_type"`
+		CheckCategories   []string `json:"check_categories"`
+		Result            string   `json:"result"`
+		NewEvidenceIDs    []any    `json:"new_evidence_ids"`
+		NewFactCount      int      `json:"new_fact_count"`
+		NewCandidateCount int      `json:"new_candidate_count"`
+		NewFindingCount   int      `json:"new_finding_count"`
+		DurationMS        *int     `json:"duration_ms"`
+		CostUnits         *float64 `json:"cost_units"`
+		ErrorText         string   `json:"error_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	id, err := as.RecordAssetEntryAction(db.AssetEntryActionInput{
+		ActionID: body.ActionID, ScoreID: body.ScoreID, AssetID: body.AssetID,
+		EntryKind: body.EntryKind, EntryKey: body.EntryKey,
+		TaskID: body.TaskID, ActionType: body.ActionType, CheckCategories: body.CheckCategories,
+		Result: body.Result, NewEvidenceIDs: body.NewEvidenceIDs,
+		NewFactCount: body.NewFactCount, NewCandidateCount: body.NewCandidateCount,
+		NewFindingCount: body.NewFindingCount, DurationMS: body.DurationMS,
+		CostUnits: body.CostUnits, ErrorText: body.ErrorText,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"action_log_id": id})
+}
+
+func (s *Server) listGlobalAssetPriorityActions(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	assetID, err := parsePriorityAssetQuery(r)
+	if err != nil || assetID <= 0 {
+		writeErr(w, http.StatusBadRequest, "asset_id is required")
+		return
+	}
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	actions, err := as.ListAssetEntryActions(assetID, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"actions": actions, "count": len(actions)})
+}
+
+func (s *Server) listAssetPriorityModels(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	models, err := as.ListAssetPriorityModelConfigs()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var activeVersion, shadowVersion string
+	for _, model := range models {
+		if model.Active {
+			activeVersion = model.ModelVersion
+		}
+		if model.Shadow {
+			shadowVersion = model.ModelVersion
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models": models, "count": len(models),
+		"active_model_version": activeVersion, "shadow_model_version": shadowVersion,
+	})
+}
+
+func (s *Server) upsertAssetPriorityModel(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var body struct {
+		ModelVersion string          `json:"model_version"`
+		Description  string          `json:"description"`
+		Config       json.RawMessage `json:"config"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(string(body.Config)) == "" {
+		writeErr(w, http.StatusBadRequest, "config is required")
+		return
+	}
+	parsed, err := agent.ParseAssetPriorityModelConfig(body.ModelVersion, body.Config)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	normalized, err := json.Marshal(parsed)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	model, err := as.UpsertAssetPriorityModelConfig(parsed.ModelVersion, body.Description, normalized)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"model": model})
+}
+
+func (s *Server) activateAssetPriorityModel(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	var body struct {
+		ActiveModelVersion string `json:"active_model_version"`
+		ModelVersion       string `json:"model_version"`
+		ShadowModelVersion string `json:"shadow_model_version"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	activeVersion := strings.TrimSpace(body.ActiveModelVersion)
+	if activeVersion == "" {
+		activeVersion = strings.TrimSpace(body.ModelVersion)
+	}
+	shadowVersion := strings.TrimSpace(body.ShadowModelVersion)
+	if err := as.ActivateAssetPriorityModelConfig(activeVersion, shadowVersion); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	queued, err := as.EnqueueAllAssetPriorityRecompute("model_activation")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "model activated but recompute queue failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active_model_version": activeVersion,
+		"shadow_model_version": shadowVersion,
+		"queued_assets":        queued,
+		"note":                 "The recompute worker rebuilds live and shadow scores from stored evidence; no network activity is started.",
+	})
+}
+
+func (s *Server) assetPriorityShadowComparison(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	companyID, unassigned, err := parsePriorityCompanyQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	top, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("top")))
+	comparison, err := as.AssetPriorityShadowComparison(companyID, unassigned, top)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, comparison)
+}
+
+func (s *Server) assetPriorityCalibration(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	companyID, unassigned, err := parsePriorityCompanyQuery(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	days, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("days")))
+	if days <= 0 {
+		days = 30
+	}
+	if days > 3650 {
+		days = 3650
+	}
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	metrics, err := as.AssetPriorityCalibrationMetrics(companyID, unassigned, since)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	activeCfg, err := agent.LoadActiveAssetPriorityModelConfig(as)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	assessment := agent.BuildAssetPriorityCalibrationAssessment(metrics, &activeCfg, time.Now().UTC())
+	runs, err := as.ListAssetPriorityCalibrationRuns(10)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*db.AssetPriorityCalibrationMetrics
+		Assessment agent.AssetPriorityCalibrationAssessment `json:"assessment"`
+		Runs       []db.AssetPriorityCalibrationRun         `json:"runs"`
+	}{metrics, assessment, runs})
+}
+
 // refreshGlobalAssetPriorities recalculates the asset-centric priority field
 // from stored evidence only; no task or network activity is involved.
 func (s *Server) refreshGlobalAssetPriorities(w http.ResponseWriter, r *http.Request) {

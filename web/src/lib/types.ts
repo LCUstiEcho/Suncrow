@@ -343,6 +343,9 @@ export interface AssetPrioritySummary {
   entry_key?: string;
   priority_score: number | null;
   priority_band: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  effective_score?: number | null;
+  effective_band?: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  score_basis?: "risk_backed" | "inspection_only" | "unobserved" | string;
   score_status: string;
   profile_completeness?: number | null;
   entry_count: number;
@@ -359,6 +362,8 @@ export interface AssetPriorityEntry {
   entry_key: string;
   priority_score: number | null;
   priority_band: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  effective_band?: "critical" | "high" | "normal" | "low" | "insufficient_data" | string;
+  score_basis?: "risk_backed" | "inspection_only" | "unobserved" | string;
   confidence: number | null;
   profile_completeness: number | null;
   profile_status: string;
@@ -1198,6 +1203,9 @@ export interface CompanyRiskTopAsset {
   type: string;
   priority_score: number | null;
   priority_band: string;
+  effective_score?: number | null;
+  effective_band?: string;
+  score_basis?: string;
   entry_kind: string;
   score_status: string;
   scored_at?: string | null;

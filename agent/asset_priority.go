@@ -17,36 +17,65 @@ import (
 	"github.com/LCUstiEcho/suncrow/db"
 )
 
+const (
+	assetPriorityModelVersion        = "asset-priority-v3"
+	assetPriorityProfileModelVersion = "asset-profile-v2"
+	assetPriorityInspectionWeight    = 15
+	assetPriorityInspectionOnlyCap   = 59
+
+	priorityHTTPFreshnessWindow          = 7 * 24 * time.Hour
+	priorityServiceFreshnessWindow       = 7 * 24 * time.Hour
+	priorityScanCandidateFreshnessWindow = 14 * 24 * time.Hour
+	priorityRiskSignalFreshnessWindow    = 30 * 24 * time.Hour
+	priorityHTTPNoInfoCooldown           = 3 * 24 * time.Hour
+	priorityServiceNoInfoCooldown        = 7 * 24 * time.Hour
+	priorityProfileNoInfoCooldown        = 7 * 24 * time.Hour
+)
+
+// AssetPriorityModelVersion is the model identifier written to score rows and
+// used by the server worker to detect assets that need a post-deploy backfill.
+func AssetPriorityModelVersion() string {
+	return assetPriorityModelVersion
+}
+
 type priorityEntryCandidate struct {
-	AssetID              int64            `json:"asset_id"`
-	ScoreID              *int64           `json:"score_id,omitempty"`
-	EntryKind            string           `json:"entry_kind"`
-	EntryKey             string           `json:"entry_key"`
-	EligibilityStatus    string           `json:"eligibility_status"`
-	TaskFit              string           `json:"task_fit"`
-	CoverageState        string           `json:"coverage_state"`
-	NextAction           string           `json:"next_action"`
-	Label                string           `json:"label"`
-	PriorityScore        *float64         `json:"priority_score"`
-	PriorityBand         string           `json:"priority_band"`
-	Confidence           *float64         `json:"confidence"`
-	ConfidenceNote       string           `json:"confidence_note"`
-	ScoreStatus          string           `json:"score_status"`
-	ProfileCompleteness  int              `json:"profile_completeness"`
-	ProfileStatus        string           `json:"profile_status"`
-	MissingProfile       []string         `json:"missing_profile_fields"`
-	ScoreComponents      map[string]any   `json:"score_components"`
-	EvidenceFindingIDs   []int64          `json:"evidence_finding_ids,omitempty"`
-	EvidenceFindings     []map[string]any `json:"evidence_findings,omitempty"`
-	EvidenceCandidateIDs []int64          `json:"evidence_scan_candidate_ids,omitempty"`
-	EvidenceCandidates   []map[string]any `json:"evidence_scan_candidates,omitempty"`
-	EvidenceRiskSignals  []map[string]any `json:"evidence_risk_intel,omitempty"`
-	NeedsFindingReview   bool             `json:"needs_finding_review"`
-	NeedsRefresh         bool             `json:"needs_refresh"`
-	NeedsRotation        bool             `json:"needs_rotation"`
-	SelectionReason      string           `json:"selection_reason"`
-	RecommendedActions   []map[string]any `json:"recommended_actions"`
-	EvidenceObservedAt   *time.Time       `json:"-"`
+	AssetID              int64                     `json:"asset_id"`
+	ScoreID              *int64                    `json:"score_id,omitempty"`
+	EntryKind            string                    `json:"entry_kind"`
+	EntryKey             string                    `json:"entry_key"`
+	EligibilityStatus    string                    `json:"eligibility_status"`
+	TaskFit              string                    `json:"task_fit"`
+	BlockReason          string                    `json:"block_reason,omitempty"`
+	CoverageState        string                    `json:"coverage_state"`
+	NextAction           string                    `json:"next_action"`
+	Label                string                    `json:"label"`
+	PriorityScore        *float64                  `json:"priority_score"`
+	PriorityBand         string                    `json:"priority_band"`
+	ScoreBasis           string                    `json:"score_basis"`
+	EffectiveScore       *float64                  `json:"effective_score"`
+	EffectiveBand        string                    `json:"effective_band"`
+	Feedback             *db.AssetPriorityFeedback `json:"feedback,omitempty"`
+	Confidence           *float64                  `json:"confidence"`
+	ConfidenceNote       string                    `json:"confidence_note"`
+	ScoreStatus          string                    `json:"score_status"`
+	ProfileCompleteness  int                       `json:"profile_completeness"`
+	ProfileStatus        string                    `json:"profile_status"`
+	MissingProfile       []string                  `json:"missing_profile_fields"`
+	ScoreComponents      map[string]any            `json:"score_components"`
+	EvidenceFindingIDs   []int64                   `json:"evidence_finding_ids,omitempty"`
+	EvidenceFindings     []map[string]any          `json:"evidence_findings,omitempty"`
+	EvidenceCandidateIDs []int64                   `json:"evidence_scan_candidate_ids,omitempty"`
+	EvidenceCandidates   []map[string]any          `json:"evidence_scan_candidates,omitempty"`
+	EvidenceRiskSignals  []map[string]any          `json:"evidence_risk_intel,omitempty"`
+	NeedsFindingReview   bool                      `json:"needs_finding_review"`
+	NeedsRefresh         bool                      `json:"needs_refresh"`
+	NeedsRotation        bool                      `json:"needs_rotation"`
+	SelectionReason      string                    `json:"selection_reason"`
+	RecommendedActions   []map[string]any          `json:"recommended_actions"`
+	EvidenceObservedAt   *time.Time                `json:"-"`
+	locatable            bool
+	cooldownNote         string
+	cooldownUntil        *time.Time
 }
 
 // RecomputePriorityEntries exposes the deterministic, non-network scoring
@@ -103,7 +132,11 @@ func RecomputeGlobalAssetPriorities(
 		return nil, fmt.Errorf("asset store is required")
 	}
 	const pageSize = 200
-	result := &GlobalAssetPriorityRefreshResult{ModelVersion: "asset-priority-v2-preview"}
+	modelVersion, err := ActiveAssetPriorityModelVersion(assetStore)
+	if err != nil {
+		return nil, fmt.Errorf("load active priority model: %w", err)
+	}
+	result := &GlobalAssetPriorityRefreshResult{ModelVersion: modelVersion}
 	for offset := 0; ; offset += pageSize {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -125,7 +158,7 @@ func RecomputeGlobalAssetPriorities(
 		if err != nil {
 			return nil, fmt.Errorf("load inventory asset details: %w", err)
 		}
-		candidates, err := evaluatePriorityAssets(ctx, assetStore, assets, labels, priorityEvaluationOptions{})
+		candidates, err := evaluatePriorityAssets(ctx, assetStore, assets, labels, priorityEvaluationOptions{triggerReason: "inventory_refresh"})
 		if err != nil {
 			return nil, err
 		}
@@ -145,6 +178,17 @@ func RecomputeGlobalAssetPriorityByID(
 	ctx context.Context,
 	assetStore *db.AssetStore,
 	assetID int64,
+) (*GlobalAssetPriorityRefreshResult, error) {
+	return RecomputeGlobalAssetPriorityByIDWithReason(ctx, assetStore, assetID, "manual_refresh")
+}
+
+// RecomputeGlobalAssetPriorityByIDWithReason persists the evidence reason in
+// the score history for worker-driven incremental recomputes.
+func RecomputeGlobalAssetPriorityByIDWithReason(
+	ctx context.Context,
+	assetStore *db.AssetStore,
+	assetID int64,
+	triggerReason string,
 ) (*GlobalAssetPriorityRefreshResult, error) {
 	if assetStore == nil {
 		return nil, fmt.Errorf("asset store is required")
@@ -167,12 +211,16 @@ func RecomputeGlobalAssetPriorityByID(
 		return nil, ErrAssetPriorityNotFound
 	}
 	labels := map[int64]string{item.ID: item.Label}
-	candidates, err := evaluatePriorityAssets(ctx, assetStore, assets, labels, priorityEvaluationOptions{})
+	candidates, err := evaluatePriorityAssets(ctx, assetStore, assets, labels, priorityEvaluationOptions{triggerReason: triggerReason})
 	if err != nil {
 		return nil, err
 	}
+	modelVersion, err := ActiveAssetPriorityModelVersion(assetStore)
+	if err != nil {
+		return nil, fmt.Errorf("load active priority model: %w", err)
+	}
 	return &GlobalAssetPriorityRefreshResult{
-		ModelVersion: "asset-priority-v2-preview",
+		ModelVersion: modelVersion,
 		AssetCount:   len(assets),
 		EntryCount:   len(candidates),
 		UpdatedAt:    time.Now().UTC(),
@@ -183,11 +231,99 @@ type priorityEvaluationOptions struct {
 	taskScoped      bool
 	refreshByAsset  map[int64]bool
 	rotationByAsset map[int64]bool
+	triggerReason   string
 	// findingProof reports whether a finding has a server-verified claim-level
 	// proof in the current task. nil means no verifier is available (for
 	// example the task-independent inventory recompute), in which case no
 	// finding is treated as verified.
 	findingProof func(ctx context.Context, findingID int64) (bool, error)
+}
+
+type priorityAssetCandidateInput struct {
+	asset          *db.Asset
+	label          string
+	findings       []db.AssetPriorityFinding
+	scanCandidates []db.AssetPriorityScanCandidate
+	riskSignals    []db.AssetPriorityRiskSignal
+	httpDetail     db.AssetHTTPDetail
+	hasHTTPDetail  bool
+	services       []db.AssetServiceDetail
+	actions        []db.AssetEntryAction
+	businessImpact map[string]db.AssetPriorityBusinessImpact
+	options        priorityEvaluationOptions
+}
+
+func buildAssetPriorityCandidate(in priorityAssetCandidateInput, cfg AssetPriorityModelConfig) priorityEntryCandidate {
+	asset := in.asset
+	assetSnapshot := *asset
+	// The legacy assets row does not retain per-field observation times.
+	// Only a current structured HTTP observation may contribute status.
+	assetSnapshot.StatusCode = nil
+	if in.hasHTTPDetail && in.httpDetail.StatusCode != nil && priorityHTTPObservationIsCurrent(in.httpDetail.ObservedAt, cfg) {
+		assetSnapshot.StatusCode = in.httpDetail.StatusCode
+		if strings.TrimSpace(assetSnapshot.WebServer) == "" {
+			assetSnapshot.WebServer = in.httpDetail.Server
+		}
+	}
+	observedProducts := observedAssetPriorityProducts(asset)
+	if in.hasHTTPDetail && priorityHTTPObservationIsCurrent(in.httpDetail.ObservedAt, cfg) {
+		observedProducts = append(observedProducts, observedHTTPPriorityProducts(in.httpDetail)...)
+	}
+	for _, service := range in.services {
+		if priorityServiceObservationIsCurrent(service.LastSeen, cfg) {
+			observedProducts = append(observedProducts, observedServicePriorityProducts(service)...)
+		}
+	}
+	riskSignals := currentPriorityRiskSignals(in.riskSignals, cfg)
+	candidate := scorePriorityEntry(&assetSnapshot, in.label, in.findings, in.scanCandidates, riskSignals, observedProducts, cfg)
+	exposure := assetPriorityExposure(in.httpDetail, in.hasHTTPDetail, in.services, cfg)
+	applyPriorityObservedExposure(&candidate, exposure, cfg)
+	candidate.NeedsRefresh = in.options.refreshByAsset[asset.ID]
+	candidate.NeedsRotation = in.options.rotationByAsset[asset.ID] && !candidate.NeedsFindingReview && !candidate.NeedsRefresh
+	candidate.EntryKind = "asset"
+	candidate.EntryKey = "self"
+	candidate.EvidenceObservedAt = latestPriorityEvidence(in.findings, in.scanCandidates)
+	if exposure.Applicable {
+		candidate.EvidenceObservedAt = latestPriorityTime(candidate.EvidenceObservedAt, exposure.ObservedAt)
+	}
+	for _, signal := range riskSignals {
+		candidate.EvidenceObservedAt = latestPriorityTime(candidate.EvidenceObservedAt, signal.UpdatedAt)
+	}
+	applyPriorityBusinessImpact(&candidate, in.businessImpact, cfg)
+	applyPriorityInspectionValue(&candidate,
+		in.hasHTTPDetail && priorityHTTPObservationIsCurrent(in.httpDetail.ObservedAt, cfg),
+		len(in.scanCandidates) > 0,
+		priorityActionsForEntry(in.actions, candidate.EntryKind, candidate.EntryKey), cfg)
+	setAssetPrioritySelectionReason(&candidate, exposure)
+	return candidate
+}
+
+func buildHTTPPriorityCandidate(in priorityAssetCandidateInput, cfg AssetPriorityModelConfig) priorityEntryCandidate {
+	matchedScan := matchingHTTPScanCandidates(in.httpDetail, in.scanCandidates, cfg)
+	riskSignals := currentPriorityRiskSignals(in.riskSignals, cfg)
+	candidate := scorePriorityHTTPEntry(in.asset, in.httpDetail, matchedScan,
+		priorityFindingsForHTTP(in.asset, in.httpDetail, in.findings), riskSignals, cfg)
+	candidate.NeedsRefresh = in.options.refreshByAsset[in.asset.ID]
+	candidate.NeedsRotation = in.options.rotationByAsset[in.asset.ID] && !candidate.NeedsRefresh
+	applyPriorityBusinessImpact(&candidate, in.businessImpact, cfg)
+	applyPriorityInspectionValue(&candidate, priorityHTTPObservationIsCurrent(in.httpDetail.ObservedAt, cfg),
+		len(matchedScan) > 0,
+		priorityActionsForEntry(in.actions, candidate.EntryKind, candidate.EntryKey), cfg)
+	return candidate
+}
+
+func buildServicePriorityCandidate(in priorityAssetCandidateInput, service db.AssetServiceDetail, cfg AssetPriorityModelConfig) priorityEntryCandidate {
+	matchedScan := matchingServiceScanCandidates(service, in.asset, in.scanCandidates, cfg)
+	riskSignals := matchingServiceRiskSignals(service, in.riskSignals, cfg)
+	candidate := scorePriorityServiceEntryWithConfig(in.asset, service, matchedScan, riskSignals,
+		priorityFindingsForService(in.asset, service, in.findings), cfg)
+	candidate.NeedsRefresh = in.options.refreshByAsset[in.asset.ID]
+	candidate.NeedsRotation = in.options.rotationByAsset[in.asset.ID] && !candidate.NeedsRefresh
+	applyPriorityBusinessImpact(&candidate, in.businessImpact, cfg)
+	applyPriorityInspectionValue(&candidate, priorityServiceObservationIsCurrent(service.LastSeen, cfg),
+		len(matchedScan) > 0,
+		priorityActionsForEntry(in.actions, candidate.EntryKind, candidate.EntryKey), cfg)
+	return candidate
 }
 
 // evaluatePriorityAssets is the shared scoring path for the task-independent
@@ -225,7 +361,12 @@ func evaluatePriorityAssets(
 			if err != nil {
 				return nil, fmt.Errorf("verify finding %d proof: %w", findingRows[i].FindingID, err)
 			}
-			findingRows[i].ProofVerified = proven
+			if proven && !findingRows[i].ProofVerified {
+				if err := assetStore.RecordAssetPriorityFindingProof(findingRows[i].FindingID, 0, "server_task_proof"); err != nil {
+					return nil, fmt.Errorf("persist finding %d proof: %w", findingRows[i].FindingID, err)
+				}
+			}
+			findingRows[i].ProofVerified = findingRows[i].ProofVerified || proven
 		}
 	}
 	findingsByAsset := make(map[int64][]db.AssetPriorityFinding)
@@ -260,7 +401,20 @@ func evaluatePriorityAssets(
 	if err != nil {
 		return nil, fmt.Errorf("load operator business-impact labels: %w", err)
 	}
+	actionRows, err := assetStore.LatestAssetEntryActions(ids)
+	if err != nil {
+		return nil, fmt.Errorf("load entry action history: %w", err)
+	}
+	actionsByAsset := make(map[int64][]db.AssetEntryAction)
+	for _, action := range actionRows {
+		actionsByAsset[action.AssetID] = append(actionsByAsset[action.AssetID], action)
+	}
+	activeCfg, shadowCfg, err := loadPriorityModelConfigs(assetStore)
+	if err != nil {
+		return nil, err
+	}
 	candidates := make([]priorityEntryCandidate, 0, len(assets))
+	shadowCandidates := make([]*priorityEntryCandidate, 0, len(assets))
 	for _, asset := range assets {
 		if asset == nil {
 			continue
@@ -269,66 +423,53 @@ func evaluatePriorityAssets(
 		assetScanCandidates := candidatesByAsset[asset.ID]
 		httpDetail, hasHTTPDetail := httpByAsset[asset.ID]
 		assetServices := servicesByAsset[asset.ID]
-		assetSnapshot := *asset
-		// The legacy assets row does not retain per-field observation times.
-		// Only a current structured HTTP observation may contribute status.
-		assetSnapshot.StatusCode = nil
-		if hasHTTPDetail && httpDetail.StatusCode != nil && priorityEvidenceIsCurrent(httpDetail.ObservedAt) {
-			assetSnapshot.StatusCode = httpDetail.StatusCode
-			if strings.TrimSpace(assetSnapshot.WebServer) == "" {
-				assetSnapshot.WebServer = httpDetail.Server
-			}
+		rawRiskSignals := riskByAsset[asset.ID]
+		assetActions := actionsByAsset[asset.ID]
+		assetInput := priorityAssetCandidateInput{
+			asset: asset, label: labels[asset.ID], findings: assetFindings,
+			scanCandidates: assetScanCandidates, riskSignals: rawRiskSignals,
+			httpDetail: httpDetail, hasHTTPDetail: hasHTTPDetail, services: assetServices,
+			actions: assetActions, businessImpact: businessImpactByEntry, options: options,
 		}
-		observedProducts := observedAssetPriorityProducts(asset)
-		if hasHTTPDetail && priorityEvidenceIsCurrent(httpDetail.ObservedAt) {
-			observedProducts = append(observedProducts, observedHTTPPriorityProducts(httpDetail)...)
+		candidates = append(candidates, buildAssetPriorityCandidate(assetInput, activeCfg))
+		var shadowAsset *priorityEntryCandidate
+		if shadowCfg != nil {
+			value := buildAssetPriorityCandidate(assetInput, *shadowCfg)
+			shadowAsset = &value
 		}
-		for _, service := range assetServices {
-			if priorityEvidenceIsCurrent(service.LastSeen) {
-				observedProducts = append(observedProducts, observedServicePriorityProducts(service)...)
-			}
-		}
-		assetRiskSignals := currentPriorityRiskSignals(riskByAsset[asset.ID])
-		candidate := scorePriorityEntry(&assetSnapshot, labels[asset.ID], assetFindings, assetScanCandidates, assetRiskSignals, observedProducts)
-		exposure := assetPriorityExposure(httpDetail, hasHTTPDetail, assetServices)
-		applyPriorityObservedExposure(&candidate, exposure)
-		candidate.NeedsRefresh = options.refreshByAsset[asset.ID]
-		candidate.NeedsRotation = options.rotationByAsset[asset.ID] && !candidate.NeedsFindingReview && !candidate.NeedsRefresh
-		candidate.EntryKind = "asset"
-		candidate.EntryKey = "self"
-		candidate.EvidenceObservedAt = latestPriorityEvidence(assetFindings, assetScanCandidates)
-		if exposure.Applicable {
-			candidate.EvidenceObservedAt = latestPriorityTime(candidate.EvidenceObservedAt, exposure.ObservedAt)
-		}
-		for _, signal := range assetRiskSignals {
-			candidate.EvidenceObservedAt = latestPriorityTime(candidate.EvidenceObservedAt, signal.UpdatedAt)
-		}
-		applyPriorityBusinessImpact(&candidate, businessImpactByEntry)
-		setAssetPrioritySelectionReason(&candidate, exposure)
-		candidates = append(candidates, candidate)
+		shadowCandidates = append(shadowCandidates, shadowAsset)
 		if hasHTTPDetail {
-			httpCandidate := scorePriorityHTTPEntry(asset, httpDetail, matchingHTTPScanCandidates(httpDetail, assetScanCandidates))
-			httpCandidate.NeedsRefresh = options.refreshByAsset[asset.ID]
-			httpCandidate.NeedsRotation = options.rotationByAsset[asset.ID] && !httpCandidate.NeedsRefresh
-			applyPriorityBusinessImpact(&httpCandidate, businessImpactByEntry)
-			candidates = append(candidates, httpCandidate)
+			candidates = append(candidates, buildHTTPPriorityCandidate(assetInput, activeCfg))
+			var shadowHTTP *priorityEntryCandidate
+			if shadowCfg != nil {
+				value := buildHTTPPriorityCandidate(assetInput, *shadowCfg)
+				shadowHTTP = &value
+			}
+			shadowCandidates = append(shadowCandidates, shadowHTTP)
 		}
 		for _, service := range assetServices {
 			if strings.TrimSpace(service.IP) == "" && strings.TrimSpace(asset.IP) == "" && strings.TrimSpace(asset.Domain) == "" {
 				continue
 			}
-			serviceCandidate := scorePriorityServiceEntry(asset, service, matchingServiceScanCandidates(service, asset, assetScanCandidates), matchingServiceRiskSignals(service, riskByAsset[asset.ID]))
-			serviceCandidate.NeedsRefresh = options.refreshByAsset[asset.ID]
-			serviceCandidate.NeedsRotation = options.rotationByAsset[asset.ID] && !serviceCandidate.NeedsRefresh
-			applyPriorityBusinessImpact(&serviceCandidate, businessImpactByEntry)
-			candidates = append(candidates, serviceCandidate)
+			candidates = append(candidates, buildServicePriorityCandidate(assetInput, service, activeCfg))
+			var shadowService *priorityEntryCandidate
+			if shadowCfg != nil {
+				value := buildServicePriorityCandidate(assetInput, service, *shadowCfg)
+				shadowService = &value
+			}
+			shadowCandidates = append(shadowCandidates, shadowService)
 		}
 	}
+	feedbackByScore := make(map[int64]db.AssetPriorityFeedback)
 	for i := range candidates {
 		candidate := &candidates[i]
 		if options.taskScoped {
-			candidate.EligibilityStatus = "eligible"
 			candidate.TaskFit = "in_scope"
+			if candidate.BlockReason != "" {
+				candidate.EligibilityStatus = "blocked"
+			} else {
+				candidate.EligibilityStatus = "eligible"
+			}
 			switch {
 			case candidate.NeedsFindingReview:
 				candidate.CoverageState = "finding_review"
@@ -342,23 +483,30 @@ func evaluatePriorityAssets(
 		} else {
 			candidate.CoverageState = "inventory"
 		}
-		if options.taskScoped {
-			candidate.RecommendedActions = priorityRecommendedActions(candidate)
-			if len(candidate.RecommendedActions) > 0 {
-				candidate.NextAction, _ = candidate.RecommendedActions[0]["action_id"].(string)
-			}
-		}
 		profileCompleteness := float64(candidate.ProfileCompleteness)
 		missingData := append([]string{}, candidate.MissingProfile...)
 		if !priorityComponentApplicable(candidate.ScoreComponents, "impact") {
 			missingData = append(missingData, "business_impact")
 		}
-		missingData = append(missingData, "evidence_freshness", "source_independence")
+		if len(candidate.MissingProfile) > 0 {
+			missingData = append(missingData, "profile_fields")
+		}
+		if candidate.ScoreBasis == "unobserved" {
+			missingData = append(missingData, "entry_locator")
+		}
+		triggerReason := strings.TrimSpace(options.triggerReason)
+		if triggerReason == "" {
+			if options.taskScoped {
+				triggerReason = "planner_recompute"
+			} else {
+				triggerReason = "evidence_recompute"
+			}
+		}
 		scoreID, err := assetStore.UpsertAssetEntryScore(db.AssetEntryScoreInput{
 			AssetID: candidate.AssetID, EntryKind: candidate.EntryKind, EntryKey: candidate.EntryKey,
 			PriorityScore: candidate.PriorityScore, PriorityBand: candidate.PriorityBand,
 			Confidence: candidate.Confidence, ProfileCompleteness: &profileCompleteness,
-			ProfileStatus: candidate.ProfileStatus, ScoreStatus: candidate.ScoreStatus,
+			ProfileStatus: candidate.ProfileStatus, ScoreStatus: candidate.ScoreStatus, ScoreBasis: candidate.ScoreBasis,
 			Components: candidate.ScoreComponents,
 			Reasons: []map[string]any{{
 				"selection_reason":        candidate.SelectionReason,
@@ -366,13 +514,76 @@ func evaluatePriorityAssets(
 				"scan_candidate_evidence": candidate.EvidenceCandidates,
 				"risk_intel_evidence":     candidate.EvidenceRiskSignals,
 			}},
-			MissingData: missingData, ModelVersion: "asset-priority-v2-preview",
-			ProfileModelVersion: "asset-profile-v1-preview", EvidenceUpdatedAt: candidate.EvidenceObservedAt,
+			MissingData: missingData, ModelVersion: activeCfg.ModelVersion,
+			ProfileModelVersion: assetPriorityProfileModelVersion, EvidenceUpdatedAt: candidate.EvidenceObservedAt,
+			TriggerReason: triggerReason,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("store priority score: %w", err)
 		}
 		candidate.ScoreID = &scoreID
+		if shadowCfg != nil && i < len(shadowCandidates) && shadowCandidates[i] != nil {
+			shadow := shadowCandidates[i]
+			activeBand := candidate.PriorityBand
+			if activeBand == "" {
+				activeBand = "insufficient_data"
+			}
+			activeBasis := candidate.ScoreBasis
+			if activeBasis == "" {
+				activeBasis = "unobserved"
+			}
+			shadowBand := shadow.PriorityBand
+			if shadowBand == "" {
+				shadowBand = "insufficient_data"
+			}
+			shadowBasis := shadow.ScoreBasis
+			if shadowBasis == "" {
+				shadowBasis = "unobserved"
+			}
+			if err := assetStore.UpsertAssetEntryShadowScore(db.AssetEntryShadowScoreInput{
+				ScoreID: scoreID, AssetID: candidate.AssetID,
+				EntryKind: candidate.EntryKind, EntryKey: candidate.EntryKey,
+				ActiveModelVersion: activeCfg.ModelVersion, ShadowModelVersion: shadowCfg.ModelVersion,
+				ActiveScore: candidate.PriorityScore, ActiveBand: activeBand, ActiveBasis: activeBasis,
+				ShadowScore: shadow.PriorityScore, ShadowBand: shadowBand, ShadowBasis: shadowBasis,
+				ShadowComponents: shadow.ScoreComponents, ShadowMissing: shadow.MissingProfile,
+			}); err != nil {
+				return nil, fmt.Errorf("store shadow priority score: %w", err)
+			}
+		}
+	}
+	scoreIDs := make([]int64, 0, len(candidates))
+	for i := range candidates {
+		if candidates[i].ScoreID != nil {
+			scoreIDs = append(scoreIDs, *candidates[i].ScoreID)
+		}
+	}
+	if len(scoreIDs) > 0 {
+		loadedFeedback, err := assetStore.ActiveAssetPriorityFeedback(scoreIDs)
+		if err != nil {
+			return nil, fmt.Errorf("load active ranking feedback: %w", err)
+		}
+		feedbackByScore = loadedFeedback
+	}
+	for i := range candidates {
+		candidate := &candidates[i]
+		if candidate.ScoreID != nil {
+			if feedback, ok := feedbackByScore[*candidate.ScoreID]; ok {
+				value := feedback
+				candidate.Feedback = &value
+			}
+		}
+		candidate.EffectiveScore = priorityEffectiveScoreWithConfig(candidate.PriorityScore, candidate.ScoreBasis, candidate.Feedback, activeCfg)
+		candidate.EffectiveBand = priorityBand(candidate.EffectiveScore, activeCfg)
+		if candidate.EffectiveBand == "" {
+			candidate.EffectiveBand = "insufficient_data"
+		}
+		if options.taskScoped {
+			candidate.RecommendedActions = priorityRecommendedActions(candidate)
+			if len(candidate.RecommendedActions) > 0 {
+				candidate.NextAction, _ = candidate.RecommendedActions[0]["action_id"].(string)
+			}
+		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		if options.taskScoped {
@@ -394,11 +605,17 @@ func evaluatePriorityAssets(
 				return coverageRank(candidates[i]) < coverageRank(candidates[j])
 			}
 		}
-		if candidates[i].PriorityScore != nil && candidates[j].PriorityScore != nil && *candidates[i].PriorityScore != *candidates[j].PriorityScore {
-			return *candidates[i].PriorityScore > *candidates[j].PriorityScore
+		if candidates[i].EligibilityStatus != candidates[j].EligibilityStatus {
+			return candidates[i].EligibilityStatus != "blocked"
 		}
-		if (candidates[i].PriorityScore != nil) != (candidates[j].PriorityScore != nil) {
-			return candidates[i].PriorityScore != nil
+		if candidates[i].EffectiveScore != nil && candidates[j].EffectiveScore != nil && *candidates[i].EffectiveScore != *candidates[j].EffectiveScore {
+			return *candidates[i].EffectiveScore > *candidates[j].EffectiveScore
+		}
+		if (candidates[i].EffectiveScore != nil) != (candidates[j].EffectiveScore != nil) {
+			return candidates[i].EffectiveScore != nil
+		}
+		if candidates[i].ScoreBasis != candidates[j].ScoreBasis {
+			return candidates[i].ScoreBasis == "risk_backed"
 		}
 		if candidates[i].ProfileCompleteness != candidates[j].ProfileCompleteness {
 			return candidates[i].ProfileCompleteness < candidates[j].ProfileCompleteness
@@ -494,21 +711,28 @@ func (t *ToolSet) listPriorityEntries() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			activeCfg, _, _ := loadPriorityModelConfigs(t.as)
 			evaluatedEntryCount := len(candidates)
-			if len(candidates) > limit {
-				candidates = candidates[:limit]
+			candidates = applyPriorityDiversity(candidates, activeCfg)
+			eligible, blocked := splitPriorityCandidates(candidates)
+			if len(eligible) > limit {
+				eligible = eligible[:limit]
+			}
+			if len(blocked) > 5 {
+				blocked = blocked[:5]
 			}
 			return jsonResult(map[string]any{
-				"model_version":              "asset-priority-v2-preview",
-				"candidates":                 candidates,
+				"model_version":              activeCfg.ModelVersion,
+				"candidates":                 eligible,
+				"blocked_candidates":         blocked,
 				"candidate_count_in_backlog": total,
 				"evaluated_asset_count":      len(backlog),
 				"evaluated_entry_count":      evaluatedEntryCount,
-				"returned_count":             len(candidates),
-				"truncated":                  evaluatedEntryCount > len(candidates),
+				"returned_count":             len(eligible),
+				"truncated":                  evaluatedEntryCount > len(eligible),
 				"evaluation_truncated":       false,
-				"ordering":                   "active confirmed finding review first, then numeric score, then profile gaps; stable label, asset id, entry kind, and entry key break ties",
-				"limitations":                []string{"Business impact remains unknown until an operator labels the entry. A numeric score is emitted only when applicable evidence weights meet the 60% coverage threshold.", "Freshness is enforced for structured HTTP/service observations and exact-linked scan candidates. Legacy asset profile fields lack per-field observation times. Covered-asset rotation is a fixed 5% monthly hash sample without parent diversity caps; action-attempt history and calibration are pending."},
+				"ordering":                   "coverage state first, then effective score (feedback-adjusted), risk_backed ahead of inspection_only on ties, then profile gaps; at most two entries per asset are promoted before the remaining candidates",
+				"limitations":                []string{"Business impact remains unknown until an operator labels the entry. Inspection-only scores are capped by the active model configuration and are not evidence of vulnerability.", "Legacy asset profile fields lack per-field observation times; structured HTTP/service observations, risk intelligence and scan candidates use the freshness windows in the active model configuration. The action log, cooldown inputs and shadow comparator are active; automatic weight tuning is not enabled."},
 			})
 		},
 	)
@@ -576,7 +800,7 @@ func (t *ToolSet) recordPriorityDecision() actool.CoreTool {
 	)
 }
 
-func scorePriorityEntry(
+func scorePriorityEntryLegacy(
 	asset *db.Asset,
 	label string,
 	findings []db.AssetPriorityFinding,
@@ -683,14 +907,18 @@ func scorePriorityEntry(
 	}
 	evidenceFindings := make([]map[string]any, 0, len(findings))
 	for _, finding := range findings {
-		evidenceFindings = append(evidenceFindings, map[string]any{
+		evidence := map[string]any{
 			"finding_id":          finding.FindingID,
 			"severity":            finding.Severity,
 			"status":              finding.Status,
 			"verification_status": finding.VerificationStatus,
 			"poe_level":           finding.POELevel,
 			"server_verified":     finding.ProofVerified,
-		})
+		}
+		if finding.InheritedFromAsset {
+			evidence["inherited_from"] = "asset"
+		}
+		evidenceFindings = append(evidenceFindings, evidence)
 	}
 	var weaknessRatingValue any
 	if weaknessKnown {
@@ -744,7 +972,11 @@ func scorePriorityEntry(
 
 const priorityEvidenceFreshnessWindow = 30 * 24 * time.Hour
 
-func scorePriorityHTTPEntry(asset *db.Asset, observation db.AssetHTTPDetail, scanCandidates []db.AssetPriorityScanCandidate) priorityEntryCandidate {
+func scorePriorityHTTPEntryLegacy(asset *db.Asset, observation db.AssetHTTPDetail, scanCandidates []db.AssetPriorityScanCandidate, cfgs ...AssetPriorityModelConfig) priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if cfg.Algorithm != assetPriorityAlgorithmLegacyV2 {
+		cfg = LegacyAssetPriorityV2ModelConfig()
+	}
 	observed := *asset
 	observed.URL = observation.URL
 	if observed.URL == "" {
@@ -758,10 +990,11 @@ func scorePriorityHTTPEntry(asset *db.Asset, observation db.AssetHTTPDetail, sca
 	if label == "" {
 		label = asset.Domain
 	}
-	if !priorityEvidenceIsCurrent(observation.ObservedAt) {
+	if !priorityEvidenceIsCurrent(observation.ObservedAt, cfg) {
 		observed.StatusCode = nil
 	}
-	candidate := scorePriorityEntry(&observed, label, nil, scanCandidates, nil, nil)
+	currentScan := matchingHTTPScanCandidates(observation, scanCandidates, cfg)
+	candidate := scorePriorityEntry(&observed, label, nil, currentScan, nil, nil, cfg)
 	candidate.ProfileCompleteness, candidate.MissingProfile = priorityProfileCompleteness(map[string]bool{
 		"host_or_url": label != "", "http_status": observation.StatusCode != nil,
 		"page_title": false, "web_technology": false, "service_product": false,
@@ -773,12 +1006,12 @@ func scorePriorityHTTPEntry(asset *db.Asset, observation db.AssetHTTPDetail, sca
 		"tls_fingerprint": 10, "web_server": 5,
 	})
 	candidate.EntryKind = "web_endpoint"
-	if candidate.EntryKey == "" {
+	if candidate.EntryKey == "" || candidate.EntryKey == "self" {
 		candidate.EntryKey = label
 	}
 	candidate.Label = label
 	candidate.EvidenceObservedAt = &observation.ObservedAt
-	httpCurrent := priorityEvidenceIsCurrent(observation.ObservedAt)
+	httpCurrent := priorityEvidenceIsCurrent(observation.ObservedAt, cfg)
 	if !httpCurrent {
 		candidate.ProfileStatus = "stale"
 		candidate.MissingProfile = append(candidate.MissingProfile, "http_observation_stale")
@@ -792,18 +1025,28 @@ func scorePriorityHTTPEntry(asset *db.Asset, observation db.AssetHTTPDetail, sca
 	} else if httpCurrent {
 		candidate.ProfileStatus = "incomplete"
 	}
-	if len(scanCandidates) == 0 {
-		candidate.ScoreComponents["weakness"] = map[string]any{"weight": 50, "rating": nil, "applicable": false, "reason": "no current weakness evidence is precisely linked to this endpoint"}
-		recalculatePriorityCandidate(&candidate)
+	recalculatePriorityCandidate(&candidate, cfg)
+	if len(currentScan) == 0 {
+		candidate.ScoreComponents["weakness"] = map[string]any{"weight": cfg.weight("risk_backed", "weakness"), "rating": nil, "applicable": false, "reason": "no current weakness evidence is precisely linked to this endpoint"}
+		recalculatePriorityCandidate(&candidate, cfg)
+		if candidate.PriorityScore != nil {
+			candidate.ScoreBasis = "inspection_only"
+		}
 		candidate.SelectionReason = "A web endpoint has a direct HTTP observation; no current weakness candidate is precisely linked to its URL."
 	} else if candidate.PriorityScore != nil {
 		candidate.SelectionReason = "A current direct HTTP observation and URL-matched scanner candidate support this preliminary priority score."
-		setPriorityConfidence(&candidate, scanCandidates, observation.ObservedAt)
+		setPriorityConfidence(&candidate, currentScan, observation.ObservedAt)
+	} else {
+		candidate.SelectionReason = "The endpoint lacks a current exposure or weakness combination required by the legacy scoring gate."
 	}
 	return candidate
 }
 
-func scorePriorityServiceEntry(asset *db.Asset, service db.AssetServiceDetail, scanCandidates []db.AssetPriorityScanCandidate, riskSignals []db.AssetPriorityRiskSignal) priorityEntryCandidate {
+func scorePriorityServiceEntryLegacy(asset *db.Asset, service db.AssetServiceDetail, scanCandidates []db.AssetPriorityScanCandidate, riskSignals []db.AssetPriorityRiskSignal, cfgs ...AssetPriorityModelConfig) priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if cfg.Algorithm != assetPriorityAlgorithmLegacyV2 {
+		cfg = LegacyAssetPriorityV2ModelConfig()
+	}
 	observed := *asset
 	observed.Type = "ip"
 	observed.URL = ""
@@ -825,7 +1068,10 @@ func scorePriorityServiceEntry(asset *db.Asset, service db.AssetServiceDetail, s
 	observed.ServiceCPE = service.CPE
 	observed.StatusCode = nil
 	label := net.JoinHostPort(host, strconv.Itoa(service.Port)) + "/" + strings.ToLower(strings.TrimSpace(service.Protocol))
-	candidate := scorePriorityEntry(&observed, label, nil, scanCandidates, nil, nil)
+	currentScan := matchingServiceScanCandidates(service, asset, scanCandidates, cfg)
+	serviceProducts := observedServicePriorityProducts(service)
+	currentRisk := matchingServiceRiskSignals(service, riskSignals, cfg)
+	candidate := scorePriorityEntry(&observed, label, nil, currentScan, currentRisk, serviceProducts, cfg)
 	candidate.ProfileCompleteness, candidate.MissingProfile = priorityProfileCompleteness(map[string]bool{
 		"host_or_ip": host != "", "open_ports": service.Port > 0,
 		"service_product": service.Product != "" || service.ServiceName != "",
@@ -838,7 +1084,7 @@ func scorePriorityServiceEntry(asset *db.Asset, service db.AssetServiceDetail, s
 	candidate.EntryKey = label
 	candidate.Label = label
 	candidate.EvidenceObservedAt = &service.LastSeen
-	serviceCurrent := priorityEvidenceIsCurrent(service.LastSeen)
+	serviceCurrent := priorityEvidenceIsCurrent(service.LastSeen, cfg)
 	open := strings.EqualFold(strings.TrimSpace(service.State), "open")
 	rating := 0
 	if open {
@@ -851,41 +1097,14 @@ func scorePriorityServiceEntry(asset *db.Asset, service db.AssetServiceDetail, s
 	} else if serviceCurrent {
 		candidate.ProfileStatus = "incomplete"
 	}
-	weakness := candidate.ScoreComponents["weakness"].(map[string]any)
-	weaknessRating := priorityComponentRating(candidate.ScoreComponents, "weakness")
 	hasWeakness := priorityComponentApplicable(candidate.ScoreComponents, "weakness")
-	serviceProducts := observedServicePriorityProducts(service)
-	riskEvidence := make([]map[string]any, 0, len(riskSignals))
-	for _, signal := range riskSignals {
-		if !priorityEvidenceIsCurrent(signal.UpdatedAt) {
-			continue
-		}
-		match, ok := evaluatePriorityRiskSignal(signal, serviceProducts)
-		if !ok {
-			continue
-		}
-		if match.Rating > weaknessRating {
-			weaknessRating = match.Rating
-		}
-		hasWeakness = true
-		riskEvidence = append(riskEvidence, priorityRiskEvidence(signal, match))
-	}
-	candidate.EvidenceRiskSignals = riskEvidence
-	if hasWeakness {
-		weakness["rating"] = weaknessRating
-		weakness["applicable"] = true
-		weakness["evidence_scan_candidate_ids"] = candidate.EvidenceCandidateIDs
-		weakness["evidence_risk_cves"] = riskEvidence
-	}
-	if !hasWeakness {
+	recalculatePriorityCandidate(&candidate, cfg)
+	if !serviceCurrent || !open {
 		clearPriorityScore(&candidate)
-	} else if serviceCurrent && open {
-		recalculatePriorityCandidate(&candidate)
-		if len(scanCandidates) > 0 {
-			setPriorityConfidence(&candidate, scanCandidates, service.LastSeen)
+	} else if hasWeakness && candidate.PriorityScore != nil {
+		if len(currentScan) > 0 {
+			setPriorityConfidence(&candidate, currentScan, service.LastSeen)
 		}
-	} else {
-		clearPriorityScore(&candidate)
 	}
 	switch {
 	case !serviceCurrent:
@@ -908,7 +1127,7 @@ func setPriorityExposure(components map[string]any, rating int, applicable bool,
 		value = rating
 	}
 	components["exposure"] = map[string]any{
-		"weight": 30, "rating": value, "applicable": applicable,
+		"weight": 25, "rating": value, "applicable": applicable,
 		"reason": reason, "observed_at": observedAt,
 	}
 }
@@ -962,12 +1181,41 @@ func setPriorityConfidence(candidate *priorityEntryCandidate, scanCandidates []d
 	}
 }
 
-func priorityEvidenceIsCurrent(observedAt time.Time) bool {
+func priorityEvidenceIsCurrent(observedAt time.Time, cfgs ...AssetPriorityModelConfig) bool {
 	if observedAt.IsZero() {
 		return false
 	}
 	age := time.Since(observedAt)
-	return age >= -5*time.Minute && age <= priorityEvidenceFreshnessWindow
+	cfg := resolvePriorityModelConfig(cfgs)
+	return age >= -5*time.Minute && age <= cfg.freshnessWindow("risk_signal")
+}
+
+func priorityTimeWithin(observedAt time.Time, window time.Duration) bool {
+	if observedAt.IsZero() {
+		return false
+	}
+	age := time.Since(observedAt)
+	return age >= -5*time.Minute && age <= window
+}
+
+func priorityHTTPObservationIsCurrent(observedAt time.Time, cfgs ...AssetPriorityModelConfig) bool {
+	cfg := resolvePriorityModelConfig(cfgs)
+	return priorityTimeWithin(observedAt, cfg.freshnessWindow("http"))
+}
+
+func priorityServiceObservationIsCurrent(observedAt time.Time, cfgs ...AssetPriorityModelConfig) bool {
+	cfg := resolvePriorityModelConfig(cfgs)
+	return priorityTimeWithin(observedAt, cfg.freshnessWindow("service"))
+}
+
+func priorityScanCandidateIsCurrent(observedAt time.Time, cfgs ...AssetPriorityModelConfig) bool {
+	cfg := resolvePriorityModelConfig(cfgs)
+	return priorityTimeWithin(observedAt, cfg.freshnessWindow("scan_candidate"))
+}
+
+func priorityRiskSignalIsCurrent(observedAt time.Time, cfgs ...AssetPriorityModelConfig) bool {
+	cfg := resolvePriorityModelConfig(cfgs)
+	return priorityTimeWithin(observedAt, cfg.freshnessWindow("risk_signal"))
 }
 
 func priorityProfileCompleteness(fields map[string]bool, weights map[string]int) (int, []string) {
@@ -988,7 +1236,796 @@ func priorityProfileCompleteness(fields map[string]bool, weights map[string]int)
 	return present * 100 / total, missing
 }
 
-func matchingHTTPScanCandidates(observation db.AssetHTTPDetail, candidates []db.AssetPriorityScanCandidate) []db.AssetPriorityScanCandidate {
+// scorePriorityEntry is the v3 entry-level scorer. It always distinguishes
+// risk-backed evidence from inspection-only value; a located entry receives a
+// numeric score unless it cannot be addressed at all.
+func scorePriorityEntry(
+	asset *db.Asset,
+	label string,
+	findings []db.AssetPriorityFinding,
+	scanCandidates []db.AssetPriorityScanCandidate,
+	riskSignals []db.AssetPriorityRiskSignal,
+	observedProducts []priorityObservedProduct,
+	cfgs ...AssetPriorityModelConfig,
+) priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if strings.Contains(label, "://") {
+		if safeLabel := normalizePriorityURL(label); safeLabel != "" {
+			label = safeLabel
+		}
+	}
+	fields, weights := assetProfileFields(asset)
+	completeness, missing := priorityProfileCompleteness(fields, weights)
+	kind, key := "asset", "self"
+	if asset.URL != "" || asset.ServiceType == "http" || asset.Type == "endpoint" {
+		kind = "web_endpoint"
+		key = normalizePriorityURL(asset.URL)
+		if key == "" {
+			key = strings.TrimSpace(asset.Domain)
+		}
+	}
+	if label == "" {
+		label = normalizePriorityURL(asset.URL)
+	}
+	if label == "" {
+		label = asset.Domain
+	}
+	if label == "" {
+		label = asset.IP
+	}
+	if label == "" {
+		label = asset.AppName
+	}
+	if label == "" {
+		label = asset.RootDomain
+	}
+	locatable := priorityEntryLocatable(asset, label)
+	weaknessRating := 0
+	weaknessKnown := false
+	needsReview := false
+	findingIDs := make([]int64, 0, len(findings))
+	evidenceFindings := make([]map[string]any, 0, len(findings))
+	for _, finding := range findings {
+		if priorityFindingClosed(finding.Status) {
+			continue
+		}
+		findingIDs = append(findingIDs, finding.FindingID)
+		verified := finding.ProofVerified
+		rating := severityRating(finding.Severity)
+		if !verified && rating > 3 {
+			rating = 3
+		}
+		weaknessKnown = true
+		if rating > weaknessRating {
+			weaknessRating = rating
+		}
+		if verified {
+			needsReview = true
+		}
+		evidenceFindings = append(evidenceFindings, map[string]any{
+			"finding_id":          finding.FindingID,
+			"severity":            finding.Severity,
+			"status":              finding.Status,
+			"verification_status": finding.VerificationStatus,
+			"poe_level":           finding.POELevel,
+			"server_verified":     finding.ProofVerified,
+		})
+	}
+	scanCandidateIDs := make([]int64, 0, len(scanCandidates))
+	evidenceCandidates := make([]map[string]any, 0, len(scanCandidates))
+	for _, candidate := range scanCandidates {
+		if !priorityScanCandidateIsCurrent(candidate.CreatedAt, cfg) {
+			continue
+		}
+		scanCandidateIDs = append(scanCandidateIDs, candidate.CandidateID)
+		rating := severityRating(candidate.Severity)
+		if candidate.State != "confirmed" && rating > 3 {
+			rating = 3
+		} else if rating > 4 {
+			rating = 4
+		}
+		weaknessKnown = true
+		if rating > weaknessRating {
+			weaknessRating = rating
+		}
+		evidenceCandidates = append(evidenceCandidates, map[string]any{
+			"candidate_id": candidate.CandidateID,
+			"severity":     candidate.Severity,
+			"state":        candidate.State,
+			"category":     candidate.Category,
+			"created_at":   candidate.CreatedAt,
+		})
+	}
+	riskEvidence := make([]map[string]any, 0)
+	for _, signal := range riskSignals {
+		if !priorityRiskSignalIsCurrent(signal.UpdatedAt, cfg) {
+			continue
+		}
+		match, ok := evaluatePriorityRiskSignal(signal, observedProducts)
+		if !ok {
+			continue
+		}
+		inherited := strings.HasPrefix(match.ObservedSource, "inherited_")
+		if inherited {
+			match.ObservedSource = strings.TrimPrefix(match.ObservedSource, "inherited_")
+			if match.Rating > 1 {
+				match.Rating--
+			}
+		}
+		weaknessKnown = true
+		if match.Rating > weaknessRating {
+			weaknessRating = match.Rating
+		}
+		evidence := priorityRiskEvidence(signal, match)
+		if inherited {
+			evidence["inherited_from"] = "asset"
+		}
+		riskEvidence = append(riskEvidence, evidence)
+	}
+	var weaknessRatingValue any
+	if weaknessKnown {
+		weaknessRatingValue = weaknessRating
+	}
+	var exposureRatingValue any
+	exposureApplicable := asset.StatusCode != nil
+	if exposureApplicable {
+		exposureRatingValue = 2
+	}
+	weaknessComponent := map[string]any{
+		"weight": cfg.weight("risk_backed", "weakness"), "rating": weaknessRatingValue, "applicable": weaknessKnown,
+		"evidence_finding_ids": findingIDs, "evidence_scan_candidate_ids": scanCandidateIDs,
+	}
+	if len(riskEvidence) > 0 {
+		weaknessComponent["evidence_risk_cves"] = riskEvidence
+	}
+	components := map[string]any{
+		"weakness": weaknessComponent,
+		"exposure": map[string]any{
+			"weight": cfg.weight("risk_backed", "exposure"), "rating": exposureRatingValue, "applicable": exposureApplicable,
+			"reason": "recentness is evaluated from structured observations",
+		},
+		"impact": map[string]any{
+			"weight": cfg.weight("risk_backed", "impact"), "rating": nil, "applicable": false,
+			"reason": "operator business-impact label is absent",
+		},
+		"inspection_value": map[string]any{
+			"weight": cfg.inspectionWeight(), "rating": 1, "applicable": locatable && cfg.Algorithm != assetPriorityAlgorithmLegacyV2,
+			"reason":    "minimum inspection value for a located entry",
+			"breakdown": []map[string]any{},
+		},
+	}
+	candidate := priorityEntryCandidate{
+		AssetID: asset.ID, EntryKind: kind, EntryKey: key, Label: label,
+		PriorityBand: "insufficient_data", EffectiveBand: "insufficient_data",
+		Confidence:          nil,
+		ConfidenceNote:      "Confidence is withheld until evidence freshness and source independence are evaluated.",
+		ScoreStatus:         "current",
+		ProfileCompleteness: completeness, ProfileStatus: "incomplete", MissingProfile: missing,
+		ScoreComponents:  components,
+		EvidenceFindings: evidenceFindings, EvidenceFindingIDs: findingIDs,
+		EvidenceCandidateIDs: scanCandidateIDs, EvidenceCandidates: evidenceCandidates,
+		EvidenceRiskSignals: riskEvidence, NeedsFindingReview: needsReview,
+		locatable: locatable,
+	}
+	recalculatePriorityCandidate(&candidate, cfg)
+	hasCurrentScan := false
+	for _, scan := range scanCandidates {
+		if priorityScanCandidateIsCurrent(scan.CreatedAt, cfg) {
+			hasCurrentScan = true
+			break
+		}
+	}
+	applyPriorityInspectionValue(&candidate, asset.StatusCode != nil, hasCurrentScan, nil, cfg)
+	candidate.SelectionReason = prioritySelectionReason(&candidate, locatable)
+	return candidate
+}
+
+func scorePriorityHTTPEntry(
+	asset *db.Asset,
+	observation db.AssetHTTPDetail,
+	scanCandidates []db.AssetPriorityScanCandidate,
+	findings []db.AssetPriorityFinding,
+	riskSignals []db.AssetPriorityRiskSignal,
+	cfgs ...AssetPriorityModelConfig,
+) priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
+		return scorePriorityHTTPEntryLegacy(asset, observation, scanCandidates, cfg)
+	}
+	observed := *asset
+	observed.URL = observation.URL
+	if observed.URL == "" {
+		observed.URL = observation.FinalURL
+	}
+	observed.ServiceType = "http"
+	observed.StatusCode = observation.StatusCode
+	if strings.TrimSpace(observation.Server) != "" {
+		observed.WebServer = observation.Server
+	}
+	if len(observation.TLS) > 0 {
+		observed.TLS, _ = json.Marshal(observation.TLS)
+	}
+	label := normalizePriorityURL(observed.URL)
+	if label == "" {
+		label = normalizePriorityURL(observation.FinalURL)
+	}
+	if label == "" {
+		label = asset.Domain
+	}
+	if label == "" {
+		label = asset.IP
+	}
+	httpCurrent := priorityHTTPObservationIsCurrent(observation.ObservedAt, cfg)
+	if !httpCurrent {
+		observed.StatusCode = nil
+		observed.TLS = nil
+	}
+	observedProducts := markInheritedPriorityProducts(observedAssetPriorityProducts(asset))
+	observedProducts = append(observedProducts, observedHTTPPriorityProducts(observation)...)
+	candidate := scorePriorityEntry(&observed, label, findings, scanCandidates, riskSignals, observedProducts, cfg)
+	httpFields := priorityHTTPProfileFields(asset, observation, cfg)
+	candidate.ProfileCompleteness, candidate.MissingProfile = priorityProfileCompleteness(httpFields, priorityHTTPProfileWeights())
+	candidate.EntryKind = "web_endpoint"
+	if candidate.EntryKey == "" || candidate.EntryKey == "self" {
+		candidate.EntryKey = label
+	}
+	candidate.Label = label
+	candidate.EvidenceObservedAt = &observation.ObservedAt
+	if !httpCurrent {
+		candidate.ProfileStatus = "stale"
+		candidate.MissingProfile = appendPriorityUnique(candidate.MissingProfile, "http_observation_stale")
+	} else if observation.StatusCode == nil {
+		candidate.MissingProfile = appendPriorityUnique(candidate.MissingProfile, "http_status")
+	}
+	setPriorityExposure(candidate.ScoreComponents, 2, observation.StatusCode != nil && httpCurrent,
+		"direct HTTP observation; freshness window 7 days", observation.ObservedAt)
+	candidate.ScoreComponents["profile_fields"] = priorityProfileFieldEvidence(asset, observation, cfg)
+	if httpCurrent && candidate.ProfileCompleteness == 100 {
+		candidate.ProfileStatus = "current"
+	} else if httpCurrent {
+		candidate.ProfileStatus = "incomplete"
+	}
+	applyPriorityInspectionValue(&candidate, httpCurrent && observation.StatusCode != nil, len(scanCandidates) > 0, nil, cfg)
+	candidate.SelectionReason = prioritySelectionReason(&candidate, candidate.locatable)
+	if len(scanCandidates) > 0 && candidate.ScoreBasis == "risk_backed" {
+		setPriorityConfidence(&candidate, scanCandidates, observation.ObservedAt)
+	}
+	return candidate
+}
+
+func scorePriorityServiceEntry(
+	asset *db.Asset,
+	service db.AssetServiceDetail,
+	scanCandidates []db.AssetPriorityScanCandidate,
+	riskSignals []db.AssetPriorityRiskSignal,
+	findingSets ...[]db.AssetPriorityFinding,
+) priorityEntryCandidate {
+	cfg := DefaultAssetPriorityModelConfig()
+	findings := []db.AssetPriorityFinding(nil)
+	if len(findingSets) > 0 {
+		findings = findingSets[0]
+	}
+	return scorePriorityServiceEntryWithConfig(asset, service, scanCandidates, riskSignals, findings, cfg)
+}
+
+func scorePriorityServiceEntryWithConfig(
+	asset *db.Asset,
+	service db.AssetServiceDetail,
+	scanCandidates []db.AssetPriorityScanCandidate,
+	riskSignals []db.AssetPriorityRiskSignal,
+	findings []db.AssetPriorityFinding,
+	cfgs ...AssetPriorityModelConfig,
+) priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
+		return scorePriorityServiceEntryLegacy(asset, service, scanCandidates, riskSignals, cfg)
+	}
+	observed := *asset
+	observed.Type = "ip"
+	observed.URL = ""
+	observed.ServiceType = ""
+	observed.StatusCode = nil
+	observed.TLS = nil
+	observed.Technologies = nil
+	host := service.IP
+	if host == "" {
+		host = asset.IP
+	}
+	if host == "" {
+		host = asset.Domain
+	}
+	observed.IP = host
+	port := service.Port
+	observed.Port = &port
+	observed.OpenPorts = nil
+	observed.ServiceName = service.ServiceName
+	observed.ServiceProduct = service.Product
+	observed.ServiceVersion = service.Version
+	observed.ServiceCPE = service.CPE
+	label := net.JoinHostPort(host, strconv.Itoa(service.Port)) + "/" + strings.ToLower(strings.TrimSpace(service.Protocol))
+	serviceProducts := observedServicePriorityProducts(service)
+	candidate := scorePriorityEntry(&observed, label, findings, scanCandidates, riskSignals, serviceProducts, cfg)
+	serviceFields := priorityServiceProfileFields(service, host)
+	candidate.ProfileCompleteness, candidate.MissingProfile = priorityProfileCompleteness(serviceFields, priorityServiceProfileWeights())
+	candidate.EntryKind = "network_service"
+	candidate.EntryKey = label
+	candidate.Label = label
+	candidate.EvidenceObservedAt = &service.LastSeen
+	serviceCurrent := priorityServiceObservationIsCurrent(service.LastSeen, cfg)
+	open := strings.EqualFold(strings.TrimSpace(service.State), "open")
+	rating := 0
+	if open {
+		rating = 3
+	}
+	setPriorityExposure(candidate.ScoreComponents, rating, serviceCurrent,
+		"port-level service observation; freshness window 7 days", service.LastSeen)
+	if serviceCurrent && candidate.ProfileCompleteness == 100 {
+		candidate.ProfileStatus = "current"
+	} else if serviceCurrent {
+		candidate.ProfileStatus = "incomplete"
+	} else {
+		candidate.ProfileStatus = "stale"
+		candidate.MissingProfile = appendPriorityUnique(candidate.MissingProfile, "service_observation_stale")
+	}
+	candidate.ScoreComponents["profile_fields"] = priorityServiceProfileFieldEvidence(service, host, cfg)
+	applyPriorityInspectionValue(&candidate, serviceCurrent, len(scanCandidates) > 0, nil, cfg)
+	candidate.SelectionReason = prioritySelectionReason(&candidate, candidate.locatable)
+	if !serviceCurrent {
+		candidate.SelectionReason = "The port-level observation is stale; its inspection value reflects the need to refresh the service profile."
+	} else if !open && candidate.ScoreBasis == "inspection_only" {
+		candidate.SelectionReason = "The latest observation does not report an open service; it remains a low-conviction inspection candidate."
+	}
+	if len(scanCandidates) > 0 && candidate.ScoreBasis == "risk_backed" {
+		setPriorityConfidence(&candidate, scanCandidates, service.LastSeen)
+	}
+	return candidate
+}
+
+func priorityEntryLocatable(asset *db.Asset, label string) bool {
+	if strings.TrimSpace(label) != "" {
+		return true
+	}
+	if asset == nil {
+		return false
+	}
+	return strings.TrimSpace(asset.URL) != "" || strings.TrimSpace(asset.Domain) != "" ||
+		strings.TrimSpace(asset.IP) != "" || strings.TrimSpace(asset.AppName) != "" ||
+		strings.TrimSpace(asset.RootDomain) != ""
+}
+
+func markInheritedPriorityProducts(products []priorityObservedProduct) []priorityObservedProduct {
+	out := make([]priorityObservedProduct, 0, len(products))
+	for _, product := range products {
+		if product.Product == "" {
+			continue
+		}
+		if !strings.HasPrefix(product.Source, "inherited_") {
+			product.Source = "inherited_" + product.Source
+		}
+		out = append(out, product)
+	}
+	return out
+}
+
+func priorityFindingClosed(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "resolved", "fixed", "false_positive", "ignored", "duplicate", "risk_accepted", "dismissed":
+		return true
+	default:
+		return false
+	}
+}
+
+func appendPriorityUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+func priorityHTTPProfileWeights() map[string]int {
+	return map[string]int{
+		"host_or_url": 10, "http_status": 15, "page_title": 10,
+		"web_technology": 20, "service_product": 15, "service_version": 15,
+		"tls_fingerprint": 10, "web_server": 5,
+	}
+}
+
+func priorityHTTPProfileFields(asset *db.Asset, observation db.AssetHTTPDetail, cfgs ...AssetPriorityModelConfig) map[string]bool {
+	cfg := resolvePriorityModelConfig(cfgs)
+	serverProduct, serverVersion := splitPriorityFingerprint(observation.Server)
+	productPresent := strings.TrimSpace(asset.ServiceProduct) != "" ||
+		strings.TrimSpace(asset.ServiceName) != "" || strings.TrimSpace(serverProduct) != ""
+	versionPresent := strings.TrimSpace(asset.ServiceVersion) != "" || strings.TrimSpace(serverVersion) != ""
+	current := priorityHTTPObservationIsCurrent(observation.ObservedAt, cfg)
+	return map[string]bool{
+		"host_or_url":     strings.TrimSpace(observation.URL) != "" || strings.TrimSpace(observation.FinalURL) != "" || strings.TrimSpace(asset.Domain) != "",
+		"http_status":     observation.StatusCode != nil && current,
+		"page_title":      strings.TrimSpace(asset.PageTitle) != "",
+		"web_technology":  len(asset.Technologies) > 0,
+		"service_product": productPresent,
+		"service_version": versionPresent,
+		"tls_fingerprint": len(observation.TLS) > 0 && current,
+		"web_server":      strings.TrimSpace(observation.Server) != "",
+	}
+}
+
+func priorityProfileFieldEvidence(asset *db.Asset, observation db.AssetHTTPDetail, cfgs ...AssetPriorityModelConfig) map[string]any {
+	cfg := resolvePriorityModelConfig(cfgs)
+	fields := priorityHTTPProfileFields(asset, observation, cfg)
+	out := make(map[string]any, len(fields))
+	for field, present := range fields {
+		source := "asset_profile"
+		status := "current"
+		if field == "http_status" || (field == "web_server" && strings.TrimSpace(observation.Server) != "") {
+			source = "asset_http_details"
+			if !priorityHTTPObservationIsCurrent(observation.ObservedAt, cfg) {
+				status = "stale"
+			}
+		}
+		if field == "tls_fingerprint" {
+			source = "asset_http_details.tls"
+			if !priorityHTTPObservationIsCurrent(observation.ObservedAt, cfg) {
+				status = "stale"
+			}
+		}
+		if !present {
+			status = "missing"
+		}
+		out[field] = map[string]any{"present": present, "source": source, "status": status}
+	}
+	return out
+}
+
+func priorityServiceProfileWeights() map[string]int {
+	return map[string]int{
+		"host_or_ip": 15, "open_ports": 20, "service_product": 20,
+		"service_version": 25, "service_cpe": 20,
+	}
+}
+
+func priorityServiceProfileFields(service db.AssetServiceDetail, host string) map[string]bool {
+	return map[string]bool{
+		"host_or_ip":      strings.TrimSpace(host) != "",
+		"open_ports":      service.Port > 0,
+		"service_product": strings.TrimSpace(service.Product) != "" || strings.TrimSpace(service.ServiceName) != "",
+		"service_version": strings.TrimSpace(service.Version) != "",
+		"service_cpe":     len(service.CPE) > 0,
+	}
+}
+
+func priorityServiceProfileFieldEvidence(service db.AssetServiceDetail, host string, cfgs ...AssetPriorityModelConfig) map[string]any {
+	cfg := resolvePriorityModelConfig(cfgs)
+	fields := priorityServiceProfileFields(service, host)
+	out := make(map[string]any, len(fields))
+	for field, present := range fields {
+		status := "current"
+		if !present {
+			status = "missing"
+		} else if !priorityServiceObservationIsCurrent(service.LastSeen, cfg) {
+			status = "stale"
+		}
+		out[field] = map[string]any{"present": present, "source": "asset_services", "status": status}
+	}
+	return out
+}
+
+func prioritySelectionReason(candidate *priorityEntryCandidate, locatable bool) string {
+	if candidate == nil {
+		return ""
+	}
+	if candidate.NeedsFindingReview {
+		return "An active server-verified finding is linked to this entry; review its evidence before repeating discovery scans."
+	}
+	if !locatable || candidate.PriorityScore == nil {
+		return "The entry has no usable host, URL, or host:port locator, so it cannot be prioritized for inspection yet."
+	}
+	hasRiskIntel := len(candidate.EvidenceRiskSignals) > 0
+	switch candidate.ScoreBasis {
+	case "risk_backed":
+		if hasRiskIntel {
+			return "Current entry-matched risk evidence supports this priority. External CVE intelligence is a supporting signal, not proof of exploitability."
+		}
+		return "Current weakness evidence linked to this entry supports this priority."
+	case "inspection_only":
+		if len(candidate.MissingProfile) > 0 {
+			return "No current weakness evidence is linked yet; missing profile fields and inspection value make this a useful low-impact check target."
+		}
+		return "No current weakness evidence is linked yet; the entry remains inspectable and may yield new information from a low-impact check."
+	default:
+		return "The entry cannot be addressed with a concrete locator."
+	}
+}
+
+// applyPriorityDiversity promotes at most two entries per asset before the
+// remaining sorted candidates, preventing one host with many ports from
+// consuming a small Top-K queue.
+func applyPriorityDiversity(candidates []priorityEntryCandidate, cfgs ...AssetPriorityModelConfig) []priorityEntryCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
+	perAssetLimit := cfg.DiversityPerAsset
+	if perAssetLimit < 1 {
+		perAssetLimit = 2
+	}
+	if len(candidates) <= perAssetLimit {
+		return candidates
+	}
+	out := make([]priorityEntryCandidate, 0, len(candidates))
+	used := make([]bool, len(candidates))
+	perAsset := make(map[int64]int)
+	for i, candidate := range candidates {
+		if perAsset[candidate.AssetID] >= perAssetLimit {
+			continue
+		}
+		perAsset[candidate.AssetID]++
+		used[i] = true
+		out = append(out, candidate)
+	}
+	for i, candidate := range candidates {
+		if !used[i] {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+func splitPriorityCandidates(candidates []priorityEntryCandidate) (eligible, blocked []priorityEntryCandidate) {
+	eligible = make([]priorityEntryCandidate, 0, len(candidates))
+	blocked = make([]priorityEntryCandidate, 0)
+	for _, candidate := range candidates {
+		if candidate.EligibilityStatus == "blocked" {
+			blocked = append(blocked, candidate)
+		} else {
+			eligible = append(eligible, candidate)
+		}
+	}
+	return eligible, blocked
+}
+
+// priorityCandidatesBlock is the read-only Planner context injected at the end
+// of every planning round. It reads stored snapshots and never recomputes or
+// changes task scope.
+func (t *ToolSet) priorityCandidatesBlock(ctx context.Context, limit int) string {
+	if t == nil || t.as == nil || t.taskID <= 0 {
+		return ""
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	if limit > 8 {
+		limit = 8
+	}
+	entries, _, err := t.as.ListAssetPriorityExplanations(t.taskID, 40, 0)
+	if err != nil {
+		return ""
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		left, right := entries[i].EffectiveScore, entries[j].EffectiveScore
+		if left == nil || right == nil {
+			return left != nil
+		}
+		if *left != *right {
+			return *left > *right
+		}
+		return entries[i].ScoreBasis == "risk_backed" && entries[j].ScoreBasis != "risk_backed"
+	})
+	assetIDs := make([]int64, 0, len(entries))
+	seenAssets := make(map[int64]bool)
+	for _, entry := range entries {
+		if !seenAssets[entry.AssetID] {
+			seenAssets[entry.AssetID] = true
+			assetIDs = append(assetIDs, entry.AssetID)
+		}
+	}
+	latestActions, _ := t.as.LatestAssetEntryActions(assetIDs)
+	decisions, _ := t.as.ListAssetPriorityDecisions(t.taskID, 100)
+	latestDecision := make(map[int64]db.AssetPriorityDecision)
+	for _, decision := range decisions {
+		if _, ok := latestDecision[decision.ScoreID]; !ok {
+			latestDecision[decision.ScoreID] = decision
+		}
+	}
+	entryAction := func(entry db.AssetPriorityExplanation) (string, time.Duration) {
+		cfg, _, _ := loadPriorityModelConfigs(t.as)
+		if strings.Contains(strings.ToLower(strings.Join(priorityExplanationReasons(entry.Reasons), " ")), "finding") {
+			return "review_finding_evidence", cfg.cooldownDuration("service")
+		}
+		return priorityCooldownTarget(entry.EntryKind, cfg)
+	}
+	latestActionFor := func(entry db.AssetPriorityExplanation, actionType string) (db.AssetEntryAction, bool) {
+		for _, key := range []string{
+			fmt.Sprintf("%d|%s|%s|%s", entry.AssetID, entry.EntryKind, entry.EntryKey, actionType),
+			fmt.Sprintf("%d|||%s", entry.AssetID, actionType),
+		} {
+			if action, ok := latestActions[key]; ok {
+				return action, true
+			}
+		}
+		prefix := fmt.Sprintf("%d|%s|%s|", entry.AssetID, entry.EntryKind, entry.EntryKey)
+		var best db.AssetEntryAction
+		found := false
+		for key, action := range latestActions {
+			if !strings.HasPrefix(key, prefix) {
+				continue
+			}
+			if action.ActionType != actionType && !priorityActionCoversEntry(entry.EntryKind, action.CheckCategories) {
+				continue
+			}
+			if !found || action.ExecutedAt.After(best.ExecutedAt) {
+				best = action
+				found = true
+			}
+		}
+		if found {
+			return best, true
+		}
+		return db.AssetEntryAction{}, false
+	}
+	var b strings.Builder
+	b.WriteString("\n\n[Asset entry priority candidates — stored snapshots, top ")
+	b.WriteString(strconv.Itoa(limit))
+	b.WriteString("; no recomputation was started]\n")
+	b.WriteString("These are the best current inspection targets inside the approved task scope. Ranking uses feedback-adjusted effective_score; risk_backed means current weakness evidence exists, while inspection_only (capped at 59) means the entry is worth a low-cost check. Use list_priority_entries for fresh snapshots, get_priority_explanation for one entry, and record_priority_decision when selecting, skipping, or choosing outside_queue. A blocked candidate is explanatory only and must not enter the executable queue.\n")
+	writeBody := func(entry db.AssetPriorityExplanation, actionType string, cooldown time.Duration) {
+		b.WriteString("\n   why: ")
+		b.WriteString(priorityTrimText(strings.Join(priorityExplanationReasons(entry.Reasons), "; "), 320))
+		missing := priorityExplanationMissing(entry.MissingData)
+		if len(missing) > 0 {
+			b.WriteString("\n   gaps: ")
+			b.WriteString(priorityTrimText(strings.Join(missing, ", "), 180))
+		}
+		b.WriteString("\n   next: ")
+		b.WriteString(actionType)
+		if latest, ok := latestActionFor(entry, actionType); ok {
+			b.WriteString(" | last_action=")
+			b.WriteString(latest.Result)
+			b.WriteString(" at ")
+			b.WriteString(latest.ExecutedAt.UTC().Format(time.RFC3339))
+			if latest.Result == "success_no_new_info" && time.Since(latest.ExecutedAt) < cooldown {
+				b.WriteString(" (cooldown until ")
+				b.WriteString(latest.ExecutedAt.Add(cooldown).UTC().Format(time.RFC3339))
+				b.WriteString(")")
+			}
+			if latest.Result == "blocked" {
+				b.WriteString(" (reason: ")
+				reason := strings.TrimSpace(latest.ErrorText)
+				if reason == "" {
+					reason = "blocked by current task policy"
+				}
+				b.WriteString(priorityTrimText(reason, 160))
+				b.WriteString(")")
+			}
+		}
+		if decision, ok := latestDecision[entry.ScoreID]; ok {
+			b.WriteString("\n   last_decision: ")
+			b.WriteString(decision.Decision)
+			if decision.ActionID != "" {
+				b.WriteString(" action=")
+				b.WriteString(decision.ActionID)
+			}
+			b.WriteString(" — ")
+			b.WriteString(priorityTrimText(decision.Reason, 160))
+			b.WriteString(" (")
+			b.WriteString(decision.CreatedAt.UTC().Format(time.RFC3339))
+			b.WriteString(")")
+		}
+		b.WriteString("\n")
+	}
+	writeHeader := func(entry db.AssetPriorityExplanation) {
+		score := roundPriorityScore(*entry.EffectiveScore)
+		raw := "-"
+		if entry.PriorityScore != nil {
+			raw = strconv.FormatFloat(roundPriorityScore(*entry.PriorityScore), 'f', 1, 64)
+		}
+		b.WriteString("score_id=")
+		b.WriteString(strconv.FormatInt(entry.ScoreID, 10))
+		b.WriteString(" asset_id=")
+		b.WriteString(strconv.FormatInt(entry.AssetID, 10))
+		b.WriteString(" ")
+		b.WriteString(priorityTrimText(entry.Label, 120))
+		b.WriteString(" | effective=")
+		b.WriteString(strconv.FormatFloat(score, 'f', 1, 64))
+		b.WriteString(" band=")
+		b.WriteString(entry.EffectiveBand)
+		b.WriteString(" raw=")
+		b.WriteString(raw)
+		b.WriteString(" basis=")
+		b.WriteString(entry.ScoreBasis)
+		b.WriteString(" kind=")
+		b.WriteString(entry.EntryKind)
+		if entry.Feedback != nil {
+			b.WriteString(" feedback=")
+			b.WriteString(entry.Feedback.Verdict)
+			b.WriteString("(")
+			b.WriteString(strconv.FormatFloat(entry.Feedback.Adjustment, 'f', 0, 64))
+			b.WriteString(")")
+		}
+	}
+	type blockedEntry struct {
+		entry      db.AssetPriorityExplanation
+		actionType string
+		cooldown   time.Duration
+	}
+	written := 0
+	perAsset := make(map[int64]int)
+	blocked := make([]blockedEntry, 0, 5)
+	for _, entry := range entries {
+		if written >= limit {
+			break
+		}
+		if entry.EffectiveScore == nil || perAsset[entry.AssetID] >= 2 {
+			continue
+		}
+		actionType, cooldown := entryAction(entry)
+		if latest, ok := latestActionFor(entry, actionType); ok &&
+			latest.Result == "blocked" && time.Since(latest.ExecutedAt) <= time.Hour {
+			if len(blocked) < 5 {
+				blocked = append(blocked, blockedEntry{entry: entry, actionType: actionType, cooldown: cooldown})
+			}
+			continue
+		}
+		perAsset[entry.AssetID]++
+		written++
+		b.WriteString(strconv.Itoa(written))
+		b.WriteString(". ")
+		writeHeader(entry)
+		writeBody(entry, actionType, cooldown)
+	}
+	for _, item := range blocked {
+		b.WriteString("BLOCKED ")
+		writeHeader(item.entry)
+		writeBody(item.entry, item.actionType, item.cooldown)
+	}
+	if written == 0 && len(blocked) == 0 {
+		return ""
+	}
+	return b.String()
+}
+
+func priorityExplanationReasons(raw json.RawMessage) []string {
+	var rows []struct {
+		SelectionReason string `json:"selection_reason"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if value := strings.TrimSpace(row.SelectionReason); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+func priorityExplanationMissing(raw json.RawMessage) []string {
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+func priorityTrimText(value string, max int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	runes := []rune(value)
+	if max <= 0 || len(runes) <= max {
+		return value
+	}
+	return string(runes[:max-1]) + "…"
+}
+
+func roundPriorityScore(value float64) float64 {
+	return float64(int(value*10+0.5)) / 10
+}
+
+func matchingHTTPScanCandidates(observation db.AssetHTTPDetail, candidates []db.AssetPriorityScanCandidate, cfgs ...AssetPriorityModelConfig) []db.AssetPriorityScanCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
 	keys := map[string]bool{}
 	for _, raw := range []string{observation.URL, observation.FinalURL} {
 		if key := normalizePriorityURL(raw); key != "" {
@@ -997,7 +2034,7 @@ func matchingHTTPScanCandidates(observation db.AssetHTTPDetail, candidates []db.
 	}
 	matched := make([]db.AssetPriorityScanCandidate, 0)
 	for _, candidate := range candidates {
-		if !priorityEvidenceIsCurrent(candidate.CreatedAt) {
+		if !priorityScanCandidateIsCurrent(candidate.CreatedAt, cfg) {
 			continue
 		}
 		key := strings.TrimRight(strings.ToLower(strings.TrimSpace(candidate.AssetKey)), "/")
@@ -1011,7 +2048,8 @@ func matchingHTTPScanCandidates(observation db.AssetHTTPDetail, candidates []db.
 	return matched
 }
 
-func matchingServiceScanCandidates(service db.AssetServiceDetail, asset *db.Asset, candidates []db.AssetPriorityScanCandidate) []db.AssetPriorityScanCandidate {
+func matchingServiceScanCandidates(service db.AssetServiceDetail, asset *db.Asset, candidates []db.AssetPriorityScanCandidate, cfgs ...AssetPriorityModelConfig) []db.AssetPriorityScanCandidate {
+	cfg := resolvePriorityModelConfig(cfgs)
 	host := service.IP
 	if host == "" {
 		host = asset.IP
@@ -1022,17 +2060,184 @@ func matchingServiceScanCandidates(service db.AssetServiceDetail, asset *db.Asse
 	expected := strings.ToLower(net.JoinHostPort(host, strconv.Itoa(service.Port)) + "/" + strings.ToLower(strings.TrimSpace(service.Protocol)))
 	matched := make([]db.AssetPriorityScanCandidate, 0)
 	for _, candidate := range candidates {
-		if priorityEvidenceIsCurrent(candidate.CreatedAt) && strings.EqualFold(strings.TrimRight(strings.TrimSpace(candidate.AssetKey), "/"), expected) {
+		if priorityScanCandidateIsCurrent(candidate.CreatedAt, cfg) && strings.EqualFold(strings.TrimRight(strings.TrimSpace(candidate.AssetKey), "/"), expected) {
 			matched = append(matched, candidate)
 		}
 	}
 	return matched
 }
 
-func matchingServiceRiskSignals(service db.AssetServiceDetail, signals []db.AssetPriorityRiskSignal) []db.AssetPriorityRiskSignal {
+// priorityFindingsForHTTP attaches a finding to a web endpoint only when the
+// finding's bound traffic identifies that URL, or when the parent asset itself
+// is that endpoint and the finding has no narrower endpoint reference.
+func priorityFindingsForHTTP(asset *db.Asset, observation db.AssetHTTPDetail, findings []db.AssetPriorityFinding) []db.AssetPriorityFinding {
+	if asset == nil || len(findings) == 0 {
+		return nil
+	}
+	keys := map[string]bool{}
+	for _, raw := range []string{observation.URL, observation.FinalURL} {
+		if key := normalizePriorityURL(raw); key != "" {
+			keys[strings.ToLower(key)] = true
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	assetKey := strings.ToLower(normalizePriorityURL(asset.URL))
+	assetIsEndpoint := assetKey != "" && keys[assetKey]
+	hostFallback := false
+	if assetKey == "" {
+		observedHost := ""
+		for _, raw := range []string{observation.URL, observation.FinalURL} {
+			if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+				observedHost = strings.ToLower(parsed.Hostname())
+				break
+			}
+		}
+		hostFallback = observedHost != "" &&
+			(strings.EqualFold(observedHost, strings.TrimSpace(asset.Domain)) ||
+				strings.EqualFold(observedHost, strings.TrimSpace(asset.IP)))
+	}
+	out := make([]db.AssetPriorityFinding, 0, len(findings))
+	for _, finding := range findings {
+		direct := false
+		hasEndpointRef := false
+		for _, raw := range finding.EndpointKeys {
+			key := normalizePriorityURL(raw)
+			if key == "" {
+				continue
+			}
+			hasEndpointRef = true
+			if keys[strings.ToLower(key)] {
+				direct = true
+				break
+			}
+		}
+		if hasEndpointRef && !direct {
+			continue
+		}
+		if !direct && !assetIsEndpoint && !hostFallback {
+			continue
+		}
+		finding.InheritedFromAsset = !direct
+		out = append(out, finding)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// priorityFindingsForService prevents an asset-level finding from spreading to
+// every port. A finding with bound endpoint references must match this exact
+// service key; a finding without references is inherited only when the parent
+// asset itself identifies that port.
+func priorityFindingsForService(asset *db.Asset, service db.AssetServiceDetail, findings []db.AssetPriorityFinding) []db.AssetPriorityFinding {
+	if asset == nil || len(findings) == 0 {
+		return nil
+	}
+	serviceHost := service.IP
+	if serviceHost == "" {
+		serviceHost = asset.IP
+	}
+	if serviceHost == "" {
+		serviceHost = asset.Domain
+	}
+	parentMatches := asset.Port != nil && *asset.Port == service.Port
+	if asset.URL != "" {
+		if parsed, err := url.Parse(asset.URL); err == nil {
+			port := parsed.Port()
+			if port == "" {
+				switch strings.ToLower(parsed.Scheme) {
+				case "http":
+					port = "80"
+				case "https":
+					port = "443"
+				}
+			}
+			if parsedPort, err := strconv.Atoi(port); err == nil && parsedPort == service.Port {
+				host := parsed.Hostname()
+				if host == "" || serviceHost == "" || strings.EqualFold(host, serviceHost) {
+					parentMatches = true
+				}
+			}
+		}
+	}
+	out := make([]db.AssetPriorityFinding, 0, len(findings))
+	for _, finding := range findings {
+		direct := false
+		hasEndpointRef := false
+		for _, raw := range finding.EndpointKeys {
+			key, ok := priorityServiceKeyFromEndpoint(raw)
+			if !ok {
+				continue
+			}
+			hasEndpointRef = true
+			if strings.EqualFold(key, priorityServiceEntryKey(serviceHost, service)) {
+				direct = true
+				break
+			}
+		}
+		if hasEndpointRef && !direct {
+			continue
+		}
+		if !direct && !parentMatches {
+			continue
+		}
+		finding.InheritedFromAsset = !direct
+		out = append(out, finding)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func priorityServiceEntryKey(host string, service db.AssetServiceDetail) string {
+	return strings.ToLower(net.JoinHostPort(host, strconv.Itoa(service.Port)) + "/" + strings.ToLower(strings.TrimSpace(service.Protocol)))
+}
+
+// priorityObjectServiceKey accepts both an already formatted service key and
+// a URL from captured traffic, deriving host:port/protocol from the URL.
+func priorityServiceKeyFromEndpoint(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" && parsed.Scheme != "" {
+		port := parsed.Port()
+		if port == "" {
+			switch strings.ToLower(parsed.Scheme) {
+			case "http":
+				port = "80"
+			case "https":
+				port = "443"
+			}
+		}
+		if port != "" {
+			return priorityServiceEntryKey(parsed.Hostname(), db.AssetServiceDetail{
+				Port:     priorityPortNumber(port),
+				Protocol: "tcp",
+			}), true
+		}
+	}
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "/") && strings.Contains(lower, ":") {
+		return lower, true
+	}
+	return "", false
+}
+
+func priorityPortNumber(raw string) int {
+	port, _ := strconv.Atoi(raw)
+	return port
+}
+
+func matchingServiceRiskSignals(service db.AssetServiceDetail, signals []db.AssetPriorityRiskSignal, cfgs ...AssetPriorityModelConfig) []db.AssetPriorityRiskSignal {
+	cfg := resolvePriorityModelConfig(cfgs)
 	matched := make([]db.AssetPriorityRiskSignal, 0)
 	for _, signal := range signals {
-		if !priorityEvidenceIsCurrent(signal.UpdatedAt) {
+		if !priorityRiskSignalIsCurrent(signal.UpdatedAt, cfg) {
 			continue
 		}
 		if rating, _ := riskSignalRating(signal, service); rating > 0 {
@@ -1093,6 +2298,8 @@ var priorityProductAliases = map[string]string{
 	"iis":                           "internet-information-services-iis",
 	"microsoft-iis":                 "internet-information-services-iis",
 	"internet-information-services": "internet-information-services-iis",
+	"apache-http-server":            "http-server",
+	"apache-httpd":                  "http-server",
 	"rails":                         "ruby-on-rails",
 }
 
@@ -1115,17 +2322,19 @@ var priorityGenericProductTokens = map[string]bool{
 	"video": true, "virtual": true, "web": true,
 }
 
-func currentPriorityRiskSignals(signals []db.AssetPriorityRiskSignal) []db.AssetPriorityRiskSignal {
+func currentPriorityRiskSignals(signals []db.AssetPriorityRiskSignal, cfgs ...AssetPriorityModelConfig) []db.AssetPriorityRiskSignal {
+	cfg := resolvePriorityModelConfig(cfgs)
 	current := make([]db.AssetPriorityRiskSignal, 0, len(signals))
 	for _, signal := range signals {
-		if priorityEvidenceIsCurrent(signal.UpdatedAt) {
+		if priorityRiskSignalIsCurrent(signal.UpdatedAt, cfg) {
 			current = append(current, signal)
 		}
 	}
 	return current
 }
 
-func assetPriorityExposure(httpDetail db.AssetHTTPDetail, hasHTTPDetail bool, services []db.AssetServiceDetail) priorityObservedExposure {
+func assetPriorityExposure(httpDetail db.AssetHTTPDetail, hasHTTPDetail bool, services []db.AssetServiceDetail, cfgs ...AssetPriorityModelConfig) priorityObservedExposure {
+	cfg := resolvePriorityModelConfig(cfgs)
 	exposure := priorityObservedExposure{
 		Reason: "No current direct HTTP observation or open network service is available for asset-level exposure.",
 	}
@@ -1137,82 +2346,156 @@ func assetPriorityExposure(httpDetail db.AssetHTTPDetail, hasHTTPDetail bool, se
 			exposure.Reason = reason
 		}
 	}
-	if hasHTTPDetail && httpDetail.StatusCode != nil && priorityEvidenceIsCurrent(httpDetail.ObservedAt) {
-		consider(2, httpDetail.ObservedAt, "recent direct HTTP observation; freshness window 30 days")
+	if hasHTTPDetail && httpDetail.StatusCode != nil && priorityHTTPObservationIsCurrent(httpDetail.ObservedAt, cfg) {
+		consider(2, httpDetail.ObservedAt, "recent direct HTTP observation; freshness window 7 days")
 	}
 	for _, service := range services {
-		if !priorityEvidenceIsCurrent(service.LastSeen) {
+		if !priorityServiceObservationIsCurrent(service.LastSeen, cfg) {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(service.State), "open") {
-			consider(3, service.LastSeen, "recent directly observed open network service; freshness window 30 days")
+			consider(3, service.LastSeen, "recent directly observed open network service; freshness window 7 days")
 		}
 	}
 	return exposure
 }
 
-func applyPriorityObservedExposure(candidate *priorityEntryCandidate, exposure priorityObservedExposure) {
+func applyPriorityObservedExposure(candidate *priorityEntryCandidate, exposure priorityObservedExposure, cfgs ...AssetPriorityModelConfig) {
 	if candidate == nil {
 		return
 	}
+	cfg := resolvePriorityModelConfig(cfgs)
 	setPriorityExposure(candidate.ScoreComponents, exposure.Rating, exposure.Applicable, exposure.Reason, exposure.ObservedAt)
-	recalculatePriorityCandidate(candidate)
+	recalculatePriorityCandidate(candidate, cfg)
 }
 
 func setAssetPrioritySelectionReason(candidate *priorityEntryCandidate, exposure priorityObservedExposure) {
 	if candidate == nil {
 		return
 	}
+	candidate.SelectionReason = prioritySelectionReason(candidate, candidate.locatable)
 	hasImpact := priorityComponentApplicable(candidate.ScoreComponents, "impact")
-	switch {
-	case candidate.NeedsFindingReview:
-		candidate.SelectionReason = "An active confirmed or verified finding is linked to this asset; review its evidence before repeating discovery scans."
-	case candidate.PriorityScore != nil && len(candidate.EvidenceRiskSignals) > 0 && exposure.Applicable:
-		candidate.SelectionReason = "Current direct exposure and concrete matched threat intelligence support this preliminary priority score. External CVE intelligence is not proof of exploitability."
-	case candidate.PriorityScore != nil && len(candidate.EvidenceRiskSignals) > 0:
-		candidate.SelectionReason = "Concrete matched threat intelligence and operator-rated business impact support this preliminary priority score. External CVE intelligence is not proof of exploitability."
-	case candidate.PriorityScore != nil && exposure.Applicable:
-		candidate.SelectionReason = "Current linked weakness evidence and direct exposure support this preliminary priority score."
-	case candidate.PriorityScore != nil:
-		candidate.SelectionReason = "Current linked weakness evidence and operator-rated business impact support this preliminary priority score."
-	case len(candidate.EvidenceRiskSignals) > 0:
-		candidate.SelectionReason = "Matched threat intelligence is present, but current exposure and applicable evidence remain insufficient for a numeric priority score."
-	case exposure.Applicable:
-		candidate.SelectionReason = "Direct exposure is observed, but current weakness evidence is insufficient for a numeric priority score."
-	}
 	if hasImpact {
 		candidate.SelectionReason += fmt.Sprintf(" Operator-rated business impact is %d/5.", priorityComponentRating(candidate.ScoreComponents, "impact"))
 	}
+	if candidate.cooldownNote != "" {
+		candidate.SelectionReason += " " + candidate.cooldownNote + "."
+	}
 }
 
-func recalculatePriorityCandidate(candidate *priorityEntryCandidate) {
+func recalculatePriorityCandidate(candidate *priorityEntryCandidate, cfgs ...AssetPriorityModelConfig) {
 	if candidate == nil {
 		return
 	}
-	weighted, covered := 0, 0
-	coreApplicable := false
-	for _, component := range []struct {
+	cfg := resolvePriorityModelConfig(cfgs)
+	if !candidate.locatable {
+		clearPriorityScore(candidate)
+		return
+	}
+	basis := "inspection_only"
+	if priorityComponentApplicable(candidate.ScoreComponents, "weakness") {
+		basis = "risk_backed"
+	}
+	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
+		// Legacy v2 kept a hard applicability gate: only entries whose
+		// applicable component weights reached 60 produced a score at all.
+		weights := []struct {
+			name   string
+			weight int
+		}{
+			{"weakness", cfg.weight("risk_backed", "weakness")},
+			{"exposure", cfg.weight("risk_backed", "exposure")},
+			{"impact", cfg.weight("risk_backed", "impact")},
+		}
+		weighted, covered := 0, 0
+		for _, component := range weights {
+			if component.weight <= 0 {
+				continue
+			}
+			setPriorityComponentWeight(candidate.ScoreComponents, component.name, component.weight)
+			if !priorityComponentApplicable(candidate.ScoreComponents, component.name) {
+				continue
+			}
+			rating := priorityComponentRating(candidate.ScoreComponents, component.name)
+			weighted += rating * component.weight
+			covered += component.weight
+		}
+		if covered < 60 {
+			clearPriorityScore(candidate)
+			return
+		}
+		score := float64(weighted) * 100 / float64(covered*5)
+		if score < 0 {
+			score = 0
+		}
+		if score > 100 {
+			score = 100
+		}
+		candidate.ScoreBasis = basis
+		candidate.PriorityScore = &score
+		candidate.PriorityBand = cfg.band(&score)
+		candidate.EffectiveScore = &score
+		candidate.EffectiveBand = candidate.PriorityBand
+		return
+	}
+	weights := []struct {
 		name   string
 		weight int
 	}{
-		{"weakness", 50}, {"exposure", 30}, {"impact", 20},
-	} {
+		{"weakness", cfg.weight("risk_backed", "weakness")},
+		{"exposure", cfg.weight("risk_backed", "exposure")},
+		{"impact", cfg.weight("risk_backed", "impact")},
+		{"inspection_value", cfg.weight("risk_backed", "inspection_value")},
+	}
+	if basis == "inspection_only" {
+		weights = []struct {
+			name   string
+			weight int
+		}{
+			{"exposure", cfg.weight("inspection_only", "exposure")},
+			{"impact", cfg.weight("inspection_only", "impact")},
+			{"inspection_value", cfg.weight("inspection_only", "inspection_value")},
+		}
+	}
+	weighted, covered := 0, 0
+	for _, component := range weights {
+		if component.weight <= 0 {
+			continue
+		}
+		setPriorityComponentWeight(candidate.ScoreComponents, component.name, component.weight)
 		if !priorityComponentApplicable(candidate.ScoreComponents, component.name) {
 			continue
 		}
 		weighted += priorityComponentRating(candidate.ScoreComponents, component.name) * component.weight
 		covered += component.weight
-		if component.name != "impact" {
-			coreApplicable = true
-		}
 	}
-	if !coreApplicable || covered < 60 {
+	if covered == 0 {
 		clearPriorityScore(candidate)
 		return
 	}
 	score := float64(weighted) * 100 / float64(covered*5)
+	if basis == "inspection_only" && score > cfg.InspectionOnlyCap {
+		score = cfg.InspectionOnlyCap
+	}
+	if score < 0 {
+		score = 0
+	}
+	if score > 100 {
+		score = 100
+	}
+	candidate.ScoreBasis = basis
 	candidate.PriorityScore = &score
-	candidate.PriorityBand = priorityBand(&score)
+	candidate.PriorityBand = cfg.band(&score)
+	candidate.EffectiveScore = &score
+	candidate.EffectiveBand = candidate.PriorityBand
+}
+
+func setPriorityComponentWeight(components map[string]any, name string, weight int) {
+	component, _ := components[name].(map[string]any)
+	if component == nil {
+		return
+	}
+	component["weight"] = weight
 }
 
 func clearPriorityScore(candidate *priorityEntryCandidate) {
@@ -1221,6 +2504,199 @@ func clearPriorityScore(candidate *priorityEntryCandidate) {
 	}
 	candidate.PriorityScore = nil
 	candidate.PriorityBand = "insufficient_data"
+	candidate.ScoreBasis = "unobserved"
+	candidate.EffectiveScore = nil
+	candidate.EffectiveBand = "insufficient_data"
+}
+
+func priorityCooldownTarget(entryKind string, cfgs ...AssetPriorityModelConfig) (string, time.Duration) {
+	cfg := resolvePriorityModelConfig(cfgs)
+	switch entryKind {
+	case "web_endpoint":
+		return "refresh_http_observation", cfg.cooldownDuration("http")
+	case "network_service":
+		return "refresh_service_fingerprint", cfg.cooldownDuration("service")
+	default:
+		return "review_profile_gaps", cfg.cooldownDuration("profile")
+	}
+}
+
+func priorityActionCoversEntry(entryKind string, categories []string) bool {
+	relevant := map[string]map[string]bool{
+		"web_endpoint": {
+			"http_profile": true, "http_page": true, "status": true,
+			"headers": true, "technology": true, "tls": true, "content": true,
+		},
+		"network_service": {
+			"service_fingerprint": true, "banner": true, "version": true, "open_port": true,
+		},
+		"asset": {
+			"profile_fields": true, "http_profile": true, "service_fingerprint": true,
+			"technology": true, "tls": true,
+		},
+	}
+	allowed := relevant[entryKind]
+	for _, category := range categories {
+		if allowed[strings.ToLower(strings.TrimSpace(category))] {
+			return true
+		}
+	}
+	return false
+}
+
+func priorityCooldownAction(actions map[string]db.AssetEntryAction, entryKind, expectedAction string) (db.AssetEntryAction, bool) {
+	var best db.AssetEntryAction
+	found := false
+	for actionType, action := range actions {
+		if actionType != expectedAction && !priorityActionCoversEntry(entryKind, action.CheckCategories) {
+			continue
+		}
+		if !found || action.ExecutedAt.After(best.ExecutedAt) {
+			best = action
+			found = true
+		}
+	}
+	return best, found
+}
+
+// priorityActionsForEntry selects the latest action per type for one entry.
+// Actions recorded with an explicit entry identity apply only to that entry;
+// legacy asset-wide records (empty identity) remain a fallback.
+func priorityActionsForEntry(actions []db.AssetEntryAction, entryKind, entryKey string) map[string]db.AssetEntryAction {
+	out := make(map[string]db.AssetEntryAction)
+	for _, action := range actions {
+		exact := action.EntryKind == entryKind && action.EntryKey == entryKey
+		assetWide := action.EntryKind == "" && action.EntryKey == ""
+		if !exact && !assetWide {
+			continue
+		}
+		if current, ok := out[action.ActionType]; ok {
+			currentExact := current.EntryKind == entryKind && current.EntryKey == entryKey
+			if currentExact && !exact {
+				continue
+			}
+			if currentExact == exact && !action.ExecutedAt.After(current.ExecutedAt) {
+				continue
+			}
+		}
+		out[action.ActionType] = action
+	}
+	return out
+}
+
+// applyPriorityInspectionValue turns missing/stale profile data, evidence gaps
+// and recent no-information actions into a 0–5 inspection-value rating. Any
+// located entry retains at least 1 so structural empty scores disappear.
+func applyPriorityInspectionValue(
+	candidate *priorityEntryCandidate,
+	hasDirectObservation bool,
+	hasScanCandidate bool,
+	actions map[string]db.AssetEntryAction,
+	cfgs ...AssetPriorityModelConfig,
+) {
+	if candidate == nil || !candidate.locatable {
+		return
+	}
+	cfg := resolvePriorityModelConfig(cfgs)
+	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
+		return
+	}
+	rating := 1
+	breakdown := []map[string]any{{
+		"factor": "located_entry", "points": 1,
+		"reason": "host, URL, or host:port locator is available",
+	}}
+	missingPct := 100 - candidate.ProfileCompleteness
+	missingPoints := 0
+	switch {
+	case missingPct >= 50:
+		missingPoints = 3
+	case missingPct >= 25:
+		missingPoints = 2
+	case missingPct > 0:
+		missingPoints = 1
+	}
+	if missingPoints > 0 {
+		rating += missingPoints
+		breakdown = append(breakdown, map[string]any{
+			"factor": "profile_gaps", "points": missingPoints,
+			"reason": fmt.Sprintf("%d%% of weighted profile fields are missing", missingPct),
+		})
+	}
+	stale := candidate.ProfileStatus == "stale"
+	for _, field := range candidate.MissingProfile {
+		if strings.HasSuffix(field, "_stale") {
+			stale = true
+		}
+	}
+	if stale {
+		rating++
+		breakdown = append(breakdown, map[string]any{
+			"factor": "stale_evidence", "points": 1,
+			"reason": "at least one source is outside its freshness window",
+		})
+	}
+	if !hasDirectObservation {
+		rating++
+		breakdown = append(breakdown, map[string]any{
+			"factor": "no_direct_observation", "points": 1,
+			"reason": "no current HTTP or service observation is attached",
+		})
+	}
+	if !hasScanCandidate && !hasDirectObservation {
+		rating++
+		breakdown = append(breakdown, map[string]any{
+			"factor": "never_inspected", "points": 1,
+			"reason": "no current scan candidate or structured observation covers this entry",
+		})
+	}
+	lowerLabel := strings.ToLower(candidate.Label + " " + candidate.EntryKey)
+	if (strings.Contains(lowerLabel, "admin") || strings.Contains(lowerLabel, "login") ||
+		strings.Contains(lowerLabel, "console") || strings.Contains(lowerLabel, "portal")) &&
+		(100-candidate.ProfileCompleteness) >= 25 {
+		rating++
+		breakdown = append(breakdown, map[string]any{
+			"factor": "high_value_surface", "points": 1,
+			"reason": "administrative or authentication surface still lacks profile evidence",
+		})
+	}
+	actionType, cooldown := priorityCooldownTarget(candidate.EntryKind, cfg)
+	if action, ok := priorityCooldownAction(actions, candidate.EntryKind, actionType); ok {
+		age := time.Since(action.ExecutedAt)
+		evidenceAfterAction := candidate.EvidenceObservedAt != nil && candidate.EvidenceObservedAt.After(action.ExecutedAt)
+		switch {
+		case action.Result == "blocked" && age <= time.Hour:
+			candidate.BlockReason = strings.TrimSpace(action.ErrorText)
+			if candidate.BlockReason == "" {
+				candidate.BlockReason = "recent action was blocked by task policy"
+			}
+			breakdown = append(breakdown, map[string]any{
+				"factor": "blocked_action", "points": 0,
+				"reason": candidate.BlockReason,
+			})
+		case action.Result == "success_no_new_info" && age >= 0 && age < cooldown && !evidenceAfterAction:
+			rating -= 2
+			until := action.ExecutedAt.Add(cooldown)
+			candidate.cooldownUntil = &until
+			candidate.cooldownNote = fmt.Sprintf("Recent %s produced no new information; cooldown until %s", actionType, until.UTC().Format(time.RFC3339))
+			breakdown = append(breakdown, map[string]any{
+				"factor": "no_information_cooldown", "points": -2,
+				"reason": candidate.cooldownNote, "until": until,
+			})
+		}
+	}
+	if rating < 1 {
+		rating = 1
+	}
+	if rating > 5 {
+		rating = 5
+	}
+	candidate.ScoreComponents["inspection_value"] = map[string]any{
+		"weight": cfg.inspectionWeight(), "rating": rating, "applicable": true,
+		"reason":    "inspection value from profile gaps, evidence freshness and action cooldown",
+		"breakdown": breakdown,
+	}
+	recalculatePriorityCandidate(candidate, cfg)
 }
 
 func observedAssetPriorityProducts(asset *db.Asset) []priorityObservedProduct {
@@ -1255,8 +2731,25 @@ func observedAssetPriorityProducts(asset *db.Asset) []priorityObservedProduct {
 }
 
 func observedHTTPPriorityProducts(detail db.AssetHTTPDetail) []priorityObservedProduct {
-	out := make([]priorityObservedProduct, 0, 1)
-	if product, ok := priorityObservedProductFromParts("", detail.Server, "", "http_server"); ok {
+	out := make([]priorityObservedProduct, 0, 2)
+	name, version := splitPriorityFingerprint(detail.Server)
+	lowerName := strings.ToLower(strings.TrimSpace(name))
+	vendor := ""
+	product := name
+	switch {
+	case lowerName == "apache" || lowerName == "apache2" || lowerName == "httpd":
+		vendor, product = "apache", "http-server"
+	case lowerName == "microsoft-iis" || lowerName == "iis":
+		vendor, product = "microsoft", "internet-information-services-iis"
+	case lowerName == "apache-coyote":
+		vendor, product = "apache", "tomcat"
+	}
+	if product == "" {
+		product = detail.Server
+	}
+	if observed, ok := priorityObservedProductFromParts(vendor, product, version, "http_server"); ok {
+		out = appendPriorityObservedProduct(out, observed)
+	} else if product, ok := priorityObservedProductFromParts("", detail.Server, "", "http_server"); ok {
 		out = appendPriorityObservedProduct(out, product)
 	}
 	return out
@@ -1689,66 +3182,74 @@ func priorityRiskEvidence(signal db.AssetPriorityRiskSignal, match priorityRiskM
 	}
 }
 
-func priorityBand(score *float64) string {
-	if score == nil {
-		return "insufficient_data"
-	}
-	switch {
-	case *score >= 80:
-		return "critical"
-	case *score >= 60:
-		return "high"
-	case *score >= 35:
-		return "normal"
-	default:
-		return "low"
-	}
+func priorityBand(score *float64, cfgs ...AssetPriorityModelConfig) string {
+	cfg := resolvePriorityModelConfig(cfgs)
+	return cfg.band(score)
 }
 
 func priorityRecommendedActions(candidate *priorityEntryCandidate) []map[string]any {
 	if candidate == nil {
 		return []map[string]any{}
 	}
+	decorate := func(action map[string]any) map[string]any {
+		action["available"] = candidate.BlockReason == "" && candidate.cooldownUntil == nil
+		if candidate.cooldownUntil != nil {
+			action["cooldown_until"] = *candidate.cooldownUntil
+			action["cooldown_note"] = candidate.cooldownNote
+		}
+		if candidate.BlockReason != "" {
+			action["blocked_reason"] = candidate.BlockReason
+		}
+		return action
+	}
 	if candidate.NeedsFindingReview {
-		return []map[string]any{{
+		return []map[string]any{decorate(map[string]any{
 			"action_id": "review_finding_evidence", "purpose": "Review the linked finding and its proof before repeating discovery work.",
 			"estimated_cost": "low", "risk_level": "low",
 			"prerequisites":   []string{"finding remains active", "reviewer can access the current task scope"},
 			"stop_conditions": []string{"finding is resolved, dismissed, or no longer linked to this asset"},
-		}}
+		})}
 	}
 	switch candidate.EntryKind {
 	case "web_endpoint":
-		return []map[string]any{{
+		return []map[string]any{decorate(map[string]any{
 			"action_id": "refresh_http_observation", "purpose": "Refresh the endpoint's HTTP, TLS, and technology profile using the task's existing probe controls.",
 			"estimated_cost": "low", "risk_level": "low",
 			"prerequisites":   []string{"endpoint is still in the current approved task scope", "probe policy permits the request"},
 			"stop_conditions": []string{"scope check fails", "probe policy blocks the request", "probe times out"},
-		}}
+		})}
 	case "network_service":
-		return []map[string]any{{
+		return []map[string]any{decorate(map[string]any{
 			"action_id": "refresh_service_fingerprint", "purpose": "Refresh the service banner and version through the task's approved low-impact scan workflow.",
 			"estimated_cost": "medium", "risk_level": "low",
 			"prerequisites":   []string{"host and port remain in the current approved task scope", "scan policy permits service detection"},
 			"stop_conditions": []string{"scope check fails", "scan policy blocks the probe", "runner is unavailable"},
-		}}
+		})}
 	default:
-		return []map[string]any{{
+		return []map[string]any{decorate(map[string]any{
 			"action_id": "review_profile_gaps", "purpose": "Review missing technical profile fields and gather already available passive evidence.",
 			"estimated_cost": "low", "risk_level": "low",
 			"prerequisites":   []string{"evidence source belongs to the current task or approved company"},
 			"stop_conditions": []string{"asset ownership or scope is ambiguous"},
-		}}
+		})}
 	}
 }
 
-func applyPriorityBusinessImpact(candidate *priorityEntryCandidate, annotations map[string]db.AssetPriorityBusinessImpact) {
+func applyPriorityBusinessImpact(candidate *priorityEntryCandidate, annotations map[string]db.AssetPriorityBusinessImpact, cfgs ...AssetPriorityModelConfig) {
 	if candidate == nil {
 		return
 	}
+	cfg := resolvePriorityModelConfig(cfgs)
 	key := fmt.Sprintf("%d|%s|%s", candidate.AssetID, candidate.EntryKind, candidate.EntryKey)
 	annotation, ok := annotations[key]
-	impact := map[string]any{"weight": 20, "rating": nil, "applicable": false, "reason": "operator impact label has not been reviewed"}
+	weight := cfg.weight("risk_backed", "impact")
+	if weight == 0 {
+		weight = cfg.weight("inspection_only", "impact")
+	}
+	if weight == 0 {
+		weight = 15
+	}
+	impact := map[string]any{"weight": weight, "rating": nil, "applicable": false, "reason": "operator impact label has not been reviewed"}
 	if ok {
 		impact["rating"] = annotation.Rating
 		impact["applicable"] = true
@@ -1762,7 +3263,7 @@ func applyPriorityBusinessImpact(candidate *priorityEntryCandidate, annotations 
 	if !ok {
 		return
 	}
-	recalculatePriorityCandidate(candidate)
+	recalculatePriorityCandidate(candidate, cfg)
 }
 
 func priorityComponentRating(components map[string]any, name string) int {

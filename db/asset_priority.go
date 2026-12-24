@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ type AssetEntryScoreInput struct {
 	ModelVersion        string
 	ProfileModelVersion string
 	EvidenceUpdatedAt   *time.Time
+	ScoreBasis          string
+	TriggerReason       string
 }
 
 // UpsertAssetEntryScore stores the latest derived score for one external
@@ -48,7 +51,8 @@ func (s *AssetStore) UpsertAssetEntryScore(input AssetEntryScoreInput) (int64, e
 		"priority_score": input.PriorityScore, "priority_band": input.PriorityBand,
 		"confidence": input.Confidence, "profile_completeness": input.ProfileCompleteness,
 		"profile_status": input.ProfileStatus, "score_status": input.ScoreStatus,
-		"components": json.RawMessage(components), "reasons": json.RawMessage(reasons),
+		"score_basis": input.ScoreBasis,
+		"components":  json.RawMessage(components), "reasons": json.RawMessage(reasons),
 		"missing_data": json.RawMessage(missing), "model_version": input.ModelVersion,
 		"profile_model_version": input.ProfileModelVersion,
 		"evidence_updated_at":   input.EvidenceUpdatedAt,
@@ -61,16 +65,37 @@ func (s *AssetStore) UpsertAssetEntryScore(input AssetEntryScoreInput) (int64, e
 		return 0, err
 	}
 	defer tx.Rollback()
+	// Preserve the previously deployed model's snapshot before a model upgrade
+	// overwrites the live row. This gives post-deploy replay data without
+	// keeping a second live scorer on the request path.
+	if _, err := tx.Exec(`
+INSERT INTO asset_entry_score_shadow(
+    asset_ref_id, entry_kind, entry_key, model_version, priority_score,
+    priority_band, score_basis, components_json, reasons_json,
+    missing_data_json, source_score_id, captured_at
+)
+SELECT es.asset_ref_id, es.entry_kind, es.entry_key, es.model_version,
+       es.priority_score, es.priority_band, es.score_basis, es.components_json,
+       es.reasons_json, es.missing_data_json, es.score_id, now()
+FROM asset_entry_scores es
+JOIN asset_refs r ON r.id=es.asset_ref_id
+WHERE r.plane='external' AND r.local_id=$1
+  AND es.entry_kind=$2 AND es.entry_key=$3
+  AND es.model_version <> $4
+ON CONFLICT (asset_ref_id, entry_kind, entry_key, model_version) DO NOTHING`,
+		input.AssetID, input.EntryKind, input.EntryKey, input.ModelVersion); err != nil {
+		return 0, err
+	}
 	var scoreID int64
 	err = tx.QueryRow(`
 INSERT INTO asset_entry_scores(
     asset_ref_id, entry_kind, entry_key, priority_score, priority_band,
     confidence, profile_completeness, profile_status, score_status,
     components_json, reasons_json, missing_data_json, model_version,
-    profile_model_version, evidence_updated_at, scored_at
+    profile_model_version, evidence_updated_at, score_basis, scored_at
 )
 SELECT r.id, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb,
-       $12::jsonb, $13, $14, $15, now()
+       $12::jsonb, $13, $14, $15, NULLIF($16, ''), now()
 FROM asset_refs r
 WHERE r.plane='external' AND r.local_id=$1
 ON CONFLICT (asset_ref_id, entry_kind, entry_key) DO UPDATE SET
@@ -86,21 +111,57 @@ ON CONFLICT (asset_ref_id, entry_kind, entry_key) DO UPDATE SET
     model_version=EXCLUDED.model_version,
     profile_model_version=EXCLUDED.profile_model_version,
     evidence_updated_at=EXCLUDED.evidence_updated_at,
+    score_basis=EXCLUDED.score_basis,
     scored_at=now()
+WHERE (asset_entry_scores.priority_score, asset_entry_scores.priority_band,
+       asset_entry_scores.confidence, asset_entry_scores.profile_completeness,
+       asset_entry_scores.profile_status, asset_entry_scores.score_status,
+       asset_entry_scores.components_json, asset_entry_scores.reasons_json,
+       asset_entry_scores.missing_data_json, asset_entry_scores.model_version,
+       asset_entry_scores.profile_model_version, asset_entry_scores.evidence_updated_at,
+       asset_entry_scores.score_basis)
+  IS DISTINCT FROM
+      (EXCLUDED.priority_score, EXCLUDED.priority_band,
+       EXCLUDED.confidence, EXCLUDED.profile_completeness,
+       EXCLUDED.profile_status, EXCLUDED.score_status,
+       EXCLUDED.components_json, EXCLUDED.reasons_json,
+       EXCLUDED.missing_data_json, EXCLUDED.model_version,
+       EXCLUDED.profile_model_version, EXCLUDED.evidence_updated_at,
+       EXCLUDED.score_basis)
 RETURNING score_id`, input.AssetID, input.EntryKind, input.EntryKey, input.PriorityScore,
 		input.PriorityBand, input.Confidence, input.ProfileCompleteness, input.ProfileStatus,
 		input.ScoreStatus, components, reasons, missing, input.ModelVersion,
-		input.ProfileModelVersion, input.EvidenceUpdatedAt).Scan(&scoreID)
-	if err == sql.ErrNoRows {
+		input.ProfileModelVersion, input.EvidenceUpdatedAt, input.ScoreBasis).Scan(&scoreID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The conflict target exists with identical content: reuse it and do
+		// not append another copy of the same snapshot to the history table.
+		err = tx.QueryRow(`
+SELECT es.score_id FROM asset_entry_scores es
+JOIN asset_refs r ON r.id=es.asset_ref_id
+WHERE r.plane='external' AND r.local_id=$1 AND es.entry_kind=$2 AND es.entry_key=$3`,
+			input.AssetID, input.EntryKind, input.EntryKey).Scan(&scoreID)
+		if err == nil {
+			if err := tx.Commit(); err != nil {
+				return 0, err
+			}
+			return scoreID, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
 		return 0, fmt.Errorf("external asset reference missing for asset %d", input.AssetID)
 	}
 	if err != nil {
 		return 0, err
 	}
+	triggerReason := strings.TrimSpace(input.TriggerReason)
+	if triggerReason == "" {
+		triggerReason = "planner_recompute"
+	}
 	if _, err := tx.Exec(`
-INSERT INTO asset_entry_score_history(score_id, asset_ref_id, entry_kind, entry_key, snapshot_json)
-SELECT score_id, asset_ref_id, entry_kind, entry_key, $2::jsonb
-FROM asset_entry_scores WHERE score_id=$1`, scoreID, snapshot); err != nil {
+INSERT INTO asset_entry_score_history(score_id, asset_ref_id, entry_kind, entry_key, snapshot_json, trigger_reason)
+SELECT score_id, asset_ref_id, entry_kind, entry_key, $2::jsonb, $3
+FROM asset_entry_scores WHERE score_id=$1`, scoreID, snapshot, triggerReason); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -120,6 +181,13 @@ type AssetPriorityFinding struct {
 	Status             string `json:"status"`
 	VerificationStatus string `json:"verification_status"`
 	POELevel           int    `json:"poe_level"`
+	// EndpointKeys contains exact URLs from traffic snapshots bound to this
+	// finding. They let entry-level scoring attach a finding to the observed
+	// endpoint instead of spreading it across every port or URL on the asset.
+	EndpointKeys []string `json:"endpoint_keys,omitempty"`
+	// InheritedFromAsset is set by entry scoring when the finding is linked to
+	// the parent asset but has no exact endpoint reference of its own.
+	InheritedFromAsset bool `json:"inherited_from_asset,omitempty"`
 	// ProofVerified is filled by the caller from the shared task-scoped
 	// finding proof check. Status, verification_status and poe_level are
 	// display fields only and never make a finding count as verified.
@@ -281,6 +349,8 @@ type AssetPriorityExplanation struct {
 	ProfileCompleteness *float64               `json:"profile_completeness"`
 	ProfileStatus       string                 `json:"profile_status"`
 	ScoreStatus         string                 `json:"score_status"`
+	ScoreBasis          string                 `json:"score_basis,omitempty"`
+	EffectiveBand       string                 `json:"effective_band,omitempty"`
 	Components          json.RawMessage        `json:"components"`
 	Reasons             json.RawMessage        `json:"reasons"`
 	BusinessImpact      json.RawMessage        `json:"business_impact"`
@@ -683,19 +753,29 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
             THEN 'stale' ELSE es.profile_status END,
        CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
             THEN 'stale' ELSE es.score_status END,
+       COALESCE(es.score_basis,''),
        es.components_json, es.reasons_json,
        es.missing_data_json, es.model_version, es.profile_model_version,
        es.evidence_updated_at, es.scored_at,
        CASE WHEN bi.score_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
            'score_id',bi.score_id,'rating',bi.rating,'rationale',bi.rationale,
-           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END
+           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END,
+       CASE WHEN fb.feedback_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
+           'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
+           'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
+           'created_at',fb.created_at,'expires_at',fb.expires_at) END,
+       `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
+       `+priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 JOIN target ON target.id=a.id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
+`+priorityActiveFeedbackLateralSQL+`
 ORDER BY (es.evidence_updated_at IS NOT NULL AND es.evidence_updated_at >= now() - interval '30 days') DESC,
-         es.priority_score DESC NULLS LAST, es.scored_at DESC, es.score_id
+         `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` DESC NULLS LAST,
+         CASE WHEN es.score_basis='risk_backed' THEN 0 ELSE 1 END ASC,
+         es.scored_at DESC, es.score_id
 LIMIT $2 OFFSET $3`, taskID, limit, offset)
 	if err != nil {
 		return nil, total, err
@@ -704,13 +784,20 @@ LIMIT $2 OFFSET $3`, taskID, limit, offset)
 	out := make([]AssetPriorityExplanation, 0)
 	for rows.Next() {
 		var item AssetPriorityExplanation
+		var feedbackRaw json.RawMessage
+		var effective sql.NullFloat64
 		if err := rows.Scan(&item.ScoreID, &item.AssetID, &item.Label, &item.AssetType,
 			&item.EntryKind, &item.EntryKey, &item.PriorityScore, &item.PriorityBand,
 			&item.Confidence, &item.ProfileCompleteness, &item.ProfileStatus,
-			&item.ScoreStatus, &item.Components, &item.Reasons, &item.MissingData,
+			&item.ScoreStatus, &item.ScoreBasis, &item.Components, &item.Reasons, &item.MissingData,
 			&item.ModelVersion, &item.ProfileModelVersion, &item.EvidenceUpdatedAt,
-			&item.ScoredAt, &item.BusinessImpact); err != nil {
+			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective, &item.EffectiveBand); err != nil {
 			return nil, total, err
+		}
+		item.Feedback = decodePriorityFeedbackRaw(feedbackRaw)
+		if effective.Valid {
+			value := effective.Float64
+			item.EffectiveScore = &value
 		}
 		out = append(out, item)
 	}
@@ -759,6 +846,7 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
             THEN 'stale' ELSE es.profile_status END,
        CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
             THEN 'stale' ELSE es.score_status END,
+       COALESCE(es.score_basis,''),
        es.components_json, es.reasons_json,
        es.missing_data_json, es.model_version, es.profile_model_version,
        es.evidence_updated_at, es.scored_at,
@@ -769,29 +857,18 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
            'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
            'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
            'created_at',fb.created_at,'expires_at',fb.expires_at) END,
-       CASE WHEN es.priority_score IS NULL THEN NULL
-            ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
-                WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
-       END
+       `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
+       `+priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
-LEFT JOIN LATERAL (
-    SELECT f.feedback_id, f.score_id, f.verdict, f.reason, f.actor_name, f.model_version,
-           f.created_at, f.expires_at
-    FROM asset_entry_priority_feedback f
-    WHERE f.score_id=es.score_id AND f.revoked_at IS NULL AND f.expires_at > now()
-    ORDER BY f.created_at DESC, f.feedback_id DESC
-    LIMIT 1
-) fb ON true
+`+priorityActiveFeedbackLateralSQL+`
 WHERE ($1::bigint IS NULL OR a.company_id=$1::bigint)
   AND (NOT $2::boolean OR a.company_id IS NULL)
 ORDER BY (es.evidence_updated_at IS NOT NULL AND es.evidence_updated_at >= now() - interval '30 days') DESC,
-         CASE WHEN es.priority_score IS NULL THEN NULL
-              ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
-                  WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
-         END DESC NULLS LAST,
+         `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` DESC NULLS LAST,
+         CASE WHEN es.score_basis='risk_backed' THEN 0 ELSE 1 END ASC,
          es.priority_score DESC NULLS LAST, es.scored_at DESC, es.score_id
 LIMIT $3 OFFSET $4`, companyArg, unassignedOnly, limit, offset)
 	if err != nil {
@@ -806,9 +883,9 @@ LIMIT $3 OFFSET $4`, companyArg, unassignedOnly, limit, offset)
 		if err := rows.Scan(&item.ScoreID, &item.AssetID, &item.Label, &item.AssetType,
 			&item.EntryKind, &item.EntryKey, &item.PriorityScore, &item.PriorityBand,
 			&item.Confidence, &item.ProfileCompleteness, &item.ProfileStatus,
-			&item.ScoreStatus, &item.Components, &item.Reasons, &item.MissingData,
+			&item.ScoreStatus, &item.ScoreBasis, &item.Components, &item.Reasons, &item.MissingData,
 			&item.ModelVersion, &item.ProfileModelVersion, &item.EvidenceUpdatedAt,
-			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective); err != nil {
+			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective, &item.EffectiveBand); err != nil {
 			return nil, total, err
 		}
 		item.Feedback = decodeAssetPriorityFeedback(feedbackRaw)
@@ -836,6 +913,7 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
             THEN 'stale' ELSE es.profile_status END,
        CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
             THEN 'stale' ELSE es.score_status END,
+       COALESCE(es.score_basis,''),
        es.components_json, es.reasons_json,
        es.missing_data_json, es.model_version, es.profile_model_version,
        es.evidence_updated_at, es.scored_at,
@@ -846,24 +924,17 @@ SELECT es.score_id, a.id, COALESCE(NULLIF(a.domain,''), NULLIF(a.ip,''), a.app_n
            'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
            'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
            'created_at',fb.created_at,'expires_at',fb.expires_at) END,
-       CASE WHEN es.priority_score IS NULL THEN NULL
-            ELSE LEAST(100, GREATEST(0, es.priority_score + COALESCE(CASE fb.verdict
-                WHEN 'key' THEN 8 WHEN 'false_positive' THEN -15 WHEN 'defer' THEN -25 ELSE 0 END, 0)))
-       END
+       `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
+       `+priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
-LEFT JOIN LATERAL (
-    SELECT f.feedback_id, f.score_id, f.verdict, f.reason, f.actor_name, f.model_version,
-           f.created_at, f.expires_at
-    FROM asset_entry_priority_feedback f
-    WHERE f.score_id=es.score_id AND f.revoked_at IS NULL AND f.expires_at > now()
-    ORDER BY f.created_at DESC, f.feedback_id DESC
-    LIMIT 1
-) fb ON true
+`+priorityActiveFeedbackLateralSQL+`
 WHERE a.id=$1
-ORDER BY (es.priority_score IS NULL), es.priority_score DESC NULLS LAST,
+ORDER BY (`+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` IS NULL),
+         `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` DESC NULLS LAST,
+         CASE WHEN es.score_basis='risk_backed' THEN 0 ELSE 1 END ASC,
          es.scored_at DESC, es.score_id`, assetID)
 	if err != nil {
 		return nil, err
@@ -877,9 +948,9 @@ ORDER BY (es.priority_score IS NULL), es.priority_score DESC NULLS LAST,
 		if err := rows.Scan(&item.ScoreID, &item.AssetID, &item.Label, &item.AssetType,
 			&item.EntryKind, &item.EntryKey, &item.PriorityScore, &item.PriorityBand,
 			&item.Confidence, &item.ProfileCompleteness, &item.ProfileStatus,
-			&item.ScoreStatus, &item.Components, &item.Reasons, &item.MissingData,
+			&item.ScoreStatus, &item.ScoreBasis, &item.Components, &item.Reasons, &item.MissingData,
 			&item.ModelVersion, &item.ProfileModelVersion, &item.EvidenceUpdatedAt,
-			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective); err != nil {
+			&item.ScoredAt, &item.BusinessImpact, &feedbackRaw, &effective, &item.EffectiveBand); err != nil {
 			return nil, err
 		}
 		item.Feedback = decodeAssetPriorityFeedback(feedbackRaw)
@@ -916,13 +987,18 @@ SELECT ar.local_id, es.score_id, es.entry_kind, es.entry_key,
        es.priority_score, es.priority_band,
        CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
             THEN 'stale' ELSE es.score_status END,
+       COALESCE(es.score_basis,''),
+       `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
+       `+priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
        es.profile_completeness, es.scored_at, es.evidence_updated_at
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
+`+priorityActiveFeedbackLateralSQL+`
 WHERE ar.local_id = ANY($1::bigint[])
 ORDER BY ar.local_id,
-         (es.priority_score IS NULL),
-         es.priority_score DESC NULLS LAST,
+         (`+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` IS NULL),
+         `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+` DESC NULLS LAST,
+         CASE WHEN es.score_basis='risk_backed' THEN 0 ELSE 1 END ASC,
          (CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
                 THEN 'stale' ELSE es.score_status END = 'stale'),
          es.scored_at DESC, es.score_id DESC`, ids)
@@ -936,10 +1012,19 @@ ORDER BY ar.local_id,
 		var summary AssetPrioritySummary
 		var scoredAt sql.NullTime
 		var evidenceUpdatedAt sql.NullTime
+		var effective sql.NullFloat64
 		if err := rows.Scan(&assetID, &summary.ScoreID, &summary.EntryKind, &summary.EntryKey,
 			&summary.PriorityScore, &summary.PriorityBand, &summary.ScoreStatus,
+			&summary.ScoreBasis, &effective, &summary.EffectiveBand,
 			&summary.ProfileCompleteness, &scoredAt, &evidenceUpdatedAt); err != nil {
 			return err
+		}
+		if effective.Valid {
+			value := effective.Float64
+			summary.EffectiveScore = &value
+		}
+		if summary.EffectiveBand == "" {
+			summary.EffectiveBand = AssetPriorityBand(summary.EffectiveScore)
 		}
 		counts[assetID]++
 		asset := byID[assetID]
@@ -974,6 +1059,8 @@ func (s *AssetStore) GetAssetPriorityExplanation(taskID, scoreID int64) (*AssetP
 		return nil, fmt.Errorf("task and score are required")
 	}
 	var out AssetPriorityExplanation
+	var feedbackRaw json.RawMessage
+	var effective sql.NullFloat64
 	err := s.db.QueryRow(`WITH `+scopeTargetCTE+`
 SELECT es.score_id, a.id, es.entry_kind, es.entry_key, es.priority_score,
        es.priority_band, es.confidence, es.profile_completeness,
@@ -981,29 +1068,43 @@ SELECT es.score_id, a.id, es.entry_kind, es.entry_key, es.priority_score,
             THEN 'stale' ELSE es.profile_status END,
        CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days'
             THEN 'stale' ELSE es.score_status END,
+       COALESCE(es.score_basis,''),
        es.components_json, es.reasons_json,
        es.missing_data_json, es.model_version, es.profile_model_version,
        es.evidence_updated_at, es.scored_at,
        CASE WHEN bi.score_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
            'score_id',bi.score_id,'rating',bi.rating,'rationale',bi.rationale,
-           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END
+           'actor_name',bi.actor_name,'updated_at',bi.updated_at) END,
+       CASE WHEN fb.feedback_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
+           'feedback_id',fb.feedback_id,'score_id',fb.score_id,'verdict',fb.verdict,
+           'reason',fb.reason,'actor_name',fb.actor_name,'model_version',fb.model_version,
+           'created_at',fb.created_at,'expires_at',fb.expires_at) END,
+       `+priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`,
+       `+priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb")+`
 FROM asset_entry_scores es
 JOIN asset_refs ar ON ar.id=es.asset_ref_id AND ar.plane='external'
 JOIN assets a ON a.id=ar.local_id
 JOIN target ON target.id=a.id
 LEFT JOIN asset_entry_business_impact bi ON bi.score_id=es.score_id
+`+priorityActiveFeedbackLateralSQL+`
 WHERE es.score_id=$2`, taskID, scoreID).Scan(
 		&out.ScoreID, &out.AssetID, &out.EntryKind, &out.EntryKey,
 		&out.PriorityScore, &out.PriorityBand, &out.Confidence,
-		&out.ProfileCompleteness, &out.ProfileStatus, &out.ScoreStatus,
+		&out.ProfileCompleteness, &out.ProfileStatus, &out.ScoreStatus, &out.ScoreBasis,
 		&out.Components, &out.Reasons, &out.MissingData, &out.ModelVersion,
 		&out.ProfileModelVersion, &out.EvidenceUpdatedAt, &out.ScoredAt, &out.BusinessImpact,
+		&feedbackRaw, &effective, &out.EffectiveBand,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	out.Feedback = decodePriorityFeedbackRaw(feedbackRaw)
+	if effective.Valid {
+		value := effective.Float64
+		out.EffectiveScore = &value
 	}
 	return &out, nil
 }
@@ -1027,6 +1128,7 @@ func (s *AssetStore) RecordAssetPriorityDecision(taskID, scoreID int64, decision
 INSERT INTO asset_priority_decisions(task_id, score_id, decision, reason, action_id, snapshot_json)
 SELECT $1, es.score_id, $3, $4, NULLIF($5,''), jsonb_build_object(
   'priority_score',es.priority_score,'priority_band',es.priority_band,
+  'score_basis',COALESCE(es.score_basis,''),
   'score_status',es.score_status,'model_version',es.model_version,
   'scored_at',es.scored_at,'components',es.components_json,'reasons',es.reasons_json
 )
@@ -1335,7 +1437,14 @@ WITH target_assets AS (
 SELECT DISTINCT ta.asset_id, f.id,
        COALESCE(NULLIF(f.name, ''), NULLIF(f.vulnclass, ''), 'Finding'),
        lower(COALESCE(f.severity, '')), lower(COALESCE(f.status, '')),
-       lower(COALESCE(f.verification_status, 'unverified')), f.poe_level, f.created_at
+       lower(COALESCE(f.verification_status, 'unverified')), f.poe_level, f.created_at,
+       (pp.finding_id IS NOT NULL),
+       COALESCE((
+           SELECT jsonb_agg(s.url ORDER BY fb.position, s.captured_at DESC)
+             FROM finding_traffic_bindings fb
+             JOIN traffic_evidence_snapshots s ON s.id=fb.snapshot_id
+            WHERE fb.finding_id=f.id
+       ), '[]'::jsonb)
 FROM target_assets ta
 JOIN findings f ON (
      f.asset_ids @> jsonb_build_array(ta.asset_id)
@@ -1345,6 +1454,7 @@ JOIN findings f ON (
        WHERE ar.plane='external' AND ar.local_id=ta.asset_id AND far.finding_id=f.id
      )
 )
+LEFT JOIN finding_priority_proofs pp ON pp.finding_id=f.id
 WHERE lower(COALESCE(f.status, '')) NOT IN
       ('resolved','fixed','false_positive','ignored','duplicate','risk_accepted')
 ORDER BY ta.asset_id, f.id`, assetIDs)
@@ -1354,11 +1464,36 @@ ORDER BY ta.asset_id, f.id`, assetIDs)
 	defer rows.Close()
 	for rows.Next() {
 		var item AssetPriorityFinding
+		var endpointKeysRaw []byte
 		if err := rows.Scan(&item.AssetID, &item.FindingID, &item.Name, &item.Severity,
-			&item.Status, &item.VerificationStatus, &item.POELevel, &item.CreatedAt); err != nil {
+			&item.Status, &item.VerificationStatus, &item.POELevel, &item.CreatedAt,
+			&item.ProofVerified, &endpointKeysRaw); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal(endpointKeysRaw, &item.EndpointKeys)
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// RecordAssetPriorityFindingProof persists a server-side claim proof so a
+// later task-independent recompute keeps the same verified standing.
+func (s *AssetStore) RecordAssetPriorityFindingProof(findingID, taskID int64, method string) error {
+	if s == nil || s.db == nil || findingID <= 0 {
+		return nil
+	}
+	if len(method) > 200 {
+		method = method[:200]
+	}
+	if method == "" {
+		method = "server_proof"
+	}
+	_, err := s.db.Exec(`
+INSERT INTO finding_priority_proofs(finding_id, task_id, method, verified_at)
+VALUES ($1, NULLIF($2, 0), $3, now())
+ON CONFLICT (finding_id) DO UPDATE SET
+    task_id = COALESCE(EXCLUDED.task_id, finding_priority_proofs.task_id),
+    method = EXCLUDED.method,
+    verified_at = now()`, findingID, taskID, method)
+	return err
 }

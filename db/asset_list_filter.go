@@ -60,18 +60,22 @@ func firstAssetListFilter(filters []AssetListFilter) AssetListFilter {
 	return AssetListFilter{}
 }
 
-// assetPriorityLateralSQL selects the asset's best entry score with exactly
-// the ordering used by AssetStore.AttachAssetPriorities (db/asset_priority.go):
-// score first, NULL scores last, stale only demotes ties, newest scored_at and
-// highest score_id break the rest. The stale status is computed at query time
-// (evidence older than 30 days) rather than read from score_status.
-const assetPriorityLateralSQL = ` LEFT JOIN LATERAL (
+// assetPriorityLateralSQL selects the asset's best entry by effective score.
+// Feedback and the inspection-only cap are applied in SQL, so list sorting,
+// band filters, sidebar counts and company Top lists cannot drift apart.
+var assetPriorityLateralSQL = ` LEFT JOIN LATERAL (
     SELECT es.score_id, es.priority_score, es.priority_band, es.score_status,
-           es.evidence_updated_at, es.scored_at
+           COALESCE(es.score_basis,'') AS score_basis,
+           es.evidence_updated_at, es.scored_at,
+           ` + priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb") + ` AS effective_score,
+           ` + priorityEffectiveBandSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb") + ` AS effective_band
     FROM asset_entry_scores es
     JOIN asset_refs ar ON ar.id = es.asset_ref_id AND ar.plane = 'external'
+    ` + priorityActiveFeedbackLateralSQL + `
     WHERE ar.local_id = assets.id
-    ORDER BY (es.priority_score IS NULL) ASC, es.priority_score DESC NULLS LAST,
+    ORDER BY (` + priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb") + ` IS NULL) ASC,
+             ` + priorityEffectiveScoreSQL("es.priority_score", "COALESCE(es.score_basis,'')", "fb") + ` DESC NULLS LAST,
+             CASE WHEN es.score_basis='risk_backed' THEN 0 ELSE 1 END ASC,
              (CASE WHEN es.evidence_updated_at IS NULL OR es.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE es.score_status END = 'stale') ASC,
              es.scored_at DESC, es.score_id DESC
     LIMIT 1
@@ -92,7 +96,7 @@ func assetPriorityJoin(sort AssetSort, f AssetListFilter) string {
 func (f AssetListFilter) appendWhere(where string, args *[]any) string {
 	if f.PriorityBand != "" {
 		*args = append(*args, f.PriorityBand)
-		where += fmt.Sprintf(" AND pri.priority_band = $%d", len(*args))
+		where += fmt.Sprintf(" AND pri.effective_band = $%d", len(*args))
 	}
 	if f.Scored != nil {
 		if *f.Scored {

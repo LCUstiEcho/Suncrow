@@ -28,11 +28,11 @@ type AssetPriorityBandCounts struct {
 func (s *AssetStore) PriorityBandCounts(typ string, companyID int64, unassigned bool) (*AssetPriorityBandCounts, error) {
 	query := `SELECT count(*),
        count(pri.score_id),
-       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.priority_band = 'critical'),
-       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.priority_band = 'high'),
-       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.priority_band = 'normal'),
-       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.priority_band = 'low'),
-       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.priority_band = 'insufficient_data'),
+       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.effective_band = 'critical'),
+       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.effective_band = 'high'),
+       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.effective_band = 'normal'),
+       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.effective_band = 'low'),
+       count(*) FILTER (WHERE pri.score_id IS NOT NULL AND pri.effective_band = 'insufficient_data'),
        count(*) FILTER (WHERE pri.score_id IS NULL)
 FROM assets` + assetPriorityLateralSQL + `
 WHERE COALESCE(quality, 'ok') = 'ok'

@@ -2,12 +2,20 @@ package agent
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 )
+
+func priorityScoreValue(score *float64) string {
+	if score == nil {
+		return "nil"
+	}
+	return strconv.FormatFloat(*score, 'f', 3, 64)
+}
 
 func TestCPEIdentityParsesModernAndLegacyFormats(t *testing.T) {
 	vendor, product, version := cpeIdentity("cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*")
@@ -120,8 +128,9 @@ func TestScorePriorityEntryUsesConcreteRiskAndCurrentExposure(t *testing.T) {
 		CPEs: []string{"cpe:2.3:a:craft-cms:craft-cms:*:*:*:*:*:*:*"}, UpdatedAt: now,
 	}}
 	candidate := scorePriorityEntry(asset, "https://example.test", nil, nil, signals, observedAssetPriorityProducts(asset))
-	if candidate.PriorityScore != nil || candidate.PriorityBand != "insufficient_data" {
-		t.Fatalf("without exposure candidate score=%v band=%s", candidate.PriorityScore, candidate.PriorityBand)
+	if candidate.PriorityScore == nil || *candidate.PriorityScore < 60 ||
+		candidate.ScoreBasis != "risk_backed" || candidate.PriorityBand == "insufficient_data" {
+		t.Fatalf("risk-only candidate score=%s band=%s basis=%s, want numeric risk_backed score", priorityScoreValue(candidate.PriorityScore), candidate.PriorityBand, candidate.ScoreBasis)
 	}
 	if priorityComponentRating(candidate.ScoreComponents, "weakness") != 3 || len(candidate.EvidenceRiskSignals) != 1 {
 		t.Fatalf("risk component not populated: %+v", candidate.ScoreComponents["weakness"])
@@ -130,8 +139,13 @@ func TestScorePriorityEntryUsesConcreteRiskAndCurrentExposure(t *testing.T) {
 	applyPriorityObservedExposure(&candidate, priorityObservedExposure{
 		Rating: 3, Applicable: true, ObservedAt: now, Reason: "test exposure",
 	})
-	if candidate.PriorityScore == nil || math.Abs(*candidate.PriorityScore-60) > 0.001 || candidate.PriorityBand != "high" {
-		t.Fatalf("risk+exposure score=%v band=%s, want 60/high", candidate.PriorityScore, candidate.PriorityBand)
+	withExposure := 0.0
+	if candidate.PriorityScore != nil {
+		withExposure = *candidate.PriorityScore
+	}
+	if candidate.PriorityScore == nil || !priorityComponentApplicable(candidate.ScoreComponents, "exposure") ||
+		candidate.ScoreBasis != "risk_backed" {
+		t.Fatalf("risk+exposure score=%s band=%s basis=%s, exposure not applied", priorityScoreValue(candidate.PriorityScore), candidate.PriorityBand, candidate.ScoreBasis)
 	}
 
 	candidate.EntryKind = "asset"
@@ -139,8 +153,9 @@ func TestScorePriorityEntryUsesConcreteRiskAndCurrentExposure(t *testing.T) {
 	applyPriorityBusinessImpact(&candidate, map[string]db.AssetPriorityBusinessImpact{
 		"1|asset|self": {Rating: 4, Rationale: "core customer portal", UpdatedAt: now, ActorName: "tester"},
 	})
-	if candidate.PriorityScore == nil || math.Abs(*candidate.PriorityScore-64) > 0.001 {
-		t.Fatalf("risk+exposure+impact score=%v, want 64", candidate.PriorityScore)
+	if candidate.PriorityScore == nil || *candidate.PriorityScore <= withExposure ||
+		!priorityComponentApplicable(candidate.ScoreComponents, "impact") {
+		t.Fatalf("risk+exposure+impact score=%s, want a higher score than without impact (%.3f)", priorityScoreValue(candidate.PriorityScore), withExposure)
 	}
 	setAssetPrioritySelectionReason(&candidate, priorityObservedExposure{Rating: 3, Applicable: true, ObservedAt: now})
 	if !strings.Contains(candidate.SelectionReason, "Operator-rated business impact is 4/5.") {
@@ -155,8 +170,9 @@ func TestScorePriorityEntryWithoutWeaknessStaysInsufficient(t *testing.T) {
 	applyPriorityObservedExposure(&candidate, priorityObservedExposure{
 		Rating: 3, Applicable: true, ObservedAt: now, Reason: "test exposure",
 	})
-	if candidate.PriorityScore != nil || candidate.PriorityBand != "insufficient_data" {
-		t.Fatalf("exposure-only candidate score=%v band=%s, want nil/insufficient_data", candidate.PriorityScore, candidate.PriorityBand)
+	if candidate.PriorityScore == nil || math.Abs(*candidate.PriorityScore-59) > 0.001 ||
+		candidate.ScoreBasis != "inspection_only" || candidate.PriorityBand != "normal" {
+		t.Fatalf("exposure-only candidate score=%s band=%s basis=%s, want capped 59/normal/inspection_only", priorityScoreValue(candidate.PriorityScore), candidate.PriorityBand, candidate.ScoreBasis)
 	}
 }
 
@@ -198,8 +214,8 @@ func TestScorePriorityServiceEntryWithoutCPE(t *testing.T) {
 		CPEs: []string{"cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*"}, UpdatedAt: now,
 	}
 	candidate := scorePriorityServiceEntry(asset, service, nil, []db.AssetPriorityRiskSignal{signal})
-	if candidate.PriorityScore == nil || *candidate.PriorityScore < 70 || candidate.PriorityBand != "high" {
-		t.Fatalf("service without CPE score=%v band=%s", candidate.PriorityScore, candidate.PriorityBand)
+	if candidate.PriorityScore == nil || *candidate.PriorityScore < 60 || candidate.PriorityBand != "high" {
+		t.Fatalf("service without CPE score=%s band=%s", priorityScoreValue(candidate.PriorityScore), candidate.PriorityBand)
 	}
 	if len(candidate.EvidenceRiskSignals) != 1 || candidate.EvidenceRiskSignals[0]["version_match"] != true {
 		t.Fatalf("service risk evidence=%+v", candidate.EvidenceRiskSignals)
@@ -208,8 +224,9 @@ func TestScorePriorityServiceEntryWithoutCPE(t *testing.T) {
 	service.Product = "server"
 	service.Version = ""
 	generic := scorePriorityServiceEntry(asset, service, nil, []db.AssetPriorityRiskSignal{signal})
-	if generic.PriorityScore != nil || generic.PriorityBand != "insufficient_data" || len(generic.EvidenceRiskSignals) != 0 {
-		t.Fatalf("generic service product produced score=%v band=%s evidence=%+v", generic.PriorityScore, generic.PriorityBand, generic.EvidenceRiskSignals)
+	if generic.PriorityScore == nil || math.Abs(*generic.PriorityScore-float64(assetPriorityInspectionOnlyCap)) > 0.001 ||
+		generic.ScoreBasis != "inspection_only" || len(generic.EvidenceRiskSignals) != 0 {
+		t.Fatalf("generic service product produced score=%s band=%s basis=%s evidence=%+v", priorityScoreValue(generic.PriorityScore), generic.PriorityBand, generic.ScoreBasis, generic.EvidenceRiskSignals)
 	}
 }
 
@@ -240,5 +257,181 @@ func TestAssetPriorityExposureUsesCurrentStructuredEvidence(t *testing.T) {
 	)
 	if !withService.Applicable || withService.Rating != 3 {
 		t.Fatalf("HTTP+service exposure=%+v, want rating 3", withService)
+	}
+}
+
+func TestPriorityV3BranchesAndInspectionOnlyCap(t *testing.T) {
+	now := time.Now().UTC()
+	status := 200
+	asset := &db.Asset{
+		ID: 101, Type: "service", ServiceType: "http", URL: "https://portal.example.test",
+		Domain: "portal.example.test", PageTitle: "Admin Portal",
+		Technologies: []string{"nginx"}, ServiceProduct: "nginx", ServiceVersion: "1.24.0",
+		WebServer: "nginx/1.24.0", TLS: []byte(`{"issuer":"test"}`),
+	}
+	observation := db.AssetHTTPDetail{
+		AssetID: asset.ID, URL: asset.URL, FinalURL: asset.URL, StatusCode: &status,
+		Server: "nginx/1.24.0", TLS: map[string]any{"issuer": "test"}, ObservedAt: now,
+	}
+
+	inspectionOnly := scorePriorityHTTPEntry(asset, observation, nil, nil, nil)
+	if inspectionOnly.PriorityScore == nil || inspectionOnly.ScoreBasis != "inspection_only" {
+		t.Fatalf("inspection-only score=%s basis=%s", priorityScoreValue(inspectionOnly.PriorityScore), inspectionOnly.ScoreBasis)
+	}
+	if *inspectionOnly.PriorityScore > float64(assetPriorityInspectionOnlyCap) || inspectionOnly.PriorityBand == "high" || inspectionOnly.PriorityBand == "critical" {
+		t.Fatalf("inspection-only escaped cap: score=%s band=%s", priorityScoreValue(inspectionOnly.PriorityScore), inspectionOnly.PriorityBand)
+	}
+
+	proven := db.AssetPriorityFinding{
+		AssetID: asset.ID, FindingID: 1, Name: "SQL injection", Severity: "critical",
+		Status: "confirmed", VerificationStatus: "verified", POELevel: 4, ProofVerified: true,
+	}
+	risky := scorePriorityHTTPEntry(asset, observation, nil, []db.AssetPriorityFinding{proven}, nil)
+	if risky.PriorityScore == nil || risky.ScoreBasis != "risk_backed" || risky.PriorityBand != "high" {
+		t.Fatalf("risk-backed score=%s band=%s basis=%s, want high risk_backed", priorityScoreValue(risky.PriorityScore), risky.PriorityBand, risky.ScoreBasis)
+	}
+	if *risky.PriorityScore <= float64(assetPriorityInspectionOnlyCap) {
+		t.Fatalf("risk-backed score %s should be able to exceed the inspection-only cap", priorityScoreValue(risky.PriorityScore))
+	}
+}
+
+func TestPriorityEntryWithoutLocatorStaysInsufficientData(t *testing.T) {
+	candidate := scorePriorityEntry(&db.Asset{ID: 102}, "", nil, nil, nil, nil)
+	if candidate.PriorityScore != nil || candidate.ScoreBasis != "unobserved" || candidate.PriorityBand != "insufficient_data" {
+		t.Fatalf("unlocated entry score=%s basis=%s band=%s", priorityScoreValue(candidate.PriorityScore), candidate.ScoreBasis, candidate.PriorityBand)
+	}
+}
+
+func TestPriorityHTTPProfileReachesFullCompletenessWithFieldSources(t *testing.T) {
+	now := time.Now().UTC()
+	status := 200
+	asset := &db.Asset{
+		ID: 103, Type: "service", ServiceType: "http", URL: "https://profile.example.test",
+		Domain: "profile.example.test", PageTitle: "Profile App",
+		Technologies: []string{"React:18.2"}, ServiceProduct: "nginx", ServiceVersion: "1.24.0",
+	}
+	observation := db.AssetHTTPDetail{
+		AssetID: asset.ID, URL: asset.URL, FinalURL: asset.URL, StatusCode: &status,
+		Server: "nginx/1.24.0", TLS: map[string]any{"fingerprint": "sha256:test"}, ObservedAt: now,
+	}
+	candidate := scorePriorityHTTPEntry(asset, observation, nil, nil, nil)
+	if candidate.ProfileCompleteness != 100 || candidate.ProfileStatus != "current" {
+		t.Fatalf("HTTP profile completeness=%d status=%s missing=%v", candidate.ProfileCompleteness, candidate.ProfileStatus, candidate.MissingProfile)
+	}
+	fields, ok := candidate.ScoreComponents["profile_fields"].(map[string]any)
+	if !ok || len(fields) < 8 {
+		t.Fatalf("profile_fields evidence=%#v", candidate.ScoreComponents["profile_fields"])
+	}
+	statusField, _ := fields["http_status"].(map[string]any)
+	if statusField["source"] != "asset_http_details" || statusField["status"] != "current" {
+		t.Fatalf("http_status field evidence=%#v", statusField)
+	}
+}
+
+func TestPriorityFindingsAttachOnlyToMatchingEndpoint(t *testing.T) {
+	now := time.Now().UTC()
+	status := 200
+	asset := &db.Asset{ID: 104, Type: "service", ServiceType: "http", URL: "https://app.example.test", Domain: "app.example.test"}
+	observation := db.AssetHTTPDetail{
+		AssetID: asset.ID, URL: asset.URL, FinalURL: asset.URL, StatusCode: &status, ObservedAt: now,
+	}
+	direct := db.AssetPriorityFinding{AssetID: asset.ID, FindingID: 1, Severity: "high", Status: "confirmed", ProofVerified: true, EndpointKeys: []string{"https://app.example.test/"}}
+	wrongEndpoint := db.AssetPriorityFinding{AssetID: asset.ID, FindingID: 2, Severity: "critical", Status: "confirmed", EndpointKeys: []string{"https://admin.example.test/"}}
+	assetWide := db.AssetPriorityFinding{AssetID: asset.ID, FindingID: 3, Severity: "medium", Status: "confirmed"}
+	matched := priorityFindingsForHTTP(asset, observation, []db.AssetPriorityFinding{direct, wrongEndpoint, assetWide})
+	if len(matched) != 2 {
+		t.Fatalf("HTTP matches=%+v, want direct and asset-wide findings only", matched)
+	}
+	for _, finding := range matched {
+		switch finding.FindingID {
+		case 1:
+			if finding.InheritedFromAsset {
+				t.Fatalf("exact endpoint finding marked inherited: %+v", finding)
+			}
+		case 3:
+			if !finding.InheritedFromAsset {
+				t.Fatalf("asset-wide finding was not marked inherited: %+v", finding)
+			}
+		default:
+			t.Fatalf("non-matching endpoint finding leaked: %+v", finding)
+		}
+	}
+
+	otherAsset := &db.Asset{ID: 105, Type: "domain", Domain: "other.example.test"}
+	otherObservation := db.AssetHTTPDetail{AssetID: otherAsset.ID, URL: "https://other.example.test", StatusCode: &status, ObservedAt: now}
+	if got := priorityFindingsForHTTP(otherAsset, otherObservation, []db.AssetPriorityFinding{wrongEndpoint}); len(got) != 0 {
+		t.Fatalf("endpoint-bound finding leaked to another asset: %+v", got)
+	}
+}
+
+func TestPriorityInspectionValueAppliesCooldownAndBlockedState(t *testing.T) {
+	now := time.Now().UTC()
+	asset := &db.Asset{ID: 106, Type: "domain", Domain: "cooldown.example.test"}
+	candidate := scorePriorityEntry(asset, asset.Domain, nil, nil, nil, nil)
+	if candidate.EntryKind != "asset" {
+		candidate.EntryKind = "asset"
+	}
+	action := db.AssetEntryAction{AssetID: asset.ID, ActionType: "review_profile_gaps", Result: "success_no_new_info", ExecutedAt: now.Add(-time.Hour)}
+	applyPriorityInspectionValue(&candidate, false, false, map[string]db.AssetEntryAction{"review_profile_gaps": action})
+	if candidate.cooldownUntil == nil || !strings.Contains(candidate.cooldownNote, "cooldown until") {
+		t.Fatalf("cooldown not applied: until=%v note=%q", candidate.cooldownUntil, candidate.cooldownNote)
+	}
+	breakdown, _ := candidate.ScoreComponents["inspection_value"].(map[string]any)["breakdown"].([]map[string]any)
+	found := false
+	for _, item := range breakdown {
+		if item["factor"] == "no_information_cooldown" && item["points"] == -2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cooldown breakdown missing: %#v", breakdown)
+	}
+
+	blocked := candidate
+	blocked.BlockReason = ""
+	blocked.cooldownUntil = nil
+	blockedAction := db.AssetEntryAction{AssetID: asset.ID, ActionType: "review_profile_gaps", Result: "blocked", ExecutedAt: now.Add(-time.Minute), ErrorText: "policy denied"}
+	applyPriorityInspectionValue(&blocked, false, false, map[string]db.AssetEntryAction{"review_profile_gaps": blockedAction})
+	if blocked.BlockReason != "policy denied" {
+		t.Fatalf("blocked reason=%q", blocked.BlockReason)
+	}
+}
+
+func TestPriorityDiversityPromotesAtMostTwoEntriesPerAsset(t *testing.T) {
+	input := []priorityEntryCandidate{
+		{AssetID: 1, Label: "a1"}, {AssetID: 1, Label: "a2"}, {AssetID: 1, Label: "a3"},
+		{AssetID: 2, Label: "b1"}, {AssetID: 2, Label: "b2"},
+	}
+	got := applyPriorityDiversity(input)
+	want := []string{"a1", "a2", "b1", "b2", "a3"}
+	if len(got) != len(want) {
+		t.Fatalf("diversity length=%d want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Label != want[i] {
+			t.Fatalf("diversity order=%v want %v", []string{got[0].Label, got[1].Label, got[2].Label, got[3].Label, got[4].Label}, want)
+		}
+	}
+}
+
+func TestPriorityActionsForEntryPreferExactEntryAndIgnoreOtherPorts(t *testing.T) {
+	now := time.Now().UTC()
+	actions := []db.AssetEntryAction{
+		{AssetID: 1, EntryKind: "network_service", EntryKey: "10.0.0.1:443/tcp", ActionType: "refresh_service_fingerprint", Result: "success_no_new_info", ExecutedAt: now},
+		{AssetID: 1, EntryKind: "network_service", EntryKey: "10.0.0.1:8443/tcp", ActionType: "refresh_service_fingerprint", Result: "blocked", ExecutedAt: now.Add(time.Minute)},
+		{AssetID: 1, EntryKind: "", EntryKey: "", ActionType: "refresh_service_fingerprint", Result: "failed", ExecutedAt: now.Add(2 * time.Minute)},
+	}
+	got := priorityActionsForEntry(actions, "network_service", "10.0.0.1:443/tcp")
+	action := got["refresh_service_fingerprint"]
+	if action.Result != "success_no_new_info" || action.EntryKey != "10.0.0.1:443/tcp" {
+		t.Fatalf("selected action=%+v, want exact entry success_no_new_info", action)
+	}
+	other := priorityActionsForEntry(actions, "network_service", "10.0.0.1:8443/tcp")
+	if other["refresh_service_fingerprint"].Result != "blocked" {
+		t.Fatalf("other port action=%+v, want blocked", other["refresh_service_fingerprint"])
+	}
+	fallback := priorityActionsForEntry(actions, "asset", "self")
+	if fallback["refresh_service_fingerprint"].Result != "failed" {
+		t.Fatalf("asset-wide fallback=%+v, want failed", fallback["refresh_service_fingerprint"])
 	}
 }

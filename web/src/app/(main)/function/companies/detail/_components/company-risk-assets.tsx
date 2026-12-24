@@ -18,6 +18,7 @@ import { AssetPlaneSwitch } from "../../../assets/_components/asset-plane-switch
 import {
   priorityBandClass,
   priorityBandLabel,
+  priorityScoreBasisLabel,
   priorityStatusNote,
 } from "../../../assets/_components/asset-priority-detail";
 
@@ -65,6 +66,8 @@ function ExternalTopList({
     <ul className="divide-y divide-border/60">
       {items.map((item) => {
         const status = priorityStatusNote(item.score_status);
+        const score = item.effective_score ?? item.priority_score;
+        const band = item.effective_band ?? item.priority_band;
         return (
           <li key={item.asset_id}>
             <Link
@@ -74,15 +77,21 @@ function ExternalTopList({
               <span
                 className={cn(
                   "inline-flex h-6 min-w-9 shrink-0 items-center justify-center rounded-md border px-1.5 font-semibold text-xs tabular-nums",
-                  priorityBandClass(item.priority_band),
+                  priorityBandClass(band),
                 )}
               >
-                {item.priority_score == null ? "—" : Math.round(item.priority_score)}
+                {score == null ? "—" : Math.round(score)}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{item.name || "—"}</span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span>{priorityBandLabel(item.priority_band)}</span>
+                  <span>{priorityBandLabel(band)}</span>
+                  {item.score_basis === "inspection_only" && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{priorityScoreBasisLabel(item.score_basis)}</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>{entryKindLabel(item.entry_kind)}</span>
                   {status && (
