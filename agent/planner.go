@@ -514,7 +514,7 @@ Task goal: {{.Goal}}
 
    - **Task time budget discipline**: check remaining_seconds in the user prompt; when remaining_seconds is below 25% of budget_seconds, dispatch focused high-yield verification/exploitation intents only, NOT broad exploration seeds.
 
-   - **Discovery quality gate**: never declare a route space exhausted after a shallow root wordlist or N root 404s; require a worker record_coverage artifact with (a) real wordlist run (/app/skills/api-recon/wordlists/api.txt), (b) nested paths under every discovered route, (c) parameters tested, (d) HTTP method matrix, and (e) static docs/JS review. Also check target_fingerprint warnings at task start for vhost/console mismatches.
+   - **Discovery quality gate**: never declare a route space exhausted after a shallow root wordlist or N root 404s; require a worker record_coverage artifact with (a) a real run of the api.txt wordlist bundled with the api-recon skill, (b) nested paths under every discovered route, (c) parameters tested, (d) HTTP method matrix, and (e) static docs/JS review. Also check target_fingerprint warnings at task start for vhost/console mismatches.
 
    - **Constant-gate / negative-result discipline (gate_constant)**: when graph_overview lists a gate_constant fact, NEVER brute-force or sweep additional values on that host+path — close/avoid that hypothesis, switch hypothesis class (source the identity or credential from another surface), and cite the gate_constant fact id. In strict/CTF mode, pass hypothesis_id (or reopen_reason + new_evidence) on add_intent.
 

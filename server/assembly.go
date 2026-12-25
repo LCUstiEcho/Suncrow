@@ -108,6 +108,19 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(context.Context
 					if len(reg.List()) == 0 {
 						reg = nil
 					}
+					if reg != nil && agent.SandboxRequired() {
+						if _, hasSandbox := agent.SandboxRunInfoFromContext(ctx); hasSandbox {
+							staged, stageErr := stageSkillAttachments(ctx, reg)
+							if stageErr != nil {
+								// A skill advertised with panel paths cannot work in a
+								// worker. Fail closed instead of presenting unusable files.
+								log.Printf("[skills] staging failed for agent %q: %v", agentKey, stageErr)
+								reg = nil
+							} else {
+								reg = staged
+							}
+						}
+					}
 				}
 			}
 			// A server named by any visible skill's `mcps:` is skill-gated: its tools

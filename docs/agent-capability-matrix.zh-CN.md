@@ -43,6 +43,10 @@
 > 同轮还落地 §5.3 / §7-8：`goals` 改走 `AugmentTools/ToolResolve` + 代码 allowlist（DB 禁用/解绑/描述与
 > schema 覆盖生效，Skill/MCP/host 增强与 Tool RAG 跳过），`add_task_scope` 进 catalog 默认集并有旧库
 > 一次性补绑 `seedGoalsAddTaskScopeBinding`，`set_goals` 不可用时在调用模型前 fail-fast。
+> 同轮继续落地 §5.19 / §7-13：required 任务在每轮装配 Skill 时把已授权 Skill 的 `SKILL.md`、`scripts/`、
+> `references/`、`wordlists/` 快照到该轮工作目录的 `.skills/<name>/`（远端任务经 TaskFS 写入），文件只读，
+> 拒绝符号链接与超限附件；Skill 的 `Base directory` 改为与 Bash/文件工具共用的相对路径 `.skills/<name>`，
+> 转换失败时 fail-closed 不暴露不可用 Skill。worker/planner prompt 的 `/app/skills/...` 硬编码已移除。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -374,12 +378,12 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `goals` | 权限面最窄且符合职责，已接入统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；已走 `AugmentTools/ToolResolve` + 代码 allowlist，tools 表的禁用/解绑/schema 覆盖对 goals 生效，`add_task_scope` 已入 catalog 默认集（§5.3 已修复） |
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
-| `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
+| `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 可见面已收紧（§5.20）；traffic 归属（§5.8）；Skill 附件已按运行目录快照（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 平台管理员/全局编排，默认集不含破坏性工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 已移出默认绑定，仅管理员显式绑定后可用，且每次执行强制 dry-run 一次性 token + operator 审批 + 审计（§5.17 已修复）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
 | `pentest` | 已收敛为 chat-only 渗透助手（方案 B） | 任务型默认绑定已移除（§5.2）、prompt 改为 chat 专用并只引用真实可得的工具、`api-recon` 移出默认可见性（§5.11 已修复）；required 下无 Bash/WebFetch（§5.9）；`run_seconds=0` 为交互式对话本意（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
-| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败或越界；工具作用域元数据/告警仍待办，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
+| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败或越界；工具作用域元数据/告警仍待办，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 有沙箱运行上下文时已快照到运行目录（§5.19） |
 | triage 任务模式 | 最小 allowlist 设计正确，FC5 范围已统一 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 共用同一“本任务 + 直接来源任务”范围谓词（§5.25 已修复） |
 
 **目标默认分配（建议）。** 不改变“默认保守、按需显式授权”的总原则，只收敛与运行上下文/职责不匹配的默认项。
@@ -928,7 +932,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     边界，创建结果必须明确返回“created, not assigned”，文档和 Agent prompt 也不应暗示创建即安装完成；
     若希望 Auto 完成闭环，应提供受持久化审批保护的显式绑定工具，并校验 Agent/工具存在且遵循 §5.4 的
     最小授权。两种方案都要补“未授权不发生隐式绑定”的测试。
-19. **Skill 的附属文件（脚本、references、wordlist）没有进入沙箱执行面。**
+19. **【已修复】Skill 的附属文件（脚本、references、wordlist）没有进入沙箱执行面。**
     `Skill` meta-tool 只把 SKILL.md 正文注入上下文，并把面板进程上的技能目录作为 `Base directory` 告诉
     模型（Norma `skill/skill.go` 的 `Tool()` 与 `llm/SkillInvocationMessage`）；正文里的
     `scripts/...`、`references/...`、`wordlists/...` 都是相对这个目录写的。该目录在面板容器里
@@ -952,6 +956,15 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     沙箱内真实路径；或者提供一个受权限约束的 `skill_file` 读取工具。验收需覆盖 required 模式下
     worker、retester 调用带脚本的 Skill 能真实读取并执行脚本，且不能借此读取其它 Skill 以外的主机文件；
     同时修正 prompt 中不存在的 `/app/skills/...` 绝对路径。
+    已落地：`server/assembly.go` 在运行时装配已授权 Skill 后调用 `stageSkillAttachments`
+    （`server/skill_stage.go`），按 `RunInfo.TaskID`/`IntentID` 定位本轮 `main`/`i<intent>` 工作目录，把
+    `SKILL.md` 与 `scripts/`、`references/`、`wordlists/` 快照到 `.skills/<name>/`；本地任务写任务目录，
+    远端任务经 `SandboxRunInfo.Files`/TaskFS 写入。快照文件为只读、拒绝符号链接和非普通文件，并有文件数/
+    单文件/总大小上限；每次运行重建快照，避免面板技能目录被任务改写。Skill 的 `Dir` 与 `${SKILL_DIR}`
+    统一改成相对运行目录的 `.skills/<name>`，Bash 与受限文件工具使用同一相对路径；有沙箱上下文但快照失败
+    时该 Agent 本轮不暴露 Skill（fail-closed）。`agent/worker.go`、`agent/planner.go` 的
+    `/app/skills/...` 绝对路径已改为引用所调用 Skill 的 `wordlists/api.txt`。
+    测试：`server/skill_stage_test.go` 覆盖 worker 运行目录、retester 目录、远端 TaskFS 写入与符号链接逃逸拒绝。
 20. **`mcp_status` 把全局 MCP 配置与原始连接错误暴露给低信任执行 Agent。**
     `toolMCPStatus` 直接遍历 `ListMCP()` 返回的**全部** server，输出名称、transport、enabled、
     `len(m.Tools)`、上次尝试时间与 `LastConnectErr` 原文（`server/platform_tools.go:271`–`:298`），
@@ -1453,9 +1466,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 12. **【已落地】P1：修正配置工具的局部更新语义。** `update_custom_tool` 与 `update_mcp` 现在只改调用方
     实际传入的字段，未提供字段保留旧值（MCP 的 command/args/env/url、凭据、timeout 不再被重置），
     未知 MCP id 报错；`server/platform_partial_update_test.go` 覆盖（§5.14）。
-13. **P1：让 Skill 附属文件在沙箱内可用。** 在 required 模式下把被加载 Skill 的 `scripts/`、`references/`、
-    `wordlists/` 以只读方式暴露到 worker/retester 的运行目录（或提供受约束的读取工具），并把 `Base directory`
-    改写为沙箱内路径；同时修正 prompt 中的 `/app/skills/...` 路径（§5.19）。
+13. **【已落地】P1：让 Skill 附属文件在沙箱内可用。** required 任务装配 Skill 时把 `SKILL.md`、
+    `scripts/`、`references/`、`wordlists/` 快照到本轮工作目录 `.skills/<name>/`（本地落盘、远端经 TaskFS），
+    文件只读并拒绝符号链接/超限附件；`Base directory` 与 `${SKILL_DIR}` 改为 Bash/文件工具共用的相对路径，
+    prompt 的 `/app/skills/...` 硬编码已移除；`server/skill_stage_test.go` 覆盖本地、retester、远端与逃逸拒绝（§5.19）。
 14. **P2：闭合 Skill/MCP 的创建与授权链路。** 要么明确“创建后仍需人工授权”并在工具结果/prompt 中提示，
     要么提供受持久化审批保护的显式绑定工具；不能让 Auto 创建成功后误以为 Agent 已可用（§5.18）。
 15. **【已落地·最小改动】P2：把工作流专用 Agent 从聊天选择器移除。** 聊天页选择器排除 `reporter`/
@@ -1522,7 +1536,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 §3.4 的目标默认分配表是本节的收敛目标，§3.5 列出了“该补的工具”与“刻意保留 operator-only 的能力”；
 实施时先做 §5.9/§5.11/§5.13/§5.19/§5.25/§5.8 这些“默认绑了也跑不了/越权”的问题，再改默认绑定，
 最后按 §3.5 补 `resume_task`、`delete_task_credential` 与 Skill/MCP/tool 绑定闭环；
-§5.9、§5.17、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.1、§5.12 与 §7 第 2、19 项
+§5.9、§5.17、§5.19、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.1、§5.12 与 §7 第 2、19 项
 已落地（reporter 基础工具裁剪 + 工具页“代码固定能力”区块 + 输出语言规则统一）；§5.31 的分项统计仍待补。
 
 ## 8. 验收与回归标准
@@ -1653,6 +1667,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   能看到并在运行目录内只读访问该 Skill 的附属文件，`scripts/...` 示例命令可实际执行；不能访问其它 Skill
   以外的面板文件。`Skill` 消息中的 Base directory 必须是沙箱内路径；`/app/skills/...` 之类的面板路径不能
   出现在 worker 的 prompt 中。sandbox=off 的本地模式不回归。
+  （§5.19 已落地：每轮快照到 `.skills/<name>/`，只读文件、相对 Base directory，本地/远端 TaskFS 均覆盖。）
 - **配置工具局部更新：** `update_custom_tool` 只为实际提供的可选字段赋值，不得清空 description、schema、
   agents、deferred 或意外改写 enabled；`update_mcp` 不得清空未提供的 command/args/env/url、已存凭据
   引用、timeout、enabled 或 insecure，不存在的 id 必须报错。显式 `agents:[]` / `args:[]` / `env:{}` /
