@@ -4003,13 +4003,13 @@ export interface InterceptPending {
   reason: string; // the rule's message or the model's verdict reason (model verdicts carry a [model] prefix)
   decided_at?: string;
   created_at: string;
-  // Deterministic risk score, computed by the server when a pending row is read.
+  // Effective risk: the higher of the deterministic call risk and matched rule risk.
   risk?: InterceptRisk;
 }
 
 export interface InterceptRisk {
   score: number; // 0..100
-  level: "low" | "medium" | "high";
+  level: InterceptRiskLevel;
   reasons: string[];
 }
 

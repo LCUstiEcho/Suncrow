@@ -110,3 +110,59 @@ func TestRiskLevelThresholds(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRuleRisk(t *testing.T) {
+	call := RiskReport{Score: 10, Level: "low", Reasons: []string{"plain command"}}
+	cases := []struct {
+		name       string
+		call       RiskReport
+		ruleLevel  string
+		ruleName   string
+		wantScore  int
+		wantLevel  string
+		wantReason string
+	}{
+		{
+			name: "critical rule raises low call",
+			call: call, ruleLevel: "critical", ruleName: "Rule A",
+			wantScore: 100, wantLevel: "critical", wantReason: "matched rule risk: critical (Rule A)",
+		},
+		{
+			name: "high rule raises low call",
+			call: call, ruleLevel: "high", ruleName: "Rule B",
+			wantScore: 70, wantLevel: "high", wantReason: "matched rule risk: high (Rule B)",
+		},
+		{
+			name: "medium rule raises low call",
+			call: call, ruleLevel: "medium",
+			wantScore: 30, wantLevel: "medium", wantReason: "matched rule risk: medium",
+		},
+		{
+			name:      "lower rule never downgrades call",
+			call:      RiskReport{Score: 70, Level: "high", Reasons: []string{"destructive command"}},
+			ruleLevel: "low", ruleName: "Rule C",
+			wantScore: 70, wantLevel: "high",
+		},
+		{
+			name: "unknown rule level is ignored",
+			call: call, ruleLevel: "urgent", ruleName: "Rule D",
+			wantScore: 10, wantLevel: "low",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ApplyRuleRisk(tc.call, tc.ruleLevel, tc.ruleName)
+			if got.Score != tc.wantScore || got.Level != tc.wantLevel {
+				t.Fatalf("got score=%d level=%s, want score=%d level=%s", got.Score, got.Level, tc.wantScore, tc.wantLevel)
+			}
+			if tc.wantReason != "" {
+				if len(got.Reasons) == 0 || got.Reasons[len(got.Reasons)-1] != tc.wantReason {
+					t.Fatalf("reasons = %q, want last reason %q", got.Reasons, tc.wantReason)
+				}
+			}
+			if got.Reasons == nil {
+				t.Fatal("reasons must be an empty list, not nil")
+			}
+		})
+	}
+}

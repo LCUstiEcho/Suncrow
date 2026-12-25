@@ -25,6 +25,8 @@ type ChatBridgePush struct {
 	Reason         string
 	DecisionSource string
 	TargetKey      string // host:port for a target request, "" otherwise
+	RuleName       string
+	RuleRiskLevel  string
 	CreatedAt      time.Time
 }
 
@@ -43,9 +45,11 @@ func (d *DB) ChatBridgeApprovalsToPush(ctx context.Context, kind string, allowed
 	}
 	rows, err := d.QueryContext(ctx, `
 SELECT c.chat_id, c.chat_type, p.id, p.task_id, p.agent_name, p.tool_name, p.tool_input, p.reason,
-       COALESCE(p.decision_source,''), COALESCE(p.target_key,''), p.created_at
+       COALESCE(p.decision_source,''), COALESCE(p.target_key,''),
+       COALESCE(ir.name,''), COALESCE(ir.risk_level,''), p.created_at
 FROM intercept_pending p
 JOIN chat_bridge_chats c ON c.kind=$1 AND p.task_id = c.task_id::text
+LEFT JOIN intercept_rules ir ON ir.id = p.rule_id
 WHERE p.status='pending'
   AND c.chat_id IN (SELECT jsonb_array_elements_text($3::jsonb))
   AND (c.chat_type='private' OR $4)
@@ -60,7 +64,7 @@ LIMIT $2`, kind, limit, string(chats), groups)
 	for rows.Next() {
 		var p ChatBridgePush
 		var input []byte
-		if err := rows.Scan(&p.ChatID, &p.ChatType, &p.PendingID, &p.TaskID, &p.AgentName, &p.ToolName, &input, &p.Reason, &p.DecisionSource, &p.TargetKey, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ChatID, &p.ChatType, &p.PendingID, &p.TaskID, &p.AgentName, &p.ToolName, &input, &p.Reason, &p.DecisionSource, &p.TargetKey, &p.RuleName, &p.RuleRiskLevel, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		p.ToolInput = json.RawMessage(input)

@@ -709,8 +709,12 @@ type interceptPendingDTO struct {
 	Risk intercept.RiskReport `json:"risk"`
 }
 
-func pendingDTO(p db.InterceptPending) interceptPendingDTO {
-	return interceptPendingDTO{InterceptPending: p, Risk: intercept.ScoreRisk(p.ToolName, p.ToolInput)}
+func pendingDTO(p db.InterceptPending, rule *db.InterceptRule) interceptPendingDTO {
+	risk := intercept.ScoreRisk(p.ToolName, p.ToolInput)
+	if rule != nil {
+		risk = intercept.ApplyRuleRisk(risk, rule.RiskLevel, rule.Name)
+	}
+	return interceptPendingDTO{InterceptPending: p, Risk: risk}
 }
 
 func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
@@ -723,9 +727,24 @@ func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	rules, err := pg.ListInterceptRules()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	ruleByID := make(map[int64]db.InterceptRule, len(rules))
+	for _, rule := range rules {
+		ruleByID[rule.ID] = rule
+	}
 	out := make([]interceptPendingDTO, 0, len(pending))
 	for _, p := range pending {
-		out = append(out, pendingDTO(p))
+		var rule *db.InterceptRule
+		if p.RuleID != nil {
+			if matched, ok := ruleByID[*p.RuleID]; ok {
+				rule = &matched
+			}
+		}
+		out = append(out, pendingDTO(p, rule))
 	}
 	writeJSON(w, 200, map[string]any{"pending": out})
 }
@@ -749,7 +768,15 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	writeJSON(w, 200, pendingDTO(*p))
+	var rule *db.InterceptRule
+	if p.RuleID != nil {
+		rule, err = pg.GetInterceptRule(*p.RuleID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	writeJSON(w, 200, pendingDTO(*p, rule))
 }
 
 func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) {

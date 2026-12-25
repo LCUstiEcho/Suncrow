@@ -226,6 +226,7 @@ func (s *Server) approvalMessage(p db.ChatBridgePush, share bool) string {
 		fmt.Fprintf(&b, "\nTarget: %s", oneLine(p.TargetKey))
 	}
 	risk := intercept.ScoreRisk(p.ToolName, p.ToolInput)
+	risk = intercept.ApplyRuleRisk(risk, p.RuleRiskLevel, p.RuleName)
 	fmt.Fprintf(&b, "\nRisk: %s (%d)", risk.Level, risk.Score)
 	if share {
 		secrets := s.bridgeTaskSecrets(p.TaskID)

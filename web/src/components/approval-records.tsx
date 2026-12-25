@@ -172,13 +172,18 @@ function DecidedByBadge({ row }: { row: InterceptApprovalRow }) {
   return <Badge variant="outline">{decidedByLabels[row.decided_by] ?? row.decided_by}</Badge>;
 }
 
-const riskLabels: Record<InterceptRisk["level"], string> = { low: t("Low"), medium: t("Medium"), high: t("High") };
+const riskLabels: Record<InterceptRisk["level"], string> = {
+  low: t("Low"),
+  medium: t("Medium"),
+  high: t("High"),
+  critical: t("Critical"),
+};
 
-// RiskBadge shows the server's deterministic risk level of a pending request.
+// RiskBadge shows the effective risk level of a pending request.
 function RiskBadge({ risk }: { risk?: InterceptRisk }) {
   if (!risk) return null;
   let variant: "destructive" | "secondary" | "outline" = "outline";
-  if (risk.level === "high") variant = "destructive";
+  if (risk.level === "high" || risk.level === "critical") variant = "destructive";
   if (risk.level === "medium") variant = "secondary";
   return (
     <Badge variant={variant} title={t("Risk score {score}/100", { score: risk.score })}>
@@ -1298,7 +1303,9 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
     }));
   // Only rows still in the pending queue count as selected.
   const selectedRows = pending.filter((row) => selected.has(row.id));
-  const selectedHigh = selectedRows.filter((row) => row.risk?.level === "high").length;
+  const selectedHigh = selectedRows.filter(
+    (row) => row.risk?.level === "high" || row.risk?.level === "critical",
+  ).length;
   const selection: Selection = {
     selected,
     toggle: (id) =>

@@ -11,7 +11,7 @@ import (
 // never stored: changing the rules below re-scores every open request.
 type RiskReport struct {
 	Score   int      `json:"score"`   // 0..100
-	Level   string   `json:"level"`   // low (<30) | medium (30..69) | high (>=70)
+	Level   string   `json:"level"`   // low (<30) | medium (30..69) | high (>=70) | critical (matched rule only)
 	Reasons []string `json:"reasons"` // one per matched signal, in table order
 }
 
@@ -24,6 +24,13 @@ const (
 	RiskEngineVersion = "call-risk-v1"
 )
 
+var riskRankByLevel = map[string]int{
+	"low":      0,
+	"medium":   1,
+	"high":     2,
+	"critical": 3,
+}
+
 func riskLevel(score int) string {
 	switch {
 	case score >= riskHighAt:
@@ -32,6 +39,38 @@ func riskLevel(score int) string {
 		return "medium"
 	}
 	return "low"
+}
+
+// ApplyRuleRisk raises a call-risk report to the matched rule's risk level when
+// that level is higher. The deterministic call score can miss a dangerous
+// operation when its syntax is not in shellSignals; the rule's risk_level is
+// the operator-facing severity of that matched operation and must not be
+// silently downgraded to "low".
+func ApplyRuleRisk(call RiskReport, ruleLevel, ruleName string) RiskReport {
+	level := strings.ToLower(strings.TrimSpace(ruleLevel))
+	rank, ok := riskRankByLevel[level]
+	if !ok || rank <= riskRankByLevel[call.Level] {
+		return call
+	}
+	score := call.Score
+	switch level {
+	case "medium":
+		score = max(score, riskMediumAt)
+	case "high":
+		score = max(score, riskHighAt)
+	case "critical":
+		score = riskMax
+	}
+	reasons := append([]string(nil), call.Reasons...)
+	if reasons == nil {
+		reasons = []string{}
+	}
+	reason := "matched rule risk: " + level
+	if ruleName != "" {
+		reason += " (" + ruleName + ")"
+	}
+	reasons = append(reasons, reason)
+	return RiskReport{Score: score, Level: level, Reasons: reasons}
 }
 
 type riskSignal struct {
