@@ -47,6 +47,7 @@ type RiskCVEWrite struct {
 	KEVDueAt      string
 	RansomwareUse string
 	CPEs          []string
+	MatchRules    *RiskMatchRuleSet
 	Source        string
 }
 
@@ -149,10 +150,13 @@ type RiskCalendarDueSummary struct {
 // RiskCVEFingerprint is the minimal payload needed to rematch a stored CVE
 // against a changed asset inventory.
 type RiskCVEFingerprint struct {
-	CVEID   string
-	Vendor  string
-	Product string
-	CPEs    []string
+	CVEID             string
+	Vendor            string
+	Product           string
+	CPEs              []string
+	MatchRules        RiskMatchRuleSet
+	MatchRulesPresent bool
+	Source            string
 }
 
 type RiskCalendarResponse struct {
@@ -209,14 +213,22 @@ func (s *RiskCalendarStore) UpsertRiskCVE(ctx context.Context, e RiskCVEWrite) e
 	if err != nil {
 		return err
 	}
+	var matchRules any
+	if e.MatchRules != nil {
+		raw, err := json.Marshal(e.MatchRules)
+		if err != nil {
+			return err
+		}
+		matchRules = string(raw)
+	}
 	_, err = s.db.ExecContext(ctx, `
 INSERT INTO risk_intel_cves
   (cve_id, title, description, vendor, product, severity, cvss,
-   disclosed_at, kev_added_at, kev_due_at, ransomware_use, cpes, source, updated_at)
+   disclosed_at, kev_added_at, kev_due_at, ransomware_use, cpes, source, match_rules, updated_at)
 VALUES
   ($1, $2, $3, $4, $5, $6, $7,
    NULLIF($8, '')::date, NULLIF($9, '')::date, NULLIF($10, '')::date,
-   $11, ARRAY(SELECT jsonb_array_elements_text($12::jsonb)), $13, now())
+   $11, ARRAY(SELECT jsonb_array_elements_text($12::jsonb)), $13, $14::jsonb, now())
 ON CONFLICT (cve_id) DO UPDATE SET
   title = COALESCE(NULLIF(EXCLUDED.title, ''), risk_intel_cves.title),
   description = COALESCE(NULLIF(EXCLUDED.description, ''), risk_intel_cves.description),
@@ -237,9 +249,13 @@ ON CONFLICT (cve_id) DO UPDATE SET
     FROM unnest(string_to_array(risk_intel_cves.source || ',' || EXCLUDED.source, ',')) AS x
     WHERE x <> ''
   ),
+  match_rules = CASE
+    WHEN $14::jsonb IS NULL THEN risk_intel_cves.match_rules
+    ELSE $14::jsonb
+  END,
   updated_at = now()`,
 		e.CVEID, e.Title, e.Description, e.Vendor, e.Product, e.Severity, e.CVSS,
-		e.DisclosedAt, e.KEVAddedAt, e.KEVDueAt, e.RansomwareUse, string(cpes), e.Source,
+		e.DisclosedAt, e.KEVAddedAt, e.KEVDueAt, e.RansomwareUse, string(cpes), e.Source, matchRules,
 	)
 	return err
 }
@@ -544,7 +560,8 @@ LIMIT $2`, since.Format("2006-01-02"), limit)
 // output; callers page only the resulting CVE list, never this input.
 func (s *RiskCalendarStore) RiskIntelForMatch(ctx context.Context) ([]RiskCVEFingerprint, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT c.cve_id, c.vendor, c.product, COALESCE(array_to_json(c.cpes)::text, '[]')
+SELECT c.cve_id, c.vendor, c.product, COALESCE(array_to_json(c.cpes)::text, '[]'),
+       c.match_rules::text, c.match_rules IS NOT NULL, COALESCE(c.source, '')
 FROM risk_intel_cves c
 WHERE COALESCE(c.vendor, '') <> ''
    OR COALESCE(c.product, '') <> ''
@@ -562,11 +579,82 @@ ORDER BY c.cve_id`)
 	for rows.Next() {
 		var f RiskCVEFingerprint
 		var cpes string
-		if err := rows.Scan(&f.CVEID, &f.Vendor, &f.Product, &cpes); err != nil {
+		var rules sql.NullString
+		if err := rows.Scan(&f.CVEID, &f.Vendor, &f.Product, &cpes, &rules,
+			&f.MatchRulesPresent, &f.Source); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(cpes), &f.CPEs)
+		if rules.Valid && rules.String != "" {
+			_ = json.Unmarshal([]byte(rules.String), &f.MatchRules)
+		}
 		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// RiskIntelRuleStates loads the persisted NVD expression and source for a
+// bounded CVE set. The matcher uses it before replacing touched matches so a
+// KEV metadata merge cannot accidentally downgrade a structured NVD match.
+func (s *RiskCalendarStore) RiskIntelRuleStates(ctx context.Context, cveIDs []string) (map[string]RiskCVEFingerprint, error) {
+	out := map[string]RiskCVEFingerprint{}
+	if len(cveIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT cve_id, match_rules::text, match_rules IS NOT NULL, COALESCE(source, '')
+FROM risk_intel_cves
+WHERE cve_id = ANY($1::text[])`, cveIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state RiskCVEFingerprint
+		var raw sql.NullString
+		if err := rows.Scan(&state.CVEID, &raw, &state.MatchRulesPresent, &state.Source); err != nil {
+			return nil, err
+		}
+		if raw.Valid && raw.String != "" {
+			_ = json.Unmarshal([]byte(raw.String), &state.MatchRules)
+		}
+		out[state.CVEID] = state
+	}
+	return out, rows.Err()
+}
+
+// RiskIntelNeedsMatchRules identifies legacy NVD rows whose detailed
+// configuration was not stored by the previous matcher. Active matches are
+// backfilled first so known false positives are corrected before long-tail
+// intelligence, while unresolved rows keep their previous matches.
+func (s *RiskCalendarStore) RiskIntelNeedsMatchRules(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT c.cve_id
+FROM risk_intel_cves c
+WHERE c.match_rules IS NULL
+  AND (
+      c.source ~ '(^|,)nvd(,|$)'
+      OR COALESCE(array_length(c.cpes, 1), 0) > 0
+  )
+ORDER BY EXISTS (
+    SELECT 1 FROM risk_intel_matches m
+    WHERE m.cve_id = c.cve_id AND m.active
+) DESC, c.kev_added_at DESC NULLS LAST, c.updated_at DESC, c.cve_id
+LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

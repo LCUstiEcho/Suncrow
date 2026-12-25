@@ -30,11 +30,14 @@ func TestCPEVendorProductAndVersion(t *testing.T) {
 }
 
 func TestVersionsCompatible(t *testing.T) {
-	if !versionsCompatible("2.4.58", "2.4.5") {
-		t.Fatal("prefix versions should be compatible")
+	if versionsCompatible("2.4.58", "2.4.5") {
+		t.Fatal("a shorter numeric version must not match by prefix")
 	}
 	if versionsCompatible("2.4.58", "2.4.50") {
 		t.Fatal("unrelated patch versions must not match")
+	}
+	if !versionsCompatible("v2.4.58", "2.4.58") {
+		t.Fatal("normalized equivalent versions should match")
 	}
 	if !versionsCompatible("2.4.58", "") {
 		t.Fatal("an unspecified CVE version should match")
@@ -59,12 +62,12 @@ func TestRiskMatchIndexMatchesCPEAndProduct(t *testing.T) {
 	}
 	idx := newRiskMatchIndex(assets)
 
-	matches := idx.match("apache", "http server", idx.cpesForVendorProduct("Apache", "HTTP Server"))
+	matches := idx.match("apache", "http server", idx.cpesForVendorProduct("Apache", "HTTP Server"), db.RiskMatchRuleSet{})
 	if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{1}) {
 		t.Fatalf("KEV vendor/product match = %v, want [1]", got)
 	}
 
-	matches = idx.match("", "nginx", nil)
+	matches = idx.match("", "nginx", nil, db.RiskMatchRuleSet{})
 	if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{2}) {
 		t.Fatalf("product token match = %v, want [2]", got)
 	}
@@ -81,7 +84,7 @@ func TestRiskMatchIndexRejectsIncompatibleVersion(t *testing.T) {
 	idx := newRiskMatchIndex(assets)
 	matches := idx.match("apache", "http_server", []string{
 		"cpe:2.3:a:apache:http_server:2.4.50:*:*:*:*:*:*:*",
-	})
+	}, db.RiskMatchRuleSet{})
 	if len(matches) != 0 {
 		t.Fatalf("incompatible version matched assets: %v", matchedAssetIDs(matches))
 	}
@@ -117,7 +120,7 @@ func TestRiskMatchIndexRejectsGenericProductWords(t *testing.T) {
 		{"apache", "Apache HTTP Server"},
 	}
 	for _, tc := range cases {
-		if matches := idx.match(tc.vendor, tc.product, nil); len(matches) != 0 {
+		if matches := idx.match(tc.vendor, tc.product, nil, db.RiskMatchRuleSet{}); len(matches) != 0 {
 			t.Fatalf("%s/%s matched unrelated fingerprint fields: %v", tc.vendor, tc.product, matchedAssetIDs(matches))
 		}
 	}
@@ -150,7 +153,7 @@ func TestRiskMatchIndexMatchesDistinctiveProductFingerprints(t *testing.T) {
 		{"typo3", "TYPO3 CMS", 8},
 	}
 	for _, tc := range cases {
-		matches := idx.match(tc.vendor, tc.product, nil)
+		matches := idx.match(tc.vendor, tc.product, nil, db.RiskMatchRuleSet{})
 		if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{tc.want}) {
 			t.Fatalf("%s/%s matched assets = %v, want [%d]", tc.vendor, tc.product, got, tc.want)
 		}
@@ -182,7 +185,7 @@ func TestRiskMatchIndexMatchesCompleteProductPhraseAndAlias(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			matches := idx.match(tc.vendor, tc.product, nil)
+			matches := idx.match(tc.vendor, tc.product, nil, db.RiskMatchRuleSet{})
 			if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("matched assets = %v, want %v", got, tc.want)
 			}
@@ -199,13 +202,13 @@ func TestRiskMatchIndexAppliesCPEVersionToProductFallback(t *testing.T) {
 
 	incompatible := idx.match("f5", "nginx", []string{
 		"cpe:2.3:a:f5:nginx:1.23.0:*:*:*:*:*:*:*",
-	})
+	}, db.RiskMatchRuleSet{})
 	if len(incompatible) != 0 {
 		t.Fatalf("incompatible fallback matched assets: %v", matchedAssetIDs(incompatible))
 	}
 	compatible := idx.match("f5", "nginx", []string{
 		"cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
-	})
+	}, db.RiskMatchRuleSet{})
 	if got := matchedAssetIDs(compatible); !reflect.DeepEqual(got, []int64{1}) {
 		t.Fatalf("compatible fallback matched assets = %v, want [1]", got)
 	}
@@ -229,8 +232,8 @@ func TestRiskMatchIndexReturnsEveryMatchInStableOrder(t *testing.T) {
 	}
 	idx := newRiskMatchIndex(assets)
 
-	first := idx.match("", "nginx", nil)
-	second := idx.match("", "nginx", nil)
+	first := idx.match("", "nginx", nil, db.RiskMatchRuleSet{})
+	second := idx.match("", "nginx", nil, db.RiskMatchRuleSet{})
 	if len(first) != 650 {
 		t.Fatalf("complete match count = %d, want 650", len(first))
 	}
@@ -254,7 +257,7 @@ func TestRiskMatchIndexReturnsEmptySetInsteadOfKeepingOldMatches(t *testing.T) {
 	}})
 	matches := idx.match("apache", "http server", []string{
 		"cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*",
-	})
+	}, db.RiskMatchRuleSet{})
 	if matches == nil || len(matches) != 0 {
 		t.Fatalf("non-matching input should return a non-nil empty set, got %#v", matches)
 	}

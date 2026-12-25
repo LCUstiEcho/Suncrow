@@ -29,7 +29,7 @@ const (
 	nvdDetailBatchSize = 100
 	nvdEnrichLimit     = 1000
 	epssChunk          = 100
-	riskMatcherVersion = "risk-matcher-v3"
+	riskMatcherVersion = "risk-matcher-v4"
 )
 
 var riskIntelSyncMu sync.Mutex
@@ -138,16 +138,20 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 		record(&nvdProblem, "NVD: "+err.Error())
 	} else {
 		for _, v := range nvd {
+			rules := v.MatchRules
 			err := store.UpsertRiskCVE(ctx, db.RiskCVEWrite{
 				CVEID: v.CVEID, Title: v.Title, Description: v.Description,
 				Vendor: v.Vendor, Product: v.Product, Severity: v.Severity,
-				CVSS: v.CVSS, DisclosedAt: v.Published, CPEs: v.CPEs, Source: "nvd",
+				CVSS: v.CVSS, DisclosedAt: v.Published, CPEs: v.CPEs,
+				MatchRules: &rules, Source: "nvd",
 			})
 			if err != nil {
 				record(&nvdProblem, "NVD upsert: "+err.Error())
 				continue
 			}
-			touched[v.CVEID] = riskCVEMatch{Vendor: v.Vendor, Product: v.Product, CPEs: v.CPEs}
+			touched[v.CVEID] = riskCVEMatch{
+				Vendor: v.Vendor, Product: v.Product, CPEs: v.CPEs, MatchRules: rules,
+			}
 		}
 	}
 
@@ -165,9 +169,10 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 			if v.CVSS <= 0 && v.Severity == "" {
 				continue
 			}
+			rules := v.MatchRules
 			if err := store.UpsertRiskCVE(ctx, db.RiskCVEWrite{
 				CVEID: v.CVEID, Severity: v.Severity, CVSS: v.CVSS,
-				DisclosedAt: v.Published, CPEs: v.CPEs, Source: "nvd",
+				DisclosedAt: v.Published, CPEs: v.CPEs, MatchRules: &rules, Source: "nvd",
 			}); err != nil {
 				record(&nvdProblem, "NVD enrichment upsert: "+err.Error())
 				continue
@@ -183,7 +188,46 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 			}
 			touched[v.CVEID] = riskCVEMatch{
 				Vendor: vendor, Product: product,
-				CPEs: uniqueStrings(append(append([]string{}, prev.CPEs...), v.CPEs...)),
+				CPEs:       uniqueStrings(append(append([]string{}, prev.CPEs...), v.CPEs...)),
+				MatchRules: rules,
+			}
+		}
+	}
+
+	// Older rows only stored flattened CPEs, which cannot reconstruct NVD
+	// version ranges or boolean configuration logic. Backfill a bounded batch
+	// of complete NVD details before the first v4 rematch. Rows not yet
+	// backfilled keep their previous matches instead of being cleared from
+	// incomplete evidence.
+	if ruleIDs, err := store.RiskIntelNeedsMatchRules(ctx, nvdEnrichLimit); err != nil {
+		record(&nvdProblem, "NVD rule backfill candidates: "+err.Error())
+	} else if len(ruleIDs) > 0 {
+		backfilled, err := fetchNVDByCVEIDs(ctx, ruleIDs)
+		if err != nil {
+			record(&nvdProblem, "NVD rule backfill: "+err.Error())
+		}
+		for _, v := range backfilled {
+			rules := v.MatchRules
+			if err := store.UpsertRiskCVE(ctx, db.RiskCVEWrite{
+				CVEID: v.CVEID, DisclosedAt: v.Published, CPEs: v.CPEs,
+				MatchRules: &rules, Source: "nvd",
+			}); err != nil {
+				record(&nvdProblem, "NVD rule backfill upsert: "+err.Error())
+				continue
+			}
+			prev := touched[v.CVEID]
+			vendor := prev.Vendor
+			if vendor == "" {
+				vendor = v.Vendor
+			}
+			product := prev.Product
+			if product == "" {
+				product = v.Product
+			}
+			touched[v.CVEID] = riskCVEMatch{
+				Vendor: vendor, Product: product,
+				CPEs:       uniqueStrings(append(append([]string{}, prev.CPEs...), v.CPEs...)),
+				MatchRules: rules,
 			}
 		}
 	}
@@ -203,7 +247,9 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 			record(&matchProblem, "rematch load: "+err.Error())
 		} else {
 			for _, f := range all {
-				touched[f.CVEID] = riskCVEMatch{Vendor: f.Vendor, Product: f.Product, CPEs: f.CPEs}
+				touched[f.CVEID] = riskCVEMatch{
+					Vendor: f.Vendor, Product: f.Product, CPEs: f.CPEs, MatchRules: f.MatchRules,
+				}
 			}
 			rematched = true
 		}
@@ -214,10 +260,32 @@ func (s *Server) syncRiskIntel(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	ruleStates, err := store.RiskIntelRuleStates(ctx, ids)
 	matchFailed := false
+	if err != nil {
+		record(&matchProblem, "match rule state: "+err.Error())
+		ruleStates = map[string]db.RiskCVEFingerprint{}
+		matchFailed = true
+	}
 	for _, id := range ids {
+		if matchFailed {
+			break
+		}
 		m := touched[id]
-		matches := idx.match(m.Vendor, m.Product, m.CPEs)
+		if m.MatchRules.SchemaVersion == 0 {
+			state := ruleStates[id]
+			if state.MatchRulesPresent {
+				m.MatchRules = state.MatchRules
+				if m.MatchRules.SchemaVersion != riskMatchRulesSchemaVersion {
+					continue
+				}
+			} else if sourceHasRiskIntel(state.Source, "nvd") {
+				// The old NVD detail does not contain enough information for
+				// v4. Preserve its previous result until backfill completes.
+				continue
+			}
+		}
+		matches := idx.match(m.Vendor, m.Product, m.CPEs, m.MatchRules)
 		if err := store.ReplaceRiskCVEMatches(ctx, id, riskMatcherVersion, matches); err != nil {
 			record(&matchProblem, "match: "+err.Error())
 			matchFailed = true
@@ -347,6 +415,7 @@ type nvdEntry struct {
 	CVSS        float64
 	Published   string
 	CPEs        []string
+	MatchRules  db.RiskMatchRuleSet
 }
 
 func fetchNVD(ctx context.Context, store *db.RiskCalendarStore) ([]nvdEntry, error) {
@@ -458,14 +527,29 @@ type nvdCVE struct {
 		V30 []nvdMetric   `json:"cvssMetricV30"`
 		V2  []nvdMetricV2 `json:"cvssMetricV2"`
 	} `json:"metrics"`
-	Configurations []struct {
-		Nodes []struct {
-			CpeMatch []struct {
-				Criteria   string `json:"criteria"`
-				Vulnerable bool   `json:"vulnerable"`
-			} `json:"cpeMatch"`
-		} `json:"nodes"`
-	} `json:"configurations"`
+	Configurations []nvdConfiguration `json:"configurations"`
+}
+
+type nvdConfiguration struct {
+	Operator string    `json:"operator"`
+	Negate   bool      `json:"negate"`
+	Nodes    []nvdNode `json:"nodes"`
+}
+
+type nvdNode struct {
+	Operator string        `json:"operator"`
+	Negate   bool          `json:"negate"`
+	CPEMatch []nvdCPEMatch `json:"cpeMatch"`
+}
+
+type nvdCPEMatch struct {
+	MatchCriteriaID  string `json:"matchCriteriaId"`
+	Criteria         string `json:"criteria"`
+	Vulnerable       bool   `json:"vulnerable"`
+	VersionStartIncl string `json:"versionStartIncluding"`
+	VersionStartExcl string `json:"versionStartExcluding"`
+	VersionEndIncl   string `json:"versionEndIncluding"`
+	VersionEndExcl   string `json:"versionEndExcluding"`
 }
 
 type nvdMetric struct {
@@ -522,11 +606,16 @@ func parseNVDFeed(body []byte) ([]nvdEntry, int, error) {
 		if e.Severity == "" && e.CVSS > 0 {
 			e.Severity = severityFromScore(e.CVSS)
 		}
-		for _, cfg := range item.CVE.Configurations {
+		rules, err := buildRiskMatchRules(item.CVE.Configurations)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%s: %w", item.CVE.ID, err)
+		}
+		e.MatchRules = rules
+		for _, cfg := range rules.Configurations {
 			for _, node := range cfg.Nodes {
-				for _, m := range node.CpeMatch {
-					if m.Vulnerable && strings.HasPrefix(m.Criteria, "cpe:") {
-						e.CPEs = append(e.CPEs, m.Criteria)
+				for _, criterion := range node.Criteria {
+					if criterion.Vulnerable {
+						e.CPEs = append(e.CPEs, criterion.CPE)
 					}
 				}
 			}
@@ -600,12 +689,14 @@ type riskMatchIndex struct {
 	cpeByProduct       map[string][]riskAssetRef
 	fieldByToken       map[string][]riskAssetRef
 	fieldsByRef        map[int64][][]string
+	assetByRef         map[int64]db.RiskIntelAsset
 }
 
 type riskCVEMatch struct {
-	Vendor  string
-	Product string
-	CPEs    []string
+	Vendor     string
+	Product    string
+	CPEs       []string
+	MatchRules db.RiskMatchRuleSet
 }
 
 // riskGenericProductTokens are words that show up in marketing/cloud/tech
@@ -821,6 +912,7 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 		cpeByProduct:       map[string][]riskAssetRef{},
 		fieldByToken:       map[string][]riskAssetRef{},
 		fieldsByRef:        map[int64][][]string{},
+		assetByRef:         map[int64]db.RiskIntelAsset{},
 	}
 	for _, a := range assets {
 		refID := a.RefID
@@ -828,6 +920,7 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 			refID = a.ID
 		}
 		ref := riskAssetRef{id: a.ID, refID: refID, companyID: a.CompanyID, version: normVersion(a.Version)}
+		idx.assetByRef[refID] = a
 		seenCPE := map[string]bool{}
 		seenCPEProduct := map[string]bool{}
 		for _, cpe := range a.CPEs {
@@ -874,7 +967,13 @@ func newRiskMatchIndex(assets []db.RiskIntelAsset) *riskMatchIndex {
 	return idx
 }
 
-func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.RiskIntelMatch {
+func (idx *riskMatchIndex) match(vendor, product string, cpes []string, rules db.RiskMatchRuleSet) []db.RiskIntelMatch {
+	if rules.SchemaVersion > 0 {
+		if rules.SchemaVersion != riskMatchRulesSchemaVersion {
+			return []db.RiskIntelMatch{}
+		}
+		return idx.matchRules(rules)
+	}
 	found := map[int64]*riskMatchHit{}
 	add := func(ref riskAssetRef, reason string) {
 		hit := found[ref.refID]
@@ -948,12 +1047,7 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.Ris
 			Reasons:    reasons,
 		})
 	}
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].AssetID == matches[j].AssetID {
-			return matches[i].AssetRefID < matches[j].AssetRefID
-		}
-		return matches[i].AssetID < matches[j].AssetID
-	})
+	sortRiskMatches(matches)
 	return matches
 }
 
@@ -1016,7 +1110,7 @@ func versionsCompatible(asset, cve string) bool {
 	if asset == "" || cve == "" || cve == "*" || cve == "-" {
 		return true
 	}
-	return strings.HasPrefix(asset, cve) || strings.HasPrefix(cve, asset)
+	return compareRiskVersions(asset, cve) == 0
 }
 
 func normKey(s string) string {
@@ -1072,6 +1166,15 @@ func uniqueStrings(in []string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+func sourceHasRiskIntel(source, want string) bool {
+	for _, item := range strings.Split(source, ",") {
+		if strings.EqualFold(strings.TrimSpace(item), want) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeDate(s string) string {

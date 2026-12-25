@@ -223,6 +223,7 @@ func (s *Server) scanNodeWorkResult(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(result.AssetIDs) > 0 {
 		s.notifyAssetCompletion()
+		s.markExternalAssetGapRefresh(r.Context(), result.AssetIDs)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": result})
 }

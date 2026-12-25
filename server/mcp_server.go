@@ -748,14 +748,14 @@ func (s *Server) mcpListFindings(args json.RawMessage) (any, error) {
 	if in.IncludeDuplicates {
 		q.Set("include_duplicates", "1")
 	}
-	fs, total, err := pg.ListFindingsPage(findingFilterFromQuery(q), page, limit)
+	fs, total, err := pg.ListFindingSummariesPage(findingFilterFromQuery(q), page, limit)
 	if err != nil {
 		return nil, err
 	}
-	assets := s.resolveFindingAssets(fs)
+	assets := s.resolveFindingListAssets(fs)
 	items := make([]FindingDTO, 0, len(fs))
 	for _, f := range fs {
-		items = append(items, mcpRedactFinding(findingListFromDB(f, assets)))
+		items = append(items, mcpRedactFinding(findingListDTO(f, assets)))
 	}
 	s.attachFindingCaseIDs(items)
 	return map[string]any{

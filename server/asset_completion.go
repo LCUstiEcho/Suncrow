@@ -26,6 +26,7 @@ const (
 // engine, so both automatic and manual jobs leave a durable trace.
 type assetCompletionObserver struct {
 	store *db.CompletionStore
+	db    *db.DB
 }
 
 func (o assetCompletionObserver) CompletionStarted(kind string, assetID int64) {
@@ -50,6 +51,13 @@ func (o assetCompletionObserver) CompletionFinished(kind string, assetID int64, 
 		_ = o.store.MarkSkipped(kind, assetID, "no_records")
 	default:
 		_ = o.store.MarkDone(kind, assetID)
+		if o.db != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, markErr := o.db.MarkExternalAssetGapRefresh(ctx, []int64{assetID}); markErr != nil {
+				slog.Warn("[asset-gaps] queue refresh after completion failed", "kind", kind, "asset", assetID, "err", markErr)
+			}
+		}
 	}
 }
 
@@ -102,6 +110,11 @@ func (s *Server) materializeOfflineAssetCollections() {
 	}
 	if scanCount > 0 || sourceCount > 0 {
 		log.Printf("[completion] materialized offline collections: observations=%d source_rows=%d", scanCount, sourceCount)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := s.m.PG().MarkAllExternalAssetGapRefresh(ctx); err != nil {
+			log.Printf("[asset-gaps] queue refresh after offline materialization: %v", err)
+		}
 	}
 }
 

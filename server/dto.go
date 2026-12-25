@@ -651,17 +651,40 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 	return d
 }
 
-// findingListFromDB returns the bounded list projection. Long evidence, report
-// bodies, reasoning notes and traffic snapshots stay on the detail endpoint.
-func findingListFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
-	d := findingFromDB(f, assets)
-	d.Evidence = ""
-	d.Report = ""
-	d.ReportZH = ""
-	d.VerificationNote = ""
-	d.Counterevidence = ""
-	d.ConfidenceRationale = ""
-	d.TrafficBindings = nil
+func findingListDTO(f *db.FindingListRow, assets map[int64]*db.Asset) FindingDTO {
+	status := f.Status
+	if status == "" {
+		status = db.FindingPending
+	}
+	reportState := f.ReportState
+	if reportState == "" {
+		reportState = db.FindingReportNone
+	}
+	d := FindingDTO{
+		ID:                    i64s(f.ID),
+		FindingID:             i64s(f.ID),
+		TrafficCount:          f.TrafficCount,
+		EvidenceVersion:       f.EvidenceVersion,
+		ReportEvidenceVersion: f.ReportEvidenceVersion,
+		PoELevel:              f.PoELevel,
+		VerificationStatus:    f.VerificationStatus,
+		VulnClass:             f.VulnClass,
+		Name:                  f.Name,
+		Severity:              f.Severity,
+		Status:                status,
+		ReportState:           reportState,
+		Summary:               f.Summary,
+		TS:                    rfc3339(f.CreatedAt),
+	}
+	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
+	d.AssetRefs = findingAssetRefDTOs(f.AssetRefs)
+	if f.DuplicateOf != nil {
+		d.DuplicateOf = i64s(*f.DuplicateOf)
+	}
+	if f.TaskID != nil {
+		d.TaskID = i64s(*f.TaskID)
+		d.TaskDescription = f.TaskDescription
+	}
 	return d
 }
 

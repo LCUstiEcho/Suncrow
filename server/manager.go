@@ -657,7 +657,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		m.webSearchProxy = v
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
-	m.enrich.SetObserver(assetCompletionObserver{store: m.pg.Completion()})
+	m.enrich.SetObserver(assetCompletionObserver{store: m.pg.Completion(), db: m.pg})
 	// Panel-side asset probes are agent-triggered: while the sandbox is required,
 	// they leave through the task's sandbox egress policy, as WebFetch and custom
 	// HTTP tools do, instead of the recording proxy that has no destination check.

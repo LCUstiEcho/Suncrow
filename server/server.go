@@ -457,6 +457,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		})
 		s.initScanPlane()
 		s.addSingletonRole("asset-completion", s.runAssetCompletion)
+		s.addSingletonRole("asset-gap-refresh", s.runAssetGapRefresh)
 		s.addSingletonRole("asset-priority-recompute", s.runAssetPriorityRecomputeWorker)
 		s.addSingletonRole("asset-ingest-dispatcher", func(ctx context.Context) { newAssetIngestDispatcher(s).Run(ctx) })
 		s.addSingletonRole("asset-plane-source-scheduler", func(ctx context.Context) { newAssetPlaneSourceScheduler(s).Run(ctx) })
@@ -3317,11 +3318,11 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// same compat policy as the intents endpoint). Filtering/sorting is pushed down to SQL uniformly, and the bare
 		// array honours the filters too: the dashboard narrows by the active company through asset_scope.
 		if q.Get("page") == "" && q.Get("limit") == "" {
-			fs, _ := s.m.pg.ListFindingsFiltered(findingFilterFromQuery(q), 500)
-			assets := s.resolveFindingAssets(fs)
+			fs, _ := s.m.pg.ListFindingSummariesFiltered(findingFilterFromQuery(q), 500)
+			assets := s.resolveFindingListAssets(fs)
 			out := make([]FindingDTO, 0, len(fs))
 			for _, f := range fs {
-				out = append(out, findingListFromDB(f, assets))
+				out = append(out, findingListDTO(f, assets))
 			}
 			s.attachFindingCaseIDs(out)
 			writeJSON(w, 200, out)
@@ -3329,15 +3330,15 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 		page := findingPaginationParam(q.Get("page"), 1, 0)
 		limit := findingPaginationParam(q.Get("limit"), 20, 200)
-		fs, total, err := s.m.pg.ListFindingsPage(findingFilterFromQuery(q), page, limit)
+		fs, total, err := s.m.pg.ListFindingSummariesPage(findingFilterFromQuery(q), page, limit)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		assets := s.resolveFindingAssets(fs)
+		assets := s.resolveFindingListAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
 		for _, f := range fs {
-			out = append(out, findingListFromDB(f, assets))
+			out = append(out, findingListDTO(f, assets))
 		}
 		s.attachFindingCaseIDs(out)
 		writeJSON(w, 200, map[string]any{"items": out, "total": total, "page": page, "page_size": limit})
@@ -3414,6 +3415,14 @@ func normFilter(v string) string {
 // resolveFindingAssets loads every asset anchored by the given findings, keyed by
 // id, so each finding DTO can render its assets' labels.
 func (s *Server) resolveFindingAssets(fs []*db.DBFinding) map[int64]*db.Asset {
+	var ids []int64
+	for _, f := range fs {
+		ids = append(ids, f.AssetIDs...)
+	}
+	return s.resolveAssetIDs(ids)
+}
+
+func (s *Server) resolveFindingListAssets(fs []*db.FindingListRow) map[int64]*db.Asset {
 	var ids []int64
 	for _, f := range fs {
 		ids = append(ids, f.AssetIDs...)

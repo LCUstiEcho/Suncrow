@@ -16,6 +16,30 @@ import (
 	"unicode"
 )
 
+// FindingListRow is the bounded projection used by discovery lists. Long
+// evidence, report and reasoning fields stay on the detail query; TrafficCount
+// is populated separately for the rows on the requested page.
+type FindingListRow struct {
+	ID                    int64
+	TaskID                *int64
+	VulnClass             string
+	Name                  string
+	Severity              string
+	Summary               string
+	AssetIDs              []int64
+	AssetRefs             []AssetRefSummary
+	Status                string
+	ReportState           string
+	CreatedAt             time.Time
+	TaskDescription       string
+	EvidenceVersion       int64
+	ReportEvidenceVersion int64
+	PoELevel              int
+	VerificationStatus    string
+	TrafficCount          int
+	DuplicateOf           *int64
+}
+
 // DBFinding is a row in the standalone findings table. It persists across task
 // deletion unless the caller explicitly requests related finding cleanup.
 type DBFinding struct {
@@ -614,6 +638,38 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
  (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
 	       COALESCE(f.fingerprint, ''), f.duplicate_of`
 
+const findingListCols = `f.id, f.task_id, f.vulnclass, COALESCE(f.name, ''), f.severity, f.summary,
+	       f.asset_ids, COALESCE(f.status, 'pending'), COALESCE(f.report_state, 'none'), f.created_at,
+	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
+	       f.poe_level, COALESCE(f.verification_status, 'unverified'),
+	       f.duplicate_of`
+
+func scanFindingListRows(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}) ([]*FindingListRow, error) {
+	var out []*FindingListRow
+	for rows.Next() {
+		f := &FindingListRow{}
+		var aidsJSON string
+		var duplicateOf sql.NullInt64
+		if err := rows.Scan(&f.ID, &f.TaskID, &f.VulnClass, &f.Name, &f.Severity, &f.Summary,
+			&aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt, &f.TaskDescription,
+			&f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus,
+			&duplicateOf); err != nil {
+			return nil, err
+		}
+		if duplicateOf.Valid {
+			id := duplicateOf.Int64
+			f.DuplicateOf = &id
+		}
+		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
 	Next() bool
@@ -874,6 +930,132 @@ func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding
 		return nil, 0, err
 	}
 	return out, total, err
+}
+
+// ListFindingSummariesPage returns the list-only projection plus the exact
+// total. Traffic counts are aggregated once for the returned page instead of
+// running a correlated count for every database row.
+func (d *DB) ListFindingSummariesPage(f FindingFilter, page, pageSize int) ([]*FindingListRow, int, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	f, err := d.applyAssetScope(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	where, args := f.where()
+
+	var total int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM findings f LEFT JOIN tasks t ON f.task_id=t.id`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 || page > (total-1)/pageSize+1 {
+		return []*FindingListRow{}, total, nil
+	}
+
+	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
+	q := fmt.Sprintf(`
+		SELECT %s
+		FROM findings f
+		LEFT JOIN tasks t ON f.task_id = t.id%s
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d`, findingListCols, where, f.orderBy(), len(args)+1, len(args)+2)
+	rows, err := d.Query(q, pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out, err := scanFindingListRows(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = d.hydrateFindingListRows(out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// ListFindingSummariesFiltered is the unpaginated bounded-list counterpart.
+// It keeps the same response semantics as the paginated list without reading
+// detail-only columns.
+func (d *DB) ListFindingSummariesFiltered(f FindingFilter, limit int) ([]*FindingListRow, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	f, err := d.applyAssetScope(f)
+	if err != nil {
+		return nil, err
+	}
+	where, args := f.where()
+	q := fmt.Sprintf(`
+		SELECT %s
+		FROM findings f
+		LEFT JOIN tasks t ON f.task_id = t.id%s
+		ORDER BY %s
+		LIMIT $%d`, findingListCols, where, f.orderBy(), len(args)+1)
+	rows, err := d.Query(q, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out, err := scanFindingListRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.hydrateFindingListRows(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *DB) hydrateFindingListRows(findings []*FindingListRow) error {
+	if len(findings) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(findings))
+	byID := make(map[int64]*FindingListRow, len(findings))
+	for _, finding := range findings {
+		if finding == nil {
+			continue
+		}
+		ids = append(ids, finding.ID)
+		byID[finding.ID] = finding
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	refs, err := d.findingRefsByIDs(ids)
+	if err != nil {
+		return err
+	}
+	for id, finding := range byID {
+		finding.AssetRefs = refs[id]
+	}
+
+	rows, err := d.Query(`
+SELECT finding_id, count(*)
+FROM finding_traffic_bindings
+WHERE finding_id = ANY($1::bigint[])
+GROUP BY finding_id`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var findingID int64
+		var count int
+		if err := rows.Scan(&findingID, &count); err != nil {
+			return err
+		}
+		if finding := byID[findingID]; finding != nil {
+			finding.TrafficCount = count
+		}
+	}
+	return rows.Err()
 }
 
 // ListFindingsFiltered returns up to limit findings matching f, newest first,

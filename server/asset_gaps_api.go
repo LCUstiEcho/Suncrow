@@ -41,6 +41,8 @@ func writeAssetGapError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrAssetGapNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, db.ErrAssetGapRefreshBusy):
+		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, db.ErrAssetGapInvalid), errors.Is(err, db.ErrAssetGapInvalidPlane),
 		errors.Is(err, db.ErrAssetGapInvalidReason), errors.Is(err, db.ErrAssetGapInvalidStatus),
 		errors.Is(err, db.ErrAssetGapSnoozeTooLong), errors.Is(err, db.ErrAssetGapSnoozeInPast):

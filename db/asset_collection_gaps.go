@@ -16,6 +16,7 @@ var (
 	ErrAssetGapInvalidPlane  = errors.New("invalid asset collection gap plane")
 	ErrAssetGapInvalidReason = errors.New("invalid asset collection gap reason")
 	ErrAssetGapInvalidStatus = errors.New("invalid asset collection gap status")
+	ErrAssetGapRefreshBusy   = errors.New("asset collection gap refresh is already running for this scope")
 	ErrAssetGapSnoozeTooLong = errors.New("asset collection gap snooze exceeds 180 days")
 	ErrAssetGapSnoozeInPast  = errors.New("asset collection gap snooze must end in the future")
 )
@@ -134,12 +135,48 @@ func (s *CollectionGapStore) Refresh(ctx context.Context, companyID int64, plane
 	}
 	out := make([]AssetGapRefreshResult, 0, len(planes))
 	for _, currentPlane := range planes {
-		detected, err := s.detectPlane(ctx, companyID, scopeID, currentPlane)
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
+		// Serialize the same company+plane even when manual and automatic
+		// refreshes run in different server instances. A company-wide manual
+		// refresh takes the global lock; scoped workers share it and serialize
+		// only their own scope.
+		globalKey := "asset-gap-refresh:global:" + currentPlane
+		if scopeID == 0 {
+			var locked bool
+			if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, globalKey).Scan(&locked); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
+			if !locked {
+				tx.Rollback()
+				return nil, ErrAssetGapRefreshBusy
+			}
+		} else {
+			var locked bool
+			if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0))`, globalKey).Scan(&locked); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
+			if !locked {
+				tx.Rollback()
+				return nil, ErrAssetGapRefreshBusy
+			}
+			scopeKey := fmt.Sprintf("asset-gap-refresh:scope:%d:%s", scopeID, currentPlane)
+			if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, scopeKey).Scan(&locked); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
+			if !locked {
+				tx.Rollback()
+				return nil, ErrAssetGapRefreshBusy
+			}
+		}
+		detected, err := s.detectPlane(ctx, companyID, scopeID, currentPlane)
 		if err != nil {
+			tx.Rollback()
 			return nil, err
 		}
 		var scanStart time.Time
