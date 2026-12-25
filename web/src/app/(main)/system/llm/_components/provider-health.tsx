@@ -279,9 +279,9 @@ export function ProviderHealth({
           )}
           <Button
             type="button"
-            size="icon"
-            variant="ghost"
-            className="ml-auto size-7 shrink-0"
+            size="sm"
+            variant="outline"
+            className="ml-auto shrink-0 whitespace-nowrap"
             disabled={busy}
             aria-label={t("Test vision")}
             title={t("Send one small image to verify inspect_image and solve_captcha")}
@@ -295,6 +295,7 @@ export function ProviderHealth({
             ) : (
               <EyeIcon className="size-3.5" />
             )}
+            {t("Test vision")}
           </Button>
         </div>
 
