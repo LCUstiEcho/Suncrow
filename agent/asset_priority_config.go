@@ -12,6 +12,8 @@ import (
 
 const (
 	assetPriorityLegacyModelVersion    = "asset-priority-v2"
+	assetPriorityLegacyV3ModelVersion  = "asset-priority-v3"
+	assetPriorityAlgorithmBoundedV4    = "bounded_v4"
 	assetPriorityAlgorithmBranchedV3   = "branched_v3"
 	assetPriorityAlgorithmLegacyV2     = "legacy_v2"
 	assetPriorityMaxConfigFreshnessHrs = 24 * 365 * 10
@@ -33,11 +35,40 @@ type AssetPriorityModelConfig struct {
 	DiversityPerAsset int                       `json:"diversity_per_asset"`
 }
 
-// DefaultAssetPriorityModelConfig returns the built-in v3 configuration used
+// DefaultAssetPriorityModelConfig returns the built-in v4 configuration used
 // when no active row exists or a direct unit test calls a scorer without one.
+//
+// v4 keeps every branch weight set summing to 100 and scores each component on
+// a fixed denominator: an applicable component contributes weight x normalized
+// value, a missing component contributes zero, and the branch ceiling scales the
+// result (100 for risk_backed, inspection_only_cap for inspection_only). Adding
+// real evidence can therefore only raise the score, and the inspection-only
+// ceiling is structural instead of a post-hoc clamp that piles entries up at 59.
 func DefaultAssetPriorityModelConfig() AssetPriorityModelConfig {
 	return AssetPriorityModelConfig{
 		ModelVersion: assetPriorityModelVersion,
+		Algorithm:    assetPriorityAlgorithmBoundedV4,
+		Weights: map[string]map[string]int{
+			"risk_backed":     {"weakness": 60, "exposure": 20, "impact": 10, "inspection_value": 10},
+			"inspection_only": {"exposure": 20, "impact": 15, "inspection_value": 65},
+		},
+		InspectionOnlyCap: 59,
+		BandCritical:      80,
+		BandHigh:          60,
+		BandNormal:        35,
+		FreshnessHours:    map[string]int{"http": 168, "service": 168, "scan_candidate": 336, "risk_signal": 720},
+		CooldownHours:     map[string]int{"http": 72, "service": 168, "profile": 168},
+		DiversityPerAsset: 2,
+	}
+}
+
+// AssetPriorityV3ModelConfig returns the replay configuration for the
+// branched_v3 scorer. It is kept so an operator can keep comparing new
+// versions against the previous production model without v3 behaviour being
+// redefined by v4 defaults.
+func AssetPriorityV3ModelConfig() AssetPriorityModelConfig {
+	return AssetPriorityModelConfig{
+		ModelVersion: assetPriorityLegacyV3ModelVersion,
 		Algorithm:    assetPriorityAlgorithmBranchedV3,
 		Weights: map[string]map[string]int{
 			"risk_backed":     {"weakness": 45, "exposure": 25, "impact": 15, "inspection_value": 15},
@@ -71,6 +102,17 @@ func LegacyAssetPriorityV2ModelConfig() AssetPriorityModelConfig {
 	}
 }
 
+func assetPriorityBaseConfig(algorithm string) AssetPriorityModelConfig {
+	switch algorithm {
+	case assetPriorityAlgorithmLegacyV2:
+		return LegacyAssetPriorityV2ModelConfig()
+	case assetPriorityAlgorithmBranchedV3:
+		return AssetPriorityV3ModelConfig()
+	default:
+		return DefaultAssetPriorityModelConfig()
+	}
+}
+
 // ParseAssetPriorityModelConfig decodes, fills omitted fields from the
 // algorithm default, and validates a configuration. It is used both when
 // loading rows from PostgreSQL and when accepting an operator-authored version.
@@ -91,12 +133,10 @@ func ParseAssetPriorityModelConfig(modelVersion string, raw json.RawMessage) (As
 	}
 	cfg.ModelVersion = modelVersion
 	base := DefaultAssetPriorityModelConfig()
-	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
-		base = LegacyAssetPriorityV2ModelConfig()
-	}
 	if cfg.Algorithm == "" {
 		cfg.Algorithm = base.Algorithm
 	}
+	base = assetPriorityBaseConfig(cfg.Algorithm)
 	if cfg.Weights == nil {
 		cfg.Weights = base.Weights
 	} else {
@@ -153,6 +193,27 @@ func ParseAssetPriorityModelConfig(modelVersion string, raw json.RawMessage) (As
 
 func validateAssetPriorityModelConfig(cfg AssetPriorityModelConfig) error {
 	switch cfg.Algorithm {
+	case assetPriorityAlgorithmBoundedV4:
+		for branch, required := range map[string][]string{
+			"risk_backed":     {"weakness", "exposure", "impact", "inspection_value"},
+			"inspection_only": {"exposure", "impact", "inspection_value"},
+		} {
+			weights := cfg.Weights[branch]
+			sum := 0
+			for _, component := range required {
+				value, ok := weights[component]
+				if !ok {
+					return fmt.Errorf("weights.%s.%s is required", branch, component)
+				}
+				if value < 0 || value > 100 {
+					return fmt.Errorf("weights.%s.%s must be between 0 and 100", branch, component)
+				}
+				sum += value
+			}
+			if sum != 100 {
+				return fmt.Errorf("weights.%s must sum to 100, got %d", branch, sum)
+			}
+		}
 	case assetPriorityAlgorithmBranchedV3:
 		for branch, required := range map[string][]string{
 			"risk_backed":     {"weakness", "exposure", "impact", "inspection_value"},
@@ -191,7 +252,7 @@ func validateAssetPriorityModelConfig(cfg AssetPriorityModelConfig) error {
 			return fmt.Errorf("weights.risk_backed must have a positive total")
 		}
 	default:
-		return fmt.Errorf("algorithm must be %s or %s", assetPriorityAlgorithmBranchedV3, assetPriorityAlgorithmLegacyV2)
+		return fmt.Errorf("algorithm must be %s, %s or %s", assetPriorityAlgorithmBoundedV4, assetPriorityAlgorithmBranchedV3, assetPriorityAlgorithmLegacyV2)
 	}
 	if cfg.InspectionOnlyCap < 0 || cfg.InspectionOnlyCap > 100 {
 		return fmt.Errorf("inspection_only_cap must be between 0 and 100")
@@ -199,6 +260,9 @@ func validateAssetPriorityModelConfig(cfg AssetPriorityModelConfig) error {
 	if cfg.BandNormal < 0 || cfg.BandNormal >= cfg.BandHigh ||
 		cfg.BandHigh >= cfg.BandCritical || cfg.BandCritical > 100 {
 		return fmt.Errorf("band thresholds must satisfy 0 <= band_normal < band_high < band_critical <= 100")
+	}
+	if cfg.Algorithm == assetPriorityAlgorithmBoundedV4 && cfg.InspectionOnlyCap >= cfg.BandHigh {
+		return fmt.Errorf("inspection_only_cap must stay below band_high so inspection-only scores cannot reach the high band")
 	}
 	for _, key := range []string{"http", "service", "scan_candidate", "risk_signal"} {
 		hours, ok := cfg.FreshnessHours[key]
@@ -230,9 +294,7 @@ func normalizePriorityModelConfig(cfg AssetPriorityModelConfig) AssetPriorityMod
 		}
 	}
 	base := DefaultAssetPriorityModelConfig()
-	if cfg.Algorithm == assetPriorityAlgorithmLegacyV2 {
-		base = LegacyAssetPriorityV2ModelConfig()
-	}
+	base = assetPriorityBaseConfig(cfg.Algorithm)
 	if cfg.Weights == nil {
 		cfg.Weights = base.Weights
 	}
@@ -356,7 +418,7 @@ func parseStoredPriorityModelConfig(row *db.AssetPriorityModelConfig) (AssetPrio
 }
 
 // ActiveAssetPriorityModelVersion returns the currently active model version,
-// falling back to the built-in v3 identifier when the table has no active row.
+// falling back to the built-in v4 identifier when the table has no active row.
 func ActiveAssetPriorityModelVersion(assetStore *db.AssetStore) (string, error) {
 	if assetStore == nil {
 		return assetPriorityModelVersion, nil
@@ -372,7 +434,7 @@ func ActiveAssetPriorityModelVersion(assetStore *db.AssetStore) (string, error) 
 }
 
 // LoadActiveAssetPriorityModelConfig returns the live scoring configuration,
-// falling back to the built-in v3 default when no active row exists.
+// falling back to the built-in v4 default when no active row exists.
 func LoadActiveAssetPriorityModelConfig(assetStore *db.AssetStore) (AssetPriorityModelConfig, error) {
 	active, _, err := loadPriorityModelConfigs(assetStore)
 	return active, err

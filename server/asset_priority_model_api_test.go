@@ -21,10 +21,10 @@ func TestAssetPriorityModelAndCalibrationHTTP(t *testing.T) {
 	s := &Server{m: m}
 	store := m.pg.Assets()
 	t.Cleanup(func() {
-		_ = store.ActivateAssetPriorityModelConfig("asset-priority-v3", "asset-priority-v2")
+		_ = store.ActivateAssetPriorityModelConfig("asset-priority-v4", "asset-priority-v3")
 	})
 
-	// List models: built-in v3 active, v2 shadow.
+	// List models: the built-in active model and its shadow comparator are listed.
 	rec := httptest.NewRecorder()
 	s.listAssetPriorityModels(rec, httptest.NewRequest(http.MethodGet, "/api/asset-priorities/models", nil))
 	if rec.Code != http.StatusOK {
@@ -45,7 +45,7 @@ func TestAssetPriorityModelAndCalibrationHTTP(t *testing.T) {
 	// Upsert a new inactive version.
 	version := fmt.Sprintf("api-model-%d", time.Now().UnixNano())
 	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM asset_priority_model_configs WHERE model_version=$1`, version) })
-	body := fmt.Sprintf(`{"model_version":%q,"description":"api test","config":{"algorithm":"branched_v3","inspection_only_cap":44}}`, version)
+	body := fmt.Sprintf(`{"model_version":%q,"description":"api test","config":{"algorithm":"bounded_v4","inspection_only_cap":44}}`, version)
 	rec = httptest.NewRecorder()
 	s.upsertAssetPriorityModel(rec, httptest.NewRequest(http.MethodPost, "/api/asset-priorities/models", strings.NewReader(body)))
 	if rec.Code != http.StatusCreated {

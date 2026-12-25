@@ -1023,9 +1023,6 @@ ORDER BY ar.local_id,
 			value := effective.Float64
 			summary.EffectiveScore = &value
 		}
-		if summary.EffectiveBand == "" {
-			summary.EffectiveBand = AssetPriorityBand(summary.EffectiveScore)
-		}
 		counts[assetID]++
 		asset := byID[assetID]
 		if asset == nil || asset.Priority != nil {

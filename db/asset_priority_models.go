@@ -77,7 +77,7 @@ func (s *AssetStore) GetAssetPriorityModelConfig(modelVersion string) (*AssetPri
 }
 
 // ActiveAssetPriorityModelConfig returns the live scoring configuration, or
-// nil when no row is flagged active (callers then use the built-in v3 default).
+// nil when no row is flagged active (callers then use the built-in default).
 func (s *AssetStore) ActiveAssetPriorityModelConfig() (*AssetPriorityModelConfig, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("asset store is unavailable")

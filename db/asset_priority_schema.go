@@ -400,6 +400,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_asset_priority_model_shadow
 INSERT INTO asset_priority_model_configs(model_version, active, shadow, description, config_json)
 VALUES
 (
+    'asset-priority-v4',
+    false,
+    false,
+    'Bounded v4 scorer: fixed-denominator weights per branch, continuous component values and a structural inspection-only ceiling.',
+    '{
+      "algorithm": "bounded_v4",
+      "weights": {
+        "risk_backed": {"weakness": 60, "exposure": 20, "impact": 10, "inspection_value": 10},
+        "inspection_only": {"exposure": 20, "impact": 15, "inspection_value": 65}
+      },
+      "inspection_only_cap": 59,
+      "band_critical": 80,
+      "band_high": 60,
+      "band_normal": 35,
+      "freshness_hours": {"http": 168, "service": 168, "scan_candidate": 336, "risk_signal": 720},
+      "cooldown_hours": {"http": 72, "service": 168, "profile": 168},
+      "diversity_per_asset": 2
+    }'::jsonb
+),
+(
     'asset-priority-v3',
     false,
     false,
@@ -440,19 +460,42 @@ VALUES
 )
 ON CONFLICT (model_version) DO NOTHING;
 
-UPDATE asset_priority_model_configs
-SET active = true, updated_at = now()
-WHERE model_version = 'asset-priority-v3'
-  AND NOT EXISTS (SELECT 1 FROM asset_priority_model_configs WHERE active);
+-- One-time default selection for v4. The flag keeps later operator choices
+-- (for example deliberately re-activating v3) from being overridden on the
+-- next restart. An installation that already runs a custom active model is
+-- left alone.
+CREATE TABLE IF NOT EXISTS asset_priority_schema_flags (
+    flag       TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-UPDATE asset_priority_model_configs
-SET shadow = true, updated_at = now()
-WHERE model_version = 'asset-priority-v2'
-  AND NOT EXISTS (SELECT 1 FROM asset_priority_model_configs WHERE shadow)
-  AND NOT EXISTS (
-      SELECT 1 FROM asset_priority_model_configs
-      WHERE model_version = 'asset-priority-v2' AND active
-  );
+DO $$
+DECLARE
+    cur_active TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM asset_priority_schema_flags WHERE flag = 'model_v4_default') THEN
+        RETURN;
+    END IF;
+    SELECT model_version INTO cur_active FROM asset_priority_model_configs WHERE active LIMIT 1;
+    IF cur_active IS NULL OR cur_active = 'asset-priority-v3' THEN
+        UPDATE asset_priority_model_configs SET active = false, updated_at = now() WHERE active;
+        UPDATE asset_priority_model_configs SET active = true, updated_at = now()
+        WHERE model_version = 'asset-priority-v4';
+        IF NOT EXISTS (
+            SELECT 1 FROM asset_priority_model_configs
+            WHERE shadow AND model_version <> 'asset-priority-v2'
+        ) THEN
+            UPDATE asset_priority_model_configs SET shadow = false, updated_at = now() WHERE shadow;
+            UPDATE asset_priority_model_configs SET shadow = true, updated_at = now()
+            WHERE model_version = 'asset-priority-v3';
+        END IF;
+        IF to_regclass('asset_entry_shadow_scores') IS NOT NULL THEN
+            DELETE FROM asset_entry_shadow_scores;
+        END IF;
+    END IF;
+    INSERT INTO asset_priority_schema_flags(flag) VALUES ('model_v4_default')
+    ON CONFLICT (flag) DO NOTHING;
+END $$;
 
 CREATE OR REPLACE FUNCTION asset_priority_active_config()
 RETURNS jsonb LANGUAGE sql STABLE AS $$

@@ -1,8 +1,8 @@
 # 资产入口优先级设计与当前实现
 
-> 状态：v3 已落地，当前默认评分模型为 `asset-priority-v3`，画像模型为 `asset-profile-v2`。在线模型配置、影子双算与切换、工具执行层动作日志、周期校准建议均已接入。第 10.1 节保留上线前 v2 数据基线，第 10.2 节起记录 v3 设计及实际落地状态。
+> 状态：v4 已落地，当前默认评分模型为 `asset-priority-v4`（算法 `bounded_v4`），`asset-priority-v3` 保留为 shadow/replay 对照；画像模型为 `asset-profile-v2`。在线模型配置、影子双算与切换、工具执行层动作日志、周期校准建议均已接入。第 10.1 节保留上线前 v2 数据基线，第 10.2 节起记录 v3 设计、v4 迭代及实际落地状态。
 >
-> 核对日期：2026-12-24。第 1–8 节描述当前代码行为；第 10 节说明目标、落地结果和仍受数据条件限制的部分。
+> 核对日期：2026-12-25。第 1–8 节描述当前代码行为（默认 v4）；第 10 节说明目标、v3/v4 迭代结果和仍受数据条件限制的部分。
 >
 > 一句话概括：优先级是外网资产上的一个派生字段，取该资产各入口的最高分；它不绑定任务，重算只读取已存证据，不发起扫描或网络探测。Planner 在任务已批准范围内复用同一评分，并叠加覆盖状态、覆盖轮换和决策审计。
 
@@ -13,17 +13,17 @@
 - **入口级评分、资产级展示。** `asset_entry_scores` 按 `(asset_ref_id, entry_kind, entry_key)` 保存最新入口评分，并带 `score_basis`；资产列表的 `assets[].priority` 按有效分取该资产最高入口，并附带原始分、有效分、档位、入口数量、状态、画像完整度和时间。
 - **不依赖任务。** 外网资产列表、资产详情、单资产重算和按企业/未归属/全部外网范围批量重算都不要求任务；评分只读数据库中的已有证据。
 - **三类入口。** 当前只生成 `asset`、`web_endpoint`、`network_service`。入口类型限制也写在数据库 CHECK 中。
-- **双分支可解释评分。** `risk_backed` 使用 `weakness 45 / exposure 25 / impact 15 / inspection_value 15`；`inspection_only` 使用后三项并把结果硬封顶 59。未知分项退出分母，可定位入口不再因资料不足返回空分。无法定位才是 `unobserved / insufficient_data`。
+- **双分支、固定分母的可解释评分（v4）。** `risk_backed` 使用 `weakness 60 / exposure 20 / impact 10 / inspection_value 10`，`inspection_only` 使用 `exposure 20 / impact 15 / inspection_value 65` 并按 `inspection_only_cap`（默认 59）缩放。权重是固定的分数份额：每个适用分项贡献 `weight × normalized`，缺失分项记 0 且不重算分母，因此新增证据只会让分数上升或不变；五个分项都使用 0–1 连续值，避免了 v3 把大量入口堆在 59 分的问题。可定位入口都有分，无法定位才是 `unobserved / insufficient_data`。
 - **独立质量字段。** `confidence`、`profile_completeness` 与 `priority_score` 分开存储；证据过期可产生 `stale`，但不把旧分数静默清零。
 - **入口证据传导。** HTTP 入口接入风险情报、finding 和精确 URL 扫描候选；服务入口接入 finding、风险情报和精确服务键候选。finding 优先按绑定流量的 URL 归入口，无更窄引用时才从父资产受控继承并标注 `inherited_from=asset`。
 - **反馈与审计统一。** 有效分在资产列表、排序筛选、档位计数、公司 Top、详情、解释接口和 Planner 中采用同一口径。人工反馈只调整有效分，不回写原始分。
-- **自动重算与模型升级。** 证据触发器写入持久化重算队列；服务内置 singleton worker 认领、重算、完成后删除或失败退避。启动时会把没有 v3 分数行的外网资产排入回填，并把升级前的旧模型快照保存在 `asset_entry_score_shadow`。
+- **自动重算与模型升级。** 证据触发器写入持久化重算队列；服务内置 singleton worker 认领、重算、完成后删除或失败退避。启动时会把没有当前模型分数行的外网资产排入回填，并把升级前的旧模型快照保存在 `asset_entry_score_shadow`。默认模型从 v3 切到 v4 只执行一次：`asset_priority_schema_flags` 记录 `model_v4_default` 已应用，之后操作员重新激活旧版本或自定义版本不会被重启覆盖；升级时没有自定义 active 版本的安装会同时把 shadow 设为 v3。
 - **Planner 主动注入。** 每轮 situational 上下文末尾读取已保存快照，注入 Top 5 候选、依据、缺口、推荐动作、最近动作/冷却、最近决策；因近期策略阻断的入口单独标 `BLOCKED`，不占可执行名次。
 - **动作闭环。** `asset_entry_action_log` 保存入口身份、动作类型、检查类别、结果、新证据计数、耗时/成本；`GET/POST /api/asset-priorities/actions` 支持执行包装回报结果。新证据触发重算；`success_no_new_info` 对同入口同类别降温，`blocked` 输出机器可读原因。
 - **执行层自动动作日志。** 任务运行中的可执行工具由 `agent/asset_priority_action_log.go` 统一包装：调用前解析资产/URL/服务目标并快照证据水位，调用后比较 HTTP、服务、DNS、证书、画像与 finding 变化，同时解析工具返回的 JSON 计数和证据 ID，自动写入结果分类。工具输入和返回保持不变。
 - **版本化模型配置与影子双算。** `asset_priority_model_configs` 保存算法、权重、`inspection_only` 上限、档位阈值、时效、冷却与多样性配置；每次评估同时用 active 与 shadow 配置双算并写 `asset_entry_shadow_scores`（任务内评估同样写回）。`GET /api/asset-priorities/models`、`POST .../models`、`POST .../models/activate` 和 `GET .../shadow` 提供查看、创建新版本、切换与差异对比；active 版本不可原地修改。
 - **周期校准建议。** `GET /api/asset-priorities/calibration` 基于动作结果、重复无新信息动作、阻断率、反馈分布与当前入口覆盖，返回结构化建议和可提交的 suggested config；worker 每 7 天最多持久化一条评估快照到 `asset_priority_calibration_runs`。校准只给建议，不自动修改 active 模型。
-- **列表与界面。** 外网六类资产展示有效分、档位和 `score_basis`；排序、档位筛选、侧栏计数均采用有效分。资产详情展示 raw/effective、反馈调整、四分项和画像字段来源状态。
+- **列表与界面。** 外网六类资产展示有效分（保留 1 位小数）、档位和 `score_basis`；排序、档位筛选、侧栏计数均采用有效分。资产详情展示 raw/effective、反馈调整、四分项（`normalized`、对总分的 `contribution`、展示用 `rating`，`exposure` 以 0–3 级显示）和画像字段来源状态。
 - **三域界面约束保持。** 外网、内网、云默认都进入“总览”；优先级评分目前只覆盖外网。内网资产、内网采集源、观测和关系仍强制绑定具体公司，数据库触发器兜底。
 
 ### 1.2 已核实的当前边界
@@ -36,6 +36,9 @@
 - **在线影子与升级基线并存。** `asset_entry_shadow_scores` 保存同一轮评估的 active 与 shadow 双算结果，用于在线对比；旧的 `asset_entry_score_shadow` 继续保留模型升级前的历史快照，二者用途不同。
 - **置信度的覆盖面有限。** 仅“当前直接暴露 + 精确入口扫描候选”会计算 `confidence`，资产级入口仍为空；界面暂未渲染该值。
 - **背景回填依赖 worker 启动。** 已有库升级后由 `asset-priority-recompute` singleton 首次启动排队回填；未运行服务时仍需手动刷新兜底。
+- **同分只来自证据相同。** v4 预演中最大的同分组是 895 个没有任何观测、开放端口、技术栈或高价值命名的裸 IP 资产（13.61 分），其次是 226 个同为 13.69 分的同型资产。模型不使用资产 ID、随机数或来源数量制造差异；要让这些入口拉开差距，需要先补一次端口或 HTTP 观测。
+- **业务影响未知时按 0 贡献。** 操作员未标注 `impact` 时该分项适用标记为 false、贡献为 0，但权重仍占固定分母：`risk_backed` 在无影响标注时最高 90 分（仍可达 `critical`），`inspection_only` 最高 50.15 分（仍可达 `normal`）。标注 `1/5` 视为中性基线，`2–5/5` 单调加分，因此任何标注都不会拉低既有评分。
+- **v4 的模型参数仍在配置表内。** 权重、上限、档位阈值、时效、冷却和多样性上限可经新版本切换；`inspection_value` 的因子结构（60/15/15/10/10/5 及其规则）属于算法实现，调整它需要发布新模型版本。
 
 ## 2. 问题定义与边界
 
@@ -61,14 +64,14 @@
 
 ### 3.2 输出字段
 
-- `priority_score`：模型原始分 `0–100`；仅无法定位的 `unobserved` 入口为 `NULL`。
-- `priority_band`：原始档位 `critical / high / normal / low / insufficient_data`；`inspection_only` 硬封顶 59，不会产出 `high/critical`。
+- `priority_score`：模型原始分 `0–100`，保留两位小数；仅无法定位的 `unobserved` 入口为 `NULL`。`inspection_only` 的实际分布区间是 `0–inspection_only_cap`（默认 `0–59`）。
+- `priority_band`：原始档位 `critical / high / normal / low / insufficient_data`；v4 把 `inspection_only` 的加权结果整体缩放到上限 `inspection_only_cap`（默认 59），而配置校验要求该上限低于 `band_high`（默认 60），因此不会产出 `high/critical`。
 - `score_basis`：`risk_backed / inspection_only / unobserved`。
-- `effective_score`：叠加有效人工反馈后用于消费面排序的值；`inspection_only` 反馈后仍不超过 59。`effective_band` 由有效分重新映射。
+- `effective_score`：叠加有效人工反馈后用于消费面排序的值；`inspection_only` 反馈后仍不超过活动模型的上限（v4 默认 59）。`effective_band` 由有效分按活动模型阈值重新映射。
 - `confidence`：`0–100` 或 `NULL`，独立于主分；仅当前直接暴露且存在精确入口扫描候选时计算。
 - `profile_completeness`：`0–100`；`profile_status` 实际产出 `current / incomplete / stale`，`not_applicable` 仍仅存在于约束。
 - `score_status`：证据变化可置 `stale`；worker 认领时置 `recompute_pending`，重算成功回到 `current`，超过重试上限置 `error`。
-- `score_components`：四个分项、权重、适用状态、证据 ID/摘要、画像字段来源（`profile_fields`）、`inspection_value` 逐项 breakdown 和可选置信度。
+- `score_components`：四个分项各自的 `weight`、`applicable`、`rating`（展示用 1–5 投影；`exposure` 为 0–3 级并带 `scale_max=3`）、`normalized`（0–1 连续值）、`contribution`（对该入口 ceiling 的分数贡献）、证据 ID/摘要、`weakness.breakdown`（每条证据的强度、来源、角色、是否继承）与 `weakness.corroboration_bonus`、`inspection_value.breakdown` 逐因子得分，以及画像字段来源（`profile_fields`）和可选置信度。
 - `reasons`、`missing_data`：用于解释和定位资料缺口；历史 `trigger_reason` 记录手动、任务、证据事件或模型回填来源。
 - 全局解释接口同时返回 `business_impact`、活动 `feedback`、`effective_score` 与 `effective_band`。
 - 任务候选另返回 `eligibility_status`、`task_fit`、`block_reason`、`coverage_state`、`next_action`、`needs_finding_review / refresh / rotation`、`recommended_actions`（含可用性、冷却截止时间和阻断原因）以及 `blocked_candidates`。
@@ -77,29 +80,53 @@
 
 ### 4.1 主分计算
 
-适用分项先映射到 `0–5`，再按适用权重归一：
+每个分项先算出 0–1 的连续值 `normalized`（`rating` 只是便于界面比较的 1–5 展示投影），再按分支固定权重求和并乘以分支 ceiling：
 
 ```text
-priority_score = Σ(weight_i × rating_i) / (Σ(weight_i) × 5) × 100
+priority_score = ceiling × Σ( weight_i / 100 × normalized_i )
 ```
 
-| 分支 | 触发条件 | 参与分项与权重 | 上限 |
+| 分支 | 触发条件 | 固定权重（合计 100） | ceiling |
 | --- | --- | --- | --- |
-| `risk_backed` | 存在当前弱点证据（活跃 finding、精确扫描候选或严格匹配风险情报） | `weakness 45`、`exposure 25`、`impact 15`、`inspection_value 15` | 100 |
-| `inspection_only` | 无当前弱点证据，但入口可定位 | `exposure 25`、`impact 15`、`inspection_value 15` | 硬封顶 59 |
+| `risk_backed` | 存在当前弱点证据（活跃 finding、精确扫描候选或严格匹配风险情报） | `weakness 60`、`exposure 20`、`impact 10`、`inspection_value 10` | 100 |
+| `inspection_only` | 无当前弱点证据，但入口可定位 | `exposure 20`、`impact 15`、`inspection_value 65` | `inspection_only_cap`（默认 59） |
 | `unobserved` | 没有可用 host/URL/service 定位 | 无 | `NULL / insufficient_data` |
 
-未知分项退出分母，不再使用“适用权重合计 60”的门槛。业务影响未知不阻止出分；已标注则参与加权。同分时 `risk_backed` 排在 `inspection_only` 前。
+- **缺失分项记 0，不退出分母。** v3 按“适用权重合计”动态归一，只有 `inspection_value` 时所有入口都挤到 59，新增低评级分项还会让已有分数下降。v4 的权重是固定的分数份额，任何真实证据只会提高或保持分数，不会重算分母。
+- **检查价值在上限内缩放，而不是事后截断。** `inspection_only` 的加权结果直接乘以 59，所以不同资料缺口得到不同分数，不会全部堆在上限；权重相同的两个入口按分项贡献自然拉开差距。
+- **未知业务影响不阻止出分。** 未标注 `impact` 时该分项为 0 贡献；无影响标注的 `risk_backed` 上限为 90（可达 `critical`），`inspection_only` 上限为 50.15（可达 `normal`）。已标注的 `1/5` 视为中性 0，`2–5/5` 映射到 `0.25–1.0`。
+- **同分排序。** 分数相同时 `risk_backed` 排在 `inspection_only` 前；`risk_backed` 并不保证永远高于每个 `inspection_only`（弱证据入口可能低于资料缺口极大的登录/管理入口），但高等级证据保持在 `high/critical` 区间。
 
 ### 4.2 当前规则表
 
-`weakness`：finding 严重度映射为 `critical/high -> 5`、`medium -> 4`、`low/unknown -> 3`。只有持久化的服务端 finding proof 让高危 finding 保持原评级；未验证时最高压到 3，并仍需人工复核。扫描候选要求入口键精确匹配且在 14 天内；`confirmed` 最高 4，其余状态最高 3。风险情报按 CPE、产品、版本与厂商严格匹配，过滤通用词和数字误匹配；产品家族 2、精确产品 3、精确版本且版本兼容并满足 KEV / CVSS≥9 / EPSS≥0.5 才到 4。同一分项取最高等级，不相加。
+`weakness`（0–1）：取当前仍有效的证据中最强的一条，加上有界佐证加分。
 
-`exposure`：资产级取 7 天内 HTTP 状态（2）和开放服务（3）的最高值；HTTP 入口按 7 天内直接状态记 2；服务工作键按 7 天内端口观测且 `open` 记 3，非开放记 0，过期不形成当前暴露。
+| 证据 | 取值规则 |
+| --- | --- |
+| finding 严重度 | `critical 1.0`、`high 0.9`、`medium 0.72`、`low 0.45`、`info 0.2`、未知 0.3 |
+| finding 验证状态 | 持久化服务端 proof 通过则保留原值；未验证乘以 `0.85`，仍保留严重度顺序并触发人工复核提示 |
+| 扫描候选 | 入口键精确匹配且 14 天内；`confirmed` 乘以 `0.8`，其他活跃状态乘以 `0.55` |
+| 风险情报 | 严格匹配后的匹配评级 `4 -> 0.8`、`3 -> 0.55`、`2 -> 0.35`、`1 -> 0.2`；资产级继承的匹配评级先降一档，再映射并标 `inherited_from=asset` |
+| 去重与佐证 | 按 `finding:<id>`、`candidate:<id>`、`risk:<cve>` 去重；除最强一条外，每条 `value ≥ 0.3` 的独立证据追加 `0.04`，最多计 2 条（上限 `+0.08`），总分封顶 1.0 |
 
-`impact`：入口级操作员标注的 `1–5` 级业务影响；必须有理由与操作者审计。变更后入队重算。
+`weakness.breakdown` 逐条记录来源、原始严重度/评级、验证或继承标记、`value` 与 `role=strongest / corroboration / not_counted`；重复导入同一条证据不会抬高分数。风险情报的匹配规则（CPE、产品、版本、厂商严格匹配）与 v3 相同：产品家族 2、精确产品 3、精确版本且版本兼容并满足 KEV / CVSS≥9 / EPSS≥0.5 才到 4。
 
-`inspection_value`：可定位入口最低为 1。按画像缺失比例增加 1–3 分，证据陈旧加 1，无直接观测加 1，无观测且无当前扫描候选再加 1，缺少资料的登录/管理/控制台/门户入口加 1；同入口同类别近期 `success_no_new_info` 动作扣 2，最低钳制为 1。结果范围 1–5，逐项记录在 `breakdown` 中。
+`exposure`：资产级取 7 天内 HTTP 状态（2）和开放服务（3）的最高值；HTTP 入口按 7 天内直接状态记 2；服务工作键按 7 天内端口观测且 `open` 记 3，非开放记 0，过期不形成当前暴露。`normalized = rating / 3`（响应中带 `scale_max=3`）：开放服务可贡献该分项的全部权重，HTTP 响应贡献 2/3。
+
+`impact`：入口级操作员标注的 `1–5` 级业务影响；必须有理由与操作者审计。`normalized = (rating - 1) / 4`；变更后入队重算。
+
+`inspection_value`（0–100 原始分，最终 `normalized = raw / 100`，封顶 100）衡量“现在做一次最低成本的检查，预期能获得多少改变判断的新信息”：
+
+| 因子 | 上限 | 计算规则 |
+| --- | ---: | --- |
+| `profile_gaps` | 60 | `缺失比例 × (0.5 + 0.5 × surface)`；`surface=1` 当前直接观测、`0.5` 仅有陈旧观测、`0` 无任何观测。没有观测时缺口只按一半计，因为下一步是成本更高的发现性探测 |
+| `unresolved_fingerprint` | 15 | 有当前直接观测，但仍缺任一低成本可取回的字段：`http_status`、`page_title`、`web_technology`、`web_server`、`service_product`、`service_version`、`service_cpe` |
+| `stale_evidence` | 15 | 入口带过期观测（`profile_status=stale` 或带有 `*_stale` 缺口） |
+| `never_inspected` | 10 | 没有直接或陈旧观测，也没有当前扫描候选 |
+| `high_value_surface` | 10 | 缺失比例 ≥ 25% 且标签或入口键含 `admin / login / console / portal` |
+| `named_locator` | 5 | 没有当前观测，且定位符是主机名而非 IP；可直接做 HTTP/TLS 探测，无需先扫端口 |
+
+同一入口同类别近期 `success_no_new_info` 动作且之后没有新证据时，整个 `inspection_value` 乘以 `0.35`；`blocked` 动作写入阻断原因。每个因子的 `value / points / max_points / reason` 以及冷却项都记录在 `inspection_value.breakdown` 中。可定位入口始终有检查价值，因此 `unobserved` 只用于无法定位的入口。
 
 ### 4.3 档位
 
@@ -111,7 +138,7 @@ priority_score = Σ(weight_i × rating_i) / (Σ(weight_i) × 5) × 100
 | 0–34 | `low` |
 | 无数值 | `insufficient_data` |
 
-`effective_band` 用相同阈值对有效分重新计算。上表是默认 active 配置（`asset-priority-v3`）的阈值；权重、`inspection_only` 上限、档位阈值、时效、冷却与多样性上限均从 `asset_priority_model_configs` 的活动版本读取，可通过新建版本后切换调整。
+`effective_band` 用相同阈值对有效分重新计算。上表是默认 active 配置（`asset-priority-v4`）的阈值；权重、`inspection_only` 上限、档位阈值、时效、冷却与多样性上限均从 `asset_priority_model_configs` 的活动版本读取，可通过新建版本后切换调整。2026-12-25 预演中 `inspection_only` 绝大多数落在 `low`（最高 35.19，仅 1 条进入 `normal`）：没有弱点证据的入口本就不应显示为高优先级，它们在同一档内由数值分数排序。
 
 ### 4.4 置信度
 
@@ -130,6 +157,8 @@ priority_score = Σ(weight_i × rating_i) / (Σ(weight_i) × 5) × 100
 | `network_service` | `host_or_ip 15`、`open_ports 20`、`service_product 20`、`service_version 25`、`service_cpe 20` |
 
 HTTP 与服务入口的 `score_components.profile_fields` 记录每个字段的 `present / source / status`。旧 `assets` 字段没有逐字段观察时间，因此同一来源内字段共享来源级新鲜度。
+
+画像状态：`current` 表示字段齐全且没有过期来源；`stale` 表示至少一个附加的 HTTP/服务观测已超出时效（`missing_data` 会带 `http_observation_stale` / `service_observation_stale`）；其余为 `incomplete`。v4 下资产级、HTTP、服务三类入口都会按此规则产出状态；预演中 `current` 为 0，说明现有数据没有字段齐全的入口，并非状态未计算。
 
 ### 4.6 时效与证据
 
@@ -175,11 +204,11 @@ HTTP 与服务入口的 `score_components.profile_fields` 记录每个字段的 
 - 风险情报：从 `risk_intel_cves.matched_assets` 读预关联资产，再按入口观测到的 CPE、产品/版本、HTTP Server、TLS、技术栈等做严格匹配；资产级继承产品在 HTTP 子入口命中时降一档并标 `inherited_from=asset`。CVE 命中只作为支持信号。
 - 操作员标注：按入口身份保存，任务内写入再次校验 scope。
 
-同一入口同一分项取最高等级，证据 ID 与摘要留在 `score_components / reasons`；没有独立 signal 分组表或来源独立性识别。
+v3 对同一入口同一分项取最高等级；v4 的 `weakness` 改为“最强一条 + 有界佐证加分”，仍不重复计同一条证据。证据 ID 与摘要留在 `score_components / reasons`；没有独立 signal 分组表或来源独立性识别，佐证加分只按去重后的证据条数封顶，不推断来源是否真正独立。
 
 ### 6.2 排序反馈与有效分
 
-`key +8 / false_positive -15 / defer -25`。`effective_score` 对原始分加调整后夹在 `0–100`，且 `inspection_only` 反馈后再封顶 59；不修改原始分或历史。新反馈撤销旧反馈；API 默认 `defer` 7 天、其他 14 天，数据库允许 1 小时至 180 天，UI 提供 7/14/30/90 天。以下消费面统一使用有效分：资产列表摘要与列、`sort=priority`、档位筛选与 `PriorityBandCounts`、`TopPriorityAssets`、公司 Top、详情/解释接口、任务候选和 Planner 注入。撤销或过期在下次读取立即恢复。
+`key +8 / false_positive -15 / defer -25`。`effective_score` 对原始分加调整后夹在 `0–100`，且 `inspection_only` 反馈后仍不超过活动模型的 `inspection_only_cap`（v4 默认 59）；不修改原始分或历史。新反馈撤销旧反馈；API 默认 `defer` 7 天、其他 14 天，数据库允许 1 小时至 180 天，UI 提供 7/14/30/90 天。以下消费面统一使用有效分：资产列表摘要与列、`sort=priority`、档位筛选与 `PriorityBandCounts`、`TopPriorityAssets`、公司 Top、详情/解释接口、任务候选和 Planner 注入。撤销或过期在下次读取立即恢复。
 
 ### 6.3 失效、重算与历史
 
@@ -192,6 +221,7 @@ HTTP 与服务入口的 `score_components.profile_fields` 记录每个字段的 
 ### 7.1 资产页
 
 - 外网六类资产显示有效分、有效档位与 `score_basis`；`inspection_only` 以中性“待补查”表达，不采用高危配色。无行显示 `—`。
+- 分数与分项评级保留 1 位小数（整数不带 `.0`），否则 v4 的连续分在列表里会被四舍五入成同样的整数而看不出差别；资产详情分项显示 `rating/scale_max`，`exposure` 因此显示为 `x/3`。
 - `sort=priority` 按有效分降序，NULL 靠后，同分 `risk_backed` 优先，再按 stale、时间、ID 稳定；栏筛与侧栏数量使用同一 LATERAL 与有效档位。
 - 外网页头“Update asset priorities”和单资产刷新保留为立即重算兜底；后台 worker 自动处理证据变化与模型回填。
 - 资产详情列出入口，显示 raw/effective、反馈调整、四分项、画像完整度、字段来源与状态、理由、业务影响、动作冷却/阻断及入口列表；`confidence` 与历史时间线 API 已有但 UI 尚未完整展示。
@@ -231,7 +261,8 @@ HTTP 与服务入口的 `score_components.profile_fields` 记录每个字段的 
 - `asset_entry_score_history`：追加式完整评分快照与 `trigger_reason`，触发器禁止修改/删除。
 - `asset_entry_score_shadow`：升级前旧模型快照，唯一键包含模型版本，用于离线对比。
 - `asset_entry_shadow_scores`：在线双算结果，按 `(score_id, shadow_model_version)` 保存 active/shadow 分数、档位、basis、差值、分项与缺失字段。
-- `asset_priority_model_configs`：版本化评分配置；`active` 与 `shadow` 各有 partial unique index，内置默认 active=`asset-priority-v3`、shadow=`asset-priority-v2`；active 版本不可修改。
+- `asset_priority_model_configs`：版本化评分配置；`active` 与 `shadow` 各有 partial unique index。内置默认 active=`asset-priority-v4`、shadow=`asset-priority-v3`，`asset-priority-v2` 保留为历史回放；active 版本不可修改。schema 会幂等写入 v2/v3/v4 三行配置，默认切换由下一行的标志位只执行一次。
+- `asset_priority_schema_flags`：记录一次性 schema 动作（当前仅 `model_v4_default`）。有该标记后，重启不会把操作员重新激活的 v3 或自定义版本改回 v4；只有当前 active 为空或仍是 v3 时，升级才会自动切到 v4 并把 shadow 调整为 v3。
 - `asset_priority_calibration_runs`：周期校准评估快照，保存评估时间、active 版本、状态、动作总数与完整建议 JSON。
 - `asset_entry_business_impact` 与其 history：业务影响当前值及追加历史。
 - `asset_entry_priority_feedback`：带 verdict/reason/model_version/expires_at/revoked_at，读取最新有效一条。
@@ -252,9 +283,9 @@ HTTP 与服务入口的 `score_components.profile_fields` 记录每个字段的 
 - 迁移 `0124_intranet_asset_company_binding.sql` 在发现已有未归属内网记录时会中止并列出表名，要求人工先完成归属，不做猜测；
 - 这一约束独立于优先级评分；优先级当前只覆盖外网。
 
-## 10. v3 优化设计、落地结果与边界
+## 10. v3/v4 优化设计、落地结果与边界
 
-> 10.1 是上线前基于 v2 的线上快照，保留为问题依据；10.2 起因 v3 落地而新增。P0、v3 双分支评分、有效分统一、重算队列、动作记录/冷却、Planner 注入、执行层自动动作日志、版本化模型配置、在线影子双算与切换、周期校准建议和快照均已落地；仍受数据与接入范围限制的部分见第 1.2 节与 11.1 节。
+> 10.1 是上线前基于 v2 的线上快照，保留为问题依据；10.2 起因 v3 落地而新增；10.4.7 记录 2026-12-25 落地的 v4 评分模型。P0、v3 双分支评分、有效分统一、重算队列、动作记录/冷却、Planner 注入、执行层自动动作日志、版本化模型配置、在线影子双算与切换、周期校准建议和快照均已落地；v4 在其上修复动态归一造成的分数堆积与不单调，并把检查价值改为按可操作缺口排序。仍受数据与接入范围限制的部分见第 1.2 节与 11.1 节。
 
 ### 10.1 线上核实：为什么大量入口算不出
 
@@ -364,9 +395,9 @@ P0 四项互相独立，可以并行实现。目标是不改评分公式，先�
 
 验收：写一条反馈后，列表列、排序、档位计数、公司 Top、Planner 候选五处同时反映同一顺序；撤销或到期后同时恢复；原始评分与历史不被反馈改写。
 
-### 10.4 P1：评分模型 v3（检查优先级）
+### 10.4 P1：评分模型 v3（检查优先级，历史设计）
 
-P1 直接解决 10.1 的 2401 个空分与区分度问题，依赖 P0 的画像字段和自动重算提供干净输入；P2 上线后再把动作结果与冷却接入检查价值。P1 不改授权和执行门禁，弱点、暴露、影响的评级映射先沿用 v2，避免一次改动同时动两个变量。
+P1 直接解决 10.1 的 2401 个空分与区分度问题，依赖 P0 的画像字段和自动重算提供干净输入；P2 上线后再把动作结果与冷却接入检查价值。P1 不改授权和执行门禁，弱点、暴露、影响的评级映射先沿用 v2，避免一次改动同时动两个变量。v3 的权重与动态归一只在 `asset-priority-v3` 回放配置下使用，当前默认模型与公式见第 4 节和 10.4.7。
 
 #### 10.4.1 输出字段与分数语义
 
@@ -417,7 +448,7 @@ v2 只衡量已有证据指向的风险大小，资料越少越容易空分，�
 
 #### 10.4.5 模型版本、配置与影子运行（落地结果）
 
-- 评分与画像已分别写 `model_version`（默认 `asset-priority-v3`）、`profile_model_version=asset-profile-v2`；历史用 `trigger_reason` 区分来源。算法、两分支权重、`inspection_only` 上限、档位阈值、证据时效、冷却与多样性上限全部来自 `asset_priority_model_configs` 的活动版本；SQL 有效分计算通过 `asset_priority_active_config()` / `asset_priority_config_number()` 读取同一配置，Go 与 SQL 口径一致。
+- 评分与画像已分别写 `model_version`（当前默认 `asset-priority-v4`）、`profile_model_version=asset-profile-v2`；历史用 `trigger_reason` 区分来源。算法、两分支权重、`inspection_only` 上限、档位阈值、证据时效、冷却与多样性上限全部来自 `asset_priority_model_configs` 的活动版本；SQL 有效分计算通过 `asset_priority_active_config()` / `asset_priority_config_number()` 读取同一配置，agent 侧有效分通过 `priorityEffectiveScoreWithConfig` 使用同一份活动配置，Go 与 SQL 口径一致（`db` 包中早期硬编码 59/80/60/35 的未使用 Go 辅助函数已移除，避免配置修改后出现第二套口径）。
 - 每次重算会用 active 配置产出 live 分数，同时用 shadow 配置重算同一批入口并写入 `asset_entry_shadow_scores`。任务内评估与全局评估走同一双算路径，避免任务重算后 shadow 行陈旧。对比接口输出空分数量、`risk_backed` / `inspection_only` 数量、rescue/lost、basis 变化、档位迁移、平均分差以及 Top K 重叠和最大差值样本。
 - 新版本通过 `POST /api/asset-priorities/models` 保存，active 版本不可原地修改；`POST /api/asset-priorities/models/activate` 在同一事务中切换 active/shadow 标记、清空旧配对影子结果并排队全量重算，下一次评估即按新配置执行，无需重启。切换是全局的，没有企业级灰度；回退即重新激活旧版本。
 - 升级前的历史基线仍保存在 `asset_entry_score_shadow`，用于对比升级前后；在线双算使用独立的 `asset_entry_shadow_scores`，两组数据互不覆盖。
@@ -427,6 +458,45 @@ v2 只衡量已有证据指向的风险大小，资料越少越容易空分，�
 不再统一 30 天，按来源与字段类型分别定义，例如：直接 HTTP 状态与端口开放 7 天，TLS 指纹与版本 30 天，被动索引 14 天，风险情报 30 天，finding 以活跃状态为准。时效属于画像元数据，读取时算出字段级新鲜度；超过时效只降权、标旧或提高检查价值，不把已有分数静默清零。
 
 验收：在线上同规模数据上，可定位入口数值覆盖率、空分原因只剩 `unobserved`、`risk_backed` 与 `inspection_only` 的档位边界正确、最高分并列比例下降，且人工抽查 Top 20 能逐条说出得分依据。
+
+#### 10.4.7 v4：固定分母、连续分项与可操作检查价值（2026-12-25 落地）
+
+v3 消除了结构性空分，但 2026-12-25 线上只读核对显示它把分数压成了少数几个值：2605 条评分中 **1913 条（73.4%）正好 59 分**，保留 1 位小数只有 13 个不同分值，平均分 56.95，`inspection_only` 的 2356 条全部落在 `normal` 档，没有任何 `low`。根因是动态归一并事后截断：`inspection_only` 只有 `inspection_value` 一个适用分项时，权重合计只有 15，任何正的检查价值都会把结果顶到 59；同时新增一个低评级分项会扩大分母，让已有风险分不升反降。`impact` 标注 0 条、`confidence` 全空、动作日志 0 条，也让置信度与冷却尚未真正参与线上排序。
+
+v4 不改入口、字段和双分支语义，只替换计算方式并新增 `bounded_v4` 算法：
+
+1. **固定分母 + 分支 ceiling。** 权重固定为 100 的份额，缺失分项贡献 0 而不退出分母；`risk_backed` 权重 `weakness 60 / exposure 20 / impact 10 / inspection_value 10`、ceiling 100；`inspection_only` 权重 `exposure 20 / impact 15 / inspection_value 65`、ceiling 为 `inspection_only_cap`（默认 59）。这保证了证据单调性：新增任意真实证据只会让分数上升或不变。完整公式与权重表见 4.1。
+2. **所有分项改为连续值。** `weakness` 用严重度值表（critical 1.0 / high 0.9 / medium 0.72 / low 0.45 / info 0.2 / 未知 0.3），未验证 finding ×0.85、确认扫描候选 ×0.8、其他候选 ×0.55、外部风险情报按匹配评级 4→0.8 / 3→0.55 / 2→0.35 / 1→0.2，继承信号先降一档；去重后取最强一条，再按最多两条 `value ≥ 0.3` 的独立佐证各 +0.04（封顶 1.0）。`exposure` 由实际最高评级 3 归一（HTTP 2/3、开放服务 1.0），修复 v3 用 `/5` 导致该分项永远只用得到 60% 权重的问题。`impact` 用 `(rating-1)/4`，`1/5` 为中性、`2–5/5` 单调加分。`inspection_value` 改为 0–100 原始分（见 4.2 的因子表）。
+3. **检查价值按“可操作的缺口”排序。** 如果直接把“无直接观测 +15、从未检查 +5、缺失比例 55 分”相加，模型会奖励空白本身：没有任何资料、没有任何开放端口的裸 IP 会排在已经确认存活、只缺标题/技术栈/版本的 HTTP 入口之前，与“最可能带来突破的入口”相反。v4 因此按可执行性折算：画像缺口只在有当前直接观测证明该 surface 存在时按 100% 计入，仅有陈旧观测按 75%，完全无观测按 50%；有当前观测但仍缺可由一次低成本检查补齐的字段（状态、标题、技术栈、Server、产品、版本、CPE）额外 +15；有主机名定位符但尚无观测 +5（可直接 HTTP/TLS 探测，无需先扫端口）；保留陈旧证据 15、从未检查 10、登录/管理/控制台/门户命名 10。
+4. **冷却作用于检查价值。** 同入口同类别近期 `success_no_new_info` 且之后没有新证据时，`inspection_value` 整体乘以 `0.35`，不再从 5 级评级里硬扣 2 分；HTTP/服务入口的 `selection reason` 同步带出冷却说明。
+5. **默认切换一次生效。** schema 幂等写入 v4 配置行，并通过 `asset_priority_schema_flags.model_v4_default` 只执行一次切换：当前 active 为空或仍为 v3 时切到 v4、把 shadow 设为 v3、清空旧的在线影子结果；已有自定义 active 版本时保持不动。`agent.AssetPriorityV3ModelConfig()` 保留 v3 回放配置，`asset-priority-v3` 行继续作为 shadow 使用。部署后 worker 的 `EnqueueAssetPriorityModelBackfill` 会为没有 v4 分数行的外网资产排队重算。
+
+**预演结果。** 将线上库克隆到临时库 `suncrow_preview`，用同一份 v4 代码对 1785 个外网资产的 2605 个入口全量重算（不触碰线上库）：
+
+| 指标 | 线上 v3（同日只读） | v4 预演 |
+| --- | ---: | ---: |
+| 入口数 / 有数值 | 2605 / 2605 | 2605 / 2605 |
+| 正好 59 分 | 1913（73.4%） | 0 |
+| 不同分值（1 位小数 / 2 位小数） | 13 / 13 | 92 / 95 |
+| 平均分 / 最高分 | 56.95 / 70.00 | 21.63 / 72.50 |
+| `≥ 60` 的入口 | 57 | 34 |
+| 最大同分组 | 1913（73.4%，同为 59） | 895（34.4%，同为 13.61 的无证据裸 IP） |
+| `inspection_only` 档位 | 2356 条全部 `normal` | 2355 `low` + 1 `normal`，0 条 `high/critical` |
+| `risk_backed` 档位 | 57 `high` + 192 `normal` | 34 `high` + 214 `normal` + 1 `low` |
+| `profile_status` | 无 `current` | 2407 `incomplete` / 198 `stale` / 0 `current` |
+
+分类型预演（分数范围）：
+
+| 入口类型 | basis | 数量 | 平均 | 最低 | 最高 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `asset` | `risk_backed` | 125 | 54.21 | 26.10 | 72.20 |
+| `web_endpoint` | `risk_backed` | 109 | 46.22 | 37.33 | 65.53 |
+| `network_service` | `risk_backed` | 15 | 61.88 | 47.15 | 72.50 |
+| `asset` | `inspection_only` | 1660 | 16.59 | 11.31 | 35.19 |
+| `web_endpoint` | `inspection_only` | 351 | 22.76 | 10.17 | 34.71 |
+| `network_service` | `inspection_only` | 345 | 23.41 | 13.52 | 27.91 |
+
+预演里排序符合预期：最高的是带 1 条未验证 high finding + 1 条佐证证据的 443 服务（`goldengate.grammarly.com`，72.50，`high`）；`inspection_only` 最高的是已有观测、资料缺 60% 的管理入口 `admin.coda.io` 资产级入口（35.19，`normal`），其次是缺标题/技术栈的 `admin.coda.io/healthz` 与 `gateway.superhuman.com/login/api/v1`（34.71，仅比 `normal` 阈值低 0.29）。资料更完整的存活入口回落到约 10–19 分；完全没资料但可定位的裸主机名 15.53、裸 IP 13.61。895 个裸 IP 仍同分，因为它们的证据完全相同；模型不使用资产 ID、随机数或来源数量制造差异。唯一的 `risk_backed` `low` 是 `capi.superhuman.com`（26.10）：只有一条低严重度未验证 finding、没有当前暴露，低于资料缺口极大的管理入口属于预期的跨分支交叠，而不是规则例外。
 
 ### 10.5 P2：动作结果闭环与校准
 
@@ -468,10 +538,12 @@ P1 的 `inspection_value` 先按已有资料估算；P2 把动作执行结果接
 | Top K 采纳率 | 注入区块或候选队列 Top K 中被 `selected` 的入口占比 | 检验排序是否贴近实际决策 |
 | 有效发现率 | 选定入口后 N 天内产生新 finding、关键新事实或补全关键指纹的比例 | 检验选得准不准 |
 | 单位有效发现成本 | 产生一次有效发现所需的动作数与耗时 | 检验是否更省力 |
-| 数值覆盖率 | 可定位外网入口中有数值 `priority_score` 的比例，按入口类型和 `score_basis` 分列 | 检验 v3 是否消除结构性空分 |
+| 数值覆盖率 | 可定位外网入口中有数值 `priority_score` 的比例，按入口类型和 `score_basis` 分列 | 检验当前模型是否消除结构性空分 |
 | 空分原因分布 | `insufficient_data` 的入口数及原因，只应为无法定位或无法形成检查价值 | 防止空分换名字继续存在 |
 | 依据与档位分布 | `risk_backed / inspection_only` 在 `critical / high / normal / low` 各档的入口数 | 检验 `inspection_only` 不越级到高风险档 |
 | 区分度 | 不同分数值的数量、最大同分组占比、Top N 截断线同分数量 | 检验是否又退化成两三个分数值 |
+| 证据单调性 | 新增一条真实证据后同入口分数下降的样本数（应为 0） | 检验固定分母是否被改回动态归一 |
+| 检查价值排序合理性 | `inspection_only` 中“已观测且缺低成本字段”的入口应高于“完全无证据的裸资产”；最高分 `inspection_only` 应是有观测或高价值命名的入口 | 检验检查价值是否又奖励空白 |
 | 人工可信度抽查 | Top 20 中每条能由分项与证据解释、无明显荒谬入选的比例 | 补充纯统计看不到的语义错误 |
 | 重复动作率 | 冷却期内同一入口同一类别再次执行的比例 | 检验 P2 冷却 |
 | 无新信息动作占比 | 结果为 `success_no_new_info` 的动作占比 | 检验是否在做无用功 |
@@ -486,8 +558,8 @@ P1 的 `inspection_value` 先按已有资料估算；P2 把动作执行结果接
 #### 10.6.2 上线门槛（建议值，回放后定稿）
 
 - **P0：** 证据变化后自动重算入队覆盖率 100%；单入口重算 P95 ≤ 5 分钟；HTTP 入口字段齐全时完整度可达 100% 且实际出现 `current`；写反馈后五处消费面顺序一致；Planner 注入后新目标选择的决策记录率 ≥ 95%。
-- **P1：** 以 10.1 的线上快照为基线，可定位入口数值覆盖率 ≥ 99%，`insufficient_data` 只剩无法定位的异常记录；当前有弱点证据的入口全部保持 `risk_backed`；`inspection_only` 全部 ≤ 59 分；原有 108 个有分入口无一被静默清空；最大同分组占比明显下降且 Top 20 抽查可解释；影子回放中同等动作预算下有效发现数不低于 v2、Top 20 命中率高于 v2，且没有高风险入口被系统性降出前列。
-- **P2：** 冷却期内同类重复动作率 < 1%；无新信息动作占比相对基线下降 ≥ 30%；Top 10 满足多样性上限；`blocked` 均带原因；经过至少一个观察周期后，接入动作结果的 v3 在有效发现率上不低于未接动作结果的版本。
+- **P1（v4 预演基线，2026-12-25）：** 可定位入口数值覆盖率 100%，`insufficient_data` 只剩无法定位的异常记录；当前有弱点证据的入口全部保持 `risk_backed`；`inspection_only` 全部 ≤ `inspection_only_cap`（默认 59）且不出现 `high/critical`；正好等于上限的入口从 1913（73.4%）降到 0；1 位小数不同分值从 13 升到 92；最大同分组从 90.4% 降到 34.4%，且剩余同分只出现在证据完全相同的裸 IP 上；`risk_backed` 保持在 `normal/high`（个别只有弱证据且无当前暴露的入口落到 `low`，需在抽查中确认可解释）；Top 20 逐条可解释；上线后仍需用真实动作数据验证有效发现率与 Top 20 命中率相对 v3 不下降。
+- **P2：** 冷却期内同类重复动作率 < 1%；无新信息动作占比相对基线下降 ≥ 30%；Top 10 满足多样性上限；`blocked` 均带原因；经过至少一个观察周期后，接入动作结果的版本在有效发现率上不低于未接动作结果的版本。
 
 达不到门槛的项保留开关，不进入默认流程。
 
@@ -502,6 +574,7 @@ P1 的 `inspection_value` 先按已有资料估算；P2 把动作执行结果接
 | P1 | v3 检查价值、`score_basis`、两分支门槛 | 新迁移给评分表加 `score_basis` 等字段；`agent/asset_priority.go` 评分与解释；规则配置；评分测试覆盖两分支与上限 | P0 画像 v2 |
 | P1 | 入口级证据传导 | `agent/asset_priority.go` 评分；`db/asset_priority.go` finding/风险情报装载与入口匹配 | 无 |
 | P1 | 影子评分、版本切换与前端解释（已落地） | `db/asset_priority_schema.go` 建 `asset_priority_model_configs` 与 `asset_entry_shadow_scores`；`agent/asset_priority_config.go` 配置加载与校验；`agent/asset_priority.go` 双算；`server/asset_priority_api.go` 版本与对比接口；前端展示 `score_basis` | P1 前两项 |
+| P1.5 | v4 固定分母、连续分项与可操作检查价值（已落地） | `agent/asset_priority.go` 的 `bounded_v4` 分支、连续 `inspection_value`、弱点证据强度与佐证；`agent/asset_priority_config.go` 的 v4 默认与 v3 回放配置；`db/asset_priority_schema.go` 的 v4 配置行与 `asset_priority_schema_flags` 一次性切换；前端连续分数显示 | P1、P2 动作冷却 |
 | P2 | 动作结果记录与冷却（已落地） | `db/asset_priority_actions.go`；`agent/asset_priority_action_log.go` 执行层自动写入；`agent/asset_priority.go` 检查价值、冷却、候选排序与推荐动作 | P0 自动重算、P1 `inspection_value` |
 | P2 | 多样性与 `blocked` 候选 | `db/asset_priority.go` 候选查询；`agent/asset_priority.go` | 无 |
 | P2 | 权重与门槛校准（建议闭环已落地） | `db/asset_priority_models.go` 指标与快照；`agent/asset_priority_calibration.go` 建议生成；`server/asset_priority_worker.go` 周期快照；模型版本发布与切换接口 | P1、P2 数据积累 |
@@ -510,10 +583,10 @@ P1 的 `inspection_value` 先按已有资料估算；P2 把动作执行结果接
 
 ## 11. 代码落点
 
-- 评分、画像、证据传导、检查价值、推荐动作、Planner 注入：`agent/asset_priority.go`；Planner situational 上下文追加点：`agent/planner.go`。
-- 评分表与 upsert、finding proof 持久化、解释/历史/候选查询、统一有效分 SQL：`db/asset_priority.go`、`db/asset_priority_effective.go`。
+- 评分、画像、证据传导、检查价值、推荐动作、Planner 注入：`agent/asset_priority.go`（v4 入口为 `recalculatePriorityCandidateBoundedV4`、`applyPriorityInspectionValueBoundedV4`、`priorityWeaknessFromEvidence`、`severityValue`、`priorityRiskRatingValue`）；模型默认与回放配置：`agent/asset_priority_config.go`；Planner situational 上下文追加点：`agent/planner.go`。
+- 评分表与 upsert、finding proof 持久化、解释/历史/候选查询、统一有效分 SQL：`db/asset_priority.go`、`db/asset_priority_effective.go`。有效分与档位的唯一 Go 入口是 `agent.priorityEffectiveScoreWithConfig` / `AssetPriorityModelConfig.band`（读取活动配置）；SQL 读取 `asset_priority_active_config()`，两者口径一致。
 - 有效分列表聚合、排序、筛选与分布：`db/asset_list_filter.go`、`db/assets.go`、`db/asset_priority_bands.go`。
-- 幂等 schema 与触发器：`db/asset_priority_schema.go`（由 `db/db.go` 在迁移后持锁执行）；无独立编号迁移，避免与工作区未合并迁移冲突。
+- 幂等 schema 与触发器：`db/asset_priority_schema.go`（由 `db/db.go` 在迁移后持锁执行；含 v2/v3/v4 配置行、`asset_priority_schema_flags` 与一次性 `model_v4_default` 切换）；无独立编号迁移，避免与工作区未合并迁移冲突。
 - 持久化重算队列与模型回填：`db/asset_priority_queue.go`；服务 worker：`server/asset_priority_worker.go`，在 `server/server.go` 注册 `asset-priority-recompute` singleton。
 - 动作记录与读取：`db/asset_priority_actions.go`；HTTP API：`server/asset_priority_api.go`，路由注册和权限在 `server/server.go`。
 - 工具执行层自动动作日志：`agent/asset_priority_action_log.go`，在 `agent/assembly.go` 的工具包装链中接入；目标解析与证据水位：`db/asset_priority_action_targets.go`。
@@ -526,6 +599,11 @@ P1 的 `inspection_value` 先按已有资料估算；P2 把动作执行结果接
 
 ### 11.1 上线后仍需补齐
 
+- **无证据裸资产仍会成组同分。** v4 预演里 895 个裸 IP 同为 13.61 分、226 个同为 13.69 分。它们没有任何可用于排序的差异证据；下一步应让采集先产生端口/HTTP/技术栈观测，而不是用资产 ID、随机数或来源数量制造区分度。
+- **`inspection_value` 的因子结构不在配置表内。** 权重、上限、档位、时效、冷却可经模型版本调整，但 60/15/15/10/10/5 的因子上限和“可操作缺口”规则需要发新版算法代码；若后续校准发现需要频繁调这些值，应把因子权重迁入 `asset_priority_model_configs` 并做版本化回放。
+- **`confidence` 仍全部为空。** 线上没有精确入口扫描候选，资产级入口又不计算置信度；现有 `confidence` 不能作为筛选或展示依据。
+- **动作日志与业务影响仍为空。** 线上 `asset_entry_action_log` 与 `asset_entry_business_impact` 均为 0 条，所以 `success_no_new_info` 的 0.35 冷却、`blocked` 原因和 `impact` 标注只经过单元与 PG 测试验证，需要在真实任务运行后观察其分布与效果。
+- **`exposure` 的观测层级有限。** 目前只有 HTTP 状态（2）与开放服务（3）两档；若未来能可靠识别认证入口、暴露在公网的管理面或已验证的可利用暴露面，可作为新模型版本扩展该标尺。
 - 为 `assets` 旧画像字段补充逐字段来源时间；当前只能提供来源级新鲜度。
 - 内网与云入口尚未接入同一套评分：复用入口、画像、反馈、动作闭环与模型配置框架，但需分别定义画像字段、证据来源、风险规则与权重；内网资产绑定公司的硬约束不变。
 - 模型切换目前是全局单一 active/shadow 对，没有按企业灰度或 A/B 分流；如后续需要，可在评估入口按企业做版本路由。

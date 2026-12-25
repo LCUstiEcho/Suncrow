@@ -41,45 +41,6 @@ func priorityEffectiveBandSQL(scoreExpr, basisExpr, feedbackAlias string) string
         ELSE 'low' END`
 }
 
-// AssetPriorityEffectiveScore computes the same ranking adjustment in Go for
-// freshly evaluated Planner candidates before they are read back from SQL.
-func AssetPriorityEffectiveScore(score *float64, basis string, feedback *AssetPriorityFeedback) *float64 {
-	if score == nil {
-		return nil
-	}
-	value := *score
-	if feedback != nil && feedback.Active {
-		value += feedback.Adjustment
-	}
-	if basis == "inspection_only" && value > 59 {
-		value = 59
-	}
-	if value < 0 {
-		value = 0
-	}
-	if value > 100 {
-		value = 100
-	}
-	return &value
-}
-
-// AssetPriorityBand maps a numeric score to the shared priority band.
-func AssetPriorityBand(score *float64) string {
-	if score == nil {
-		return "insufficient_data"
-	}
-	switch {
-	case *score >= 80:
-		return "critical"
-	case *score >= 60:
-		return "high"
-	case *score >= 35:
-		return "normal"
-	default:
-		return "low"
-	}
-}
-
 // ActiveAssetPriorityFeedback loads the newest active verdict for each score.
 func (s *AssetStore) ActiveAssetPriorityFeedback(scoreIDs []int64) (map[int64]AssetPriorityFeedback, error) {
 	out := make(map[int64]AssetPriorityFeedback)

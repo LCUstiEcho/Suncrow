@@ -60,7 +60,7 @@ VALUES ($1, $2, $2, 200, 'nginx', now(), 'test')`, assetID, assetURL); err != ni
 		t.Fatalf("insert http detail: %v", err)
 	}
 
-	// v3 active: the directly observed entry gets an inspection-only score,
+	// v4 active: the directly observed entry gets an inspection-only score,
 	// while the shadow v2 replay leaves it empty (weight gate 30 < 60).
 	if _, err := RecomputeGlobalAssetPriorityByID(context.Background(), store, assetID); err != nil {
 		t.Fatalf("v3 recompute: %v", err)
@@ -72,10 +72,10 @@ SELECT es.model_version, es.priority_score, COALESCE(es.score_basis,'')
 FROM asset_entry_scores es JOIN asset_refs ar ON ar.id=es.asset_ref_id
 WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.entry_key='self'`,
 		assetID).Scan(&liveModel, &liveScore, &liveBasis); err != nil {
-		t.Fatalf("read live v3 score: %v", err)
+		t.Fatalf("read live v4 score: %v", err)
 	}
 	if liveModel != assetPriorityModelVersion || liveScore == nil || liveBasis != "inspection_only" {
-		t.Fatalf("live v3 model=%q score=%v basis=%q", liveModel, liveScore, liveBasis)
+		t.Fatalf("live v4 model=%q score=%v basis=%q", liveModel, liveScore, liveBasis)
 	}
 	var activeModel, shadowModel, activeBasis, shadowBasis string
 	var activeScore, shadowScore *float64
@@ -87,7 +87,7 @@ JOIN asset_refs ar ON ar.id=ss.asset_ref_id
 JOIN asset_entry_scores es ON es.score_id=ss.score_id
 WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.entry_key='self'`,
 		assetID).Scan(&activeModel, &shadowModel, &activeScore, &shadowScore, &activeBasis, &shadowBasis); err != nil {
-		t.Fatalf("read shadow v3 result: %v", err)
+		t.Fatalf("read shadow result: %v", err)
 	}
 	if activeModel != assetPriorityModelVersion || shadowModel != assetPriorityLegacyModelVersion ||
 		activeScore == nil || shadowScore != nil || activeBasis != "inspection_only" {
@@ -102,7 +102,7 @@ WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.en
 		t.Fatalf("comparison=%+v, want compared/lost/shadow-empty entries", comparison)
 	}
 
-	// Switch live scoring to legacy v2 and keep v3 as the comparator.
+	// Switch live scoring to legacy v2 and keep v4 as the comparator.
 	if err := store.ActivateAssetPriorityModelConfig(assetPriorityLegacyModelVersion, assetPriorityModelVersion); err != nil {
 		t.Fatalf("activate legacy model: %v", err)
 	}
@@ -130,7 +130,7 @@ WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.en
 	if comparison.ActiveModelVersion != assetPriorityLegacyModelVersion ||
 		comparison.ShadowModelVersion != assetPriorityModelVersion ||
 		comparison.RescuedEntries < 1 || comparison.ActiveEmpty < 1 {
-		t.Fatalf("reverse comparison=%+v, want v3 shadow rescuing empty v2 entries", comparison)
+		t.Fatalf("reverse comparison=%+v, want v4 shadow rescuing empty v2 entries", comparison)
 	}
 
 	// A custom configuration version changes the live cap without a code change.
@@ -138,7 +138,7 @@ WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.en
 	custom.InspectionOnlyCap = 40
 	customVersion := fmt.Sprintf("asset-priority-cap-%d", stamp)
 	t.Cleanup(func() {
-		_ = store.ActivateAssetPriorityModelConfig(assetPriorityModelVersion, assetPriorityLegacyModelVersion)
+		_ = store.ActivateAssetPriorityModelConfig(assetPriorityModelVersion, AssetPriorityV3ModelConfig().ModelVersion)
 		_, _ = d.Exec(`DELETE FROM asset_priority_model_configs WHERE model_version=$1`, customVersion)
 	})
 	raw := mustPriorityConfigJSON(t, custom)
@@ -164,7 +164,7 @@ WHERE ar.plane='external' AND ar.local_id=$1 AND es.entry_kind='asset' AND es.en
 	if _, err := store.UpsertAssetPriorityModelConfig(customVersion, "mutated", raw); err == nil {
 		t.Fatal("expected mutable active config to remain immutable")
 	}
-	if err := store.ActivateAssetPriorityModelConfig(assetPriorityModelVersion, assetPriorityLegacyModelVersion); err != nil {
+	if err := store.ActivateAssetPriorityModelConfig(assetPriorityModelVersion, AssetPriorityV3ModelConfig().ModelVersion); err != nil {
 		t.Fatalf("restore default models: %v", err)
 	}
 }

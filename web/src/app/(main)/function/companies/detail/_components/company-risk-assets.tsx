@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { AssetPlaneSwitch } from "../../../assets/_components/asset-plane-switch";
 import {
+  formatPriorityScore,
   priorityBandClass,
   priorityBandLabel,
   priorityScoreBasisLabel,
@@ -79,7 +80,7 @@ function ExternalTopList({
                   priorityBandClass(band),
                 )}
               >
-                {score == null ? "—" : Math.round(score)}
+                {score == null ? "—" : formatPriorityScore(score)}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{item.name || "—"}</span>

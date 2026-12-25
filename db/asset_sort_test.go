@@ -46,7 +46,7 @@ func TestAssetSortOrderByClause(t *testing.T) {
 		{AssetSort{Field: AssetSortLastSeen, Desc: false}, "last_seen ASC NULLS FIRST, id ASC"},
 		{AssetSort{Field: AssetSortCreatedAt, Desc: true}, "created_at DESC, id DESC"},
 		{AssetSort{Field: AssetSortUpdatedAt, Desc: false}, "updated_at ASC, id ASC"},
-		{AssetSort{Field: AssetSortPriority, Desc: true}, `(pri.priority_score IS NULL) ASC, pri.priority_score DESC NULLS LAST, (CASE WHEN pri.evidence_updated_at IS NULL OR pri.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE pri.score_status END = 'stale') ASC, pri.scored_at DESC, pri.score_id DESC, assets.id DESC`},
+		{AssetSort{Field: AssetSortPriority, Desc: true}, `(pri.effective_score IS NULL) ASC, pri.effective_score DESC NULLS LAST, CASE WHEN pri.score_basis='risk_backed' THEN 0 ELSE 1 END ASC, (CASE WHEN pri.evidence_updated_at IS NULL OR pri.evidence_updated_at < now() - interval '30 days' THEN 'stale' ELSE pri.score_status END = 'stale') ASC, pri.scored_at DESC, pri.score_id DESC, assets.id DESC`},
 	}
 	for _, tc := range cases {
 		if got := tc.sort.orderByClause(); got != tc.want {

@@ -109,6 +109,18 @@ function priorityScoreClass(band: string): string {
   }
 }
 
+// v4 component ratings are continuous (for example 3.6/5) while legacy
+// snapshots store whole numbers. Keep whole numbers compact and show one
+// decimal when the rating carries more information.
+function formatComponentRating(rating: number): string {
+  return Number.isInteger(rating) ? String(rating) : rating.toFixed(1);
+}
+
+export function formatPriorityScore(score: number): string {
+  const rounded = Math.round(score * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 // The backend stores the English selection reason text in score reasons. Map
 // known reasons explicitly so every one is translated in the active locale;
 // unknown future reasons fall back to the original text.
@@ -218,11 +230,11 @@ function reasonText(value: unknown): string[] {
 
 function componentInfo(components: unknown, name: string) {
   if (!components || typeof components !== "object") {
-    return { rating: null as number | null, applicable: false, weight: 0 };
+    return { rating: null as number | null, applicable: false, weight: 0, scaleMax: 5 };
   }
   const raw = (components as Record<string, unknown>)[name];
   if (!raw || typeof raw !== "object") {
-    return { rating: null as number | null, applicable: false, weight: 0 };
+    return { rating: null as number | null, applicable: false, weight: 0, scaleMax: 5 };
   }
   const value = raw as Record<string, unknown>;
   let rating: number | null = null;
@@ -235,6 +247,9 @@ function componentInfo(components: unknown, name: string) {
     rating: rating != null && Number.isFinite(rating) ? rating : null,
     applicable: value.applicable === true,
     weight: typeof value.weight === "number" ? value.weight : 0,
+    // v4 exposure stores its own scale maximum (0-3) so the detail panel can
+    // show the rating against the range the model actually normalises by.
+    scaleMax: typeof value.scale_max === "number" && value.scale_max > 0 ? value.scale_max : 5,
   };
 }
 
@@ -268,10 +283,10 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
         summary.priority_score != null &&
         Math.abs((summary.effective_score ?? summary.priority_score) - summary.priority_score) > 0.01
           ? t("Effective score {score} / 100; model score {raw} / 100", {
-              score: Math.round(score),
-              raw: Math.round(summary.priority_score),
+              score: formatPriorityScore(score),
+              raw: formatPriorityScore(summary.priority_score),
             })
-          : t("Priority score {score} / 100", { score: Math.round(score) })
+          : t("Priority score {score} / 100", { score: formatPriorityScore(score) })
       }
     >
       <span
@@ -280,7 +295,7 @@ export function AssetPriorityCell({ asset }: { asset: Asset }) {
           priorityBandClass(band),
         )}
       >
-        {Math.round(score)}
+        {formatPriorityScore(score)}
       </span>
       <span className="truncate text-[11px] text-muted-foreground">{priorityBandLabel(band)}</span>
       {summary.score_basis === "inspection_only" && (
@@ -458,7 +473,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             selectedScore == null ? "text-muted-foreground" : priorityScoreClass(selectedBand),
           )}
         >
-          {selectedScore == null ? "—" : Math.round(selectedScore)}
+          {selectedScore == null ? "—" : formatPriorityScore(selectedScore)}
         </span>
         <Badge variant="outline" className={cn("font-normal", priorityBandClass(selectedBand))}>
           {priorityBandLabel(selectedBand)}
@@ -565,7 +580,7 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <span className="font-semibold tabular-nums">
-                        {displayScore != null ? Math.round(displayScore) : "—"}
+                        {displayScore != null ? formatPriorityScore(displayScore) : "—"}
                       </span>
                       <span
                         className={cn(
@@ -590,7 +605,9 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
                   {component.weight > 0 ? ` · ${component.weight}%` : ""}
                 </div>
                 <div className="mt-0.5 font-medium text-xs tabular-nums">
-                  {component.applicable && component.rating != null ? `${component.rating}/5` : t("Unknown")}
+                  {component.applicable && component.rating != null
+                    ? `${formatComponentRating(component.rating)}/${component.scaleMax}`
+                    : t("Unknown")}
                 </div>
               </div>
             ))}
