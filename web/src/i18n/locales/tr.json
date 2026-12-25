@@ -6881,5 +6881,9 @@
   "Recent {action} produced no new information; cooldown until {until}.": "Son {action} işlemi yeni bilgi üretmedi; {until} tarihine kadar bekleme süresi.",
   "HTTP observation refresh": "HTTP gözlemini yenileme",
   "Service fingerprint refresh": "hizmet parmak izini yenileme",
-  "Profile gap review": "profil eksiklerini inceleme"
+  "Profile gap review": "profil eksiklerini inceleme",
+  "Code-fixed capabilities": "Kodla sabit yetenekler",
+  "Injected by code; not controlled by tool bindings": "Kod tarafından enjekte edilir; araç bağlamalarıyla denetlenmez",
+  "needs sandbox": "sandbox gerekir",
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Sandbox gerektiren araçlar yalnızca görev çalışmalarında ve yeniden testlerde enjekte edilir; SUNCROW_SANDBOX=required iken bağımsız sohbetlerde bu araçlar eklenmez."
 }

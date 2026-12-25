@@ -6881,5 +6881,9 @@
   "Recent {action} produced no new information; cooldown until {until}.": "Hành động {action} gần đây không tạo ra thông tin mới; tạm hoãn đến {until}.",
   "HTTP observation refresh": "làm mới quan sát HTTP",
   "Service fingerprint refresh": "làm mới dấu vân tay dịch vụ",
-  "Profile gap review": "xem xét khoảng trống hồ sơ"
+  "Profile gap review": "xem xét khoảng trống hồ sơ",
+  "Code-fixed capabilities": "Năng lực cố định trong mã",
+  "Injected by code; not controlled by tool bindings": "Do mã chèn; không bị kiểm soát bởi liên kết công cụ",
+  "needs sandbox": "cần sandbox",
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Công cụ cần sandbox chỉ được chèn trong lần chạy tác vụ và kiểm thử lại; hội thoại độc lập sẽ bỏ qua chúng khi SUNCROW_SANDBOX=required."
 }

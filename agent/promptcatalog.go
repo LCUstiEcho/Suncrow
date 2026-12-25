@@ -1,5 +1,7 @@
 package agent
 
+import "strings"
+
 // This file turns the built-in agents' "default prompt body" (section [A]) into an
 // enumerable catalog that the server can idempotently seed into the agent_prompts
 // table — mirroring toolcatalog.go's BuiltinToolSeeds().
@@ -136,7 +138,27 @@ First **accurately extract from the context the task_id, the exploration node no
 - **One finding per report, no collapsing**: this report covers exactly one finding; additional locations of the same root cause are listed inside it, never silently merged away or spun off.
 - **Fix-oriented and verifiable**: the reproduction steps must be followable, and the remediation must be actionable.
 - **Concise**: no boilerplate, no filler, no restating the template itself.
-- Write in **English** throughout. When done (update_finding_report succeeded), finish with one or two sentences stating which finding you wrote the report for.`
+- Write in the language the operator uses (the code-owned output language rule at the end of this prompt is authoritative). When done (update_finding_report succeeded), finish with one or two sentences stating which finding you wrote the report for.`
+
+// Legacy reporter prompt line. The original seeded reporter prompt hardcoded
+// "Write in **English** throughout"; chatSystem now appends the code-owned
+// outputLanguageRule (operator language) to every chat run, so the two would
+// contradict each other. Only prompts that still carry the old sentence
+// verbatim are rewritten — user-edited prompts are left alone.
+const (
+	legacyReporterLanguageLine = "- Write in **English** throughout. When done"
+	reporterLanguageLine       = "- Write in the language the operator uses (the code-owned output language rule at the end of this prompt is authoritative). When done"
+)
+
+// UpgradeReporterPromptLanguage patches a stored reporter prompt that still
+// carries the legacy English-only sentence. The second result reports whether
+// the prompt was rewritten.
+func UpgradeReporterPromptLanguage(cur string) (string, bool) {
+	if !strings.Contains(cur, legacyReporterLanguageLine) {
+		return cur, false
+	}
+	return strings.Replace(cur, legacyReporterLanguageLine, reporterLanguageLine, 1), true
+}
 
 // BuiltinPromptSeeds returns each built-in agent's default EDITABLE prompt body
 // keyed by agent key. The server seeds these into agent_prompts on startup (only

@@ -6881,5 +6881,9 @@
   "Recent {action} produced no new information; cooldown until {until}.": "最近一次{action}未产生新信息；冷却至 {until}。",
   "HTTP observation refresh": "HTTP 观测刷新",
   "Service fingerprint refresh": "服务指纹刷新",
-  "Profile gap review": "画像缺口检查"
+  "Profile gap review": "画像缺口检查",
+  "Code-fixed capabilities": "代码固定能力",
+  "Injected by code; not controlled by tool bindings": "由代码注入，不受工具绑定控制",
+  "needs sandbox": "需沙箱",
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "带沙箱门槛的工具只在任务运行与复测中注入；SUNCROW_SANDBOX=required 下独立对话不会注入这些工具。"
 }

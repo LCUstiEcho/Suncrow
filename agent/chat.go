@@ -101,6 +101,20 @@ func isOrchestrationChatAgent(agentKey string) bool {
 	return agentKey == "auto"
 }
 
+// isReportOnlyChatAgent reports whether a chat agent key is a workflow-only
+// report writer. The reporter reads evidence through bound task tools and saves
+// the report through update_finding_report, so it gets no SDK base tools: no
+// file write, no Bash and no WebFetch, whatever the tools table binds.
+func isReportOnlyChatAgent(agentKey string) bool {
+	return agentKey == "reporter"
+}
+
+// chatAgentHasBaseTools reports whether a chat agent key is given the SDK
+// DefaultTools set (file tools + Bash) before AugmentTools and WebFetch.
+func chatAgentHasBaseTools(agentKey string) bool {
+	return !isOrchestrationChatAgent(agentKey) && !isReportOnlyChatAgent(agentKey)
+}
+
 // chatSystem renders the DB-managed prompt body for agentKey. Custom agents have
 // no per-key in-code default, so DefaultAssistantPrompt is the render fallback.
 // Every chat agent, built-in or custom, can read target-derived content (via
@@ -110,20 +124,19 @@ func isOrchestrationChatAgent(agentKey string) bool {
 func chatSystem(agentKey, dataDir, workDir string) string {
 	body := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()})
 	body += untrustedContentTail(body)
-	if agentKey == "auto" || agentKey == "pentest" {
-		body += outputLanguageRule
-	}
-	if isOrchestrationChatAgent(agentKey) {
+	body += outputLanguageRule
+	if !chatAgentHasBaseTools(agentKey) {
 		return body
 	}
 	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
 }
 
 // chatBaseTools returns the built-in base tool set for a chat agent before
-// AugmentTools runs. Orchestration agents (auto) get no SDK DefaultTools so they
-// dispatch via platform/task tools instead of executing commands themselves.
+// AugmentTools runs. Orchestration agents (auto) and the report-only reporter
+// get no SDK DefaultTools: they dispatch/write via platform/task tools instead
+// of executing commands or touching files themselves.
 func chatBaseTools(agentKey, workDir string) []actool.CoreTool {
-	if isOrchestrationChatAgent(agentKey) {
+	if !chatAgentHasBaseTools(agentKey) {
 		return nil
 	}
 	return defaultTools(workDir) // file tools confined to sessionWorkDir (filetools.go)
@@ -169,9 +182,9 @@ const chatNoSandboxExecNote = "\n\n**No execution context**: this conversation h
 // SUNCROW_SANDBOX=required mode a chat without a task sandbox context gets no
 // Bash or WebFetch: both would refuse every call (see chatSandboxExecAvailable).
 func assembleChatTools(ctx context.Context, agentKey, workDir, proxyAddr, proxyCACert string) ([]actool.CoreTool, DeferredInfo, func()) {
-	execOK := !isOrchestrationChatAgent(agentKey) && chatSandboxExecAvailable(ctx)
+	execOK := chatAgentHasBaseTools(agentKey) && chatSandboxExecAvailable(ctx)
 	base := chatBaseTools(agentKey, workDir)
-	if !isOrchestrationChatAgent(agentKey) && !execOK {
+	if chatAgentHasBaseTools(agentKey) && !execOK {
 		base = withoutToolNamed(base, "Bash")
 	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
@@ -266,7 +279,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	defer cleanup()
 
 	var bashEnv []string
-	if !isOrchestrationChatAgent(agentKey) {
+	if chatAgentHasBaseTools(agentKey) {
 		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
 	}
 
@@ -274,7 +287,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if info, ok := SandboxRunInfoFromContext(ctx); ok && strings.HasPrefix(info.TaskID, "retest-") {
 		systemPrompt += "\n**Sandbox paths**: Bash runs in /workspace, which is the same directory as the file-tool working directory above. Prefer relative paths when sharing files between Bash and file tools; their absolute path prefixes differ."
 	}
-	if !isOrchestrationChatAgent(agentKey) && !chatSandboxExecAvailable(ctx) {
+	if chatAgentHasBaseTools(agentKey) && !chatSandboxExecAvailable(ctx) {
 		systemPrompt += chatNoSandboxExecNote
 	}
 	system, boundary := deferredSystem(systemPrompt, def)

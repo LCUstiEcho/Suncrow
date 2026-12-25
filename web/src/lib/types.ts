@@ -3444,6 +3444,11 @@ export interface AgentDetail {
   task_timeout_wrapup_default?: string;
   task_timeout_wrapup_max_turns?: number;
   task_timeout_wrapup_max_turns_default?: number;
+  // Code-fixed base capabilities (SDK DefaultTools + Bash/WebFetch) injected by
+  // code regardless of tool bindings; gate === "sandbox" means the tool is
+  // dropped for standalone chats while SUNCROW_SANDBOX=required.
+  code_fixed_tools?: { name: string; gate?: string }[];
+  sandbox_required?: boolean;
 }
 
 // ---- MCP ----

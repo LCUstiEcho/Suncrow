@@ -31,6 +31,13 @@
 > guard 都不能跳过）；工具改为两步：仅传 `host` 是只读 dry-run（返回匹配数量/类型/主机与短时一次性
 > `confirm_token`），带 token 的 confirm 调用才真正删除，并在同一事务写入 `audit_events`
 > (`asset.delete_by_host`)。未标注“已修复/已落地”的条目仍是待办。
+> 第七轮（2026-12-25）落地 §5.1 / §7-2 / §5.12 / §7-19：`reporter` 不再获得 SDK 基础工具
+> （`agent/chat.go` 的 `isReportOnlyChatAgent`/`chatAgentHasBaseTools`），`agent.CodeFixedTools` +
+> `GET /api/agents/{key}` 的 `code_fixed_tools`/`sandbox_required` 与 Agents 编辑页 Tools 标签的
+> “代码固定能力”区块如实展示不可由绑定关闭的能力；`chatSystem` 对所有 chat 运行统一注入
+> `outputLanguageRule`，`reporter` prompt 去英文硬编码并加一次性迁移 `upgradeReporterPromptLanguage`；
+> `pentest` 的 `run_seconds=0` 定为交互式对话本意并由 `db/builtin_agent_defaults_test.go` 固定。
+> 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
 > 数据来源：`db/db.go`、`agent/toolcatalog.go`、`agent/assembly.go`、各角色工具集、
@@ -298,12 +305,13 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   里无法执行脚本（`skills/api-recon/SKILL.md:95`、`:151`）。S 中的 `Bash` 与 `WebFetch` 只在
   `SUNCROW_SANDBOX=off` 时才真正可执行；默认 `required` 下调用必失败，见 §5.9。它的默认 prompt 还引用
   多个未绑定或只在任务上下文才可用的工具，见 §5.11。
-- **`reporter`**：默认是 S、`WebFetch`，以及 `update_finding_report`、`get_task_node_detail`、
+- **`reporter`**：**【已修复 §5.1】不再获得任何代码侧基础工具**（无 S 文件工具、无 Bash、无 WebFetch，
+  仅有 harness 注入的会话草稿 `TodoWrite` 与可编辑 prompt），默认绑定 `update_finding_report`、`get_task_node_detail`、
   `list_task_findings`、`get_task_worker_trace`、`list_task_worker_traces`、
   `search_task_worker_traces`、`get_task_graph`、`get_finding_traffic`、`bind_finding_traffic`。
   `bind_finding_traffic` 与 TT4 受 `agent_traffic_binding` 控制；capture 开启时另有 TA7，TT4 仅在绑定
-  开关也开启时保留。Skill/MCP 默认无，但可由用户追加。`reporter` 是普通 chat 运行，同样没有
-  sandbox 上下文，S 中的 `Bash`/`WebFetch` 在 required 模式下不可执行（§5.9）。
+  开关也开启时保留。Skill/MCP 默认无，但可由用户追加。它是纯报告撰写角色，只经绑定的任务读取工具
+  取证据、经 `update_finding_report` 落盘，不再有“取消绑定也关不掉”的 S/WebFetch。
   它由 `report_finding` 的 `on_tool_call` 触发器自动拉起（`server/orchestration.go:1098`、
   `server/scheduler.go:298`），**不应从聊天页手动发起**：手工会话没有 `SourceTasks`，
   `update_finding_report` 会拒绝（§5.10）；但同一轮绑定的任务读取工具没有同样的来源任务校验，见 §5.13。
@@ -444,11 +452,15 @@ Skill/MCP 推荐包；
 SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`LS`、`Glob`、`Grep`、`Bash`、`Sleep`。
 它们没有对应的 `tools` 表行，所以 `ToolResolve` 不会按 Agent 绑定过滤。
 
-- planner、pentest、reporter、retester 和用户自建对话 Agent 得到完整 S；worker 只得到其中 6 个
-  （去掉 `MultiEdit`、`Glob`、`Grep`）；mainagent、auto、goals、triage 不得到。
-- planner、worker、pentest、reporter、retester 和用户自建对话 Agent 还会得到 `WebFetch`；mainagent、
-  auto、goals、triage 不得到。其中 `SUNCROW_SANDBOX=required` 且运行 ctx 没有 `SandboxRunInfo` 的
-  chat 运行（普通 conversation、reporter、手工 chat）自本轮 §5.9 修复起不再得到 `Bash`/`WebFetch`。
+- planner、pentest、retester 和用户自建对话 Agent 得到完整 S；worker 只得到其中 6 个
+  （去掉 `MultiEdit`、`Glob`、`Grep`）；mainagent、auto、goals、triage 不得到；**reporter 自 §5.1 修复起
+  也不得到任何 S 基础工具**（§5.1）。
+- planner、worker、pentest、retester 和用户自建对话 Agent 还会得到 `WebFetch`；mainagent、auto、goals、
+  triage、reporter 不得到。其中 `SUNCROW_SANDBOX=required` 且运行 ctx 没有 `SandboxRunInfo` 的
+  chat 运行（普通 conversation、pentest、手工 chat）自 §5.9 修复起不再得到 `Bash`/`WebFetch`。
+- 各角色实际得到的代码侧固定能力以 `agent.CodeFixedTools(agentKey)` 为准（含 harness 注入的会话草稿
+  `TodoWrite`），`GET /api/agents/{key}` 的 `code_fixed_tools`/`sandbox_required` 与 Agents 编辑页 Tools
+  标签的“代码固定能力”区块同源，不再依赖文档手抄（§5.1）。
 - interactive shell 的 5 个 `shell_*` 工具由 Agent 的 `interactive_shell` 开关、全局禁用开关和 sandbox
   模式共同决定，且 `auto`/`mainagent` 在代码中被硬排除；`planner`、`worker`、`pentest` 默认开启该开关，
   但 `SUNCROW_SANDBOX=required` 时不会注入。
@@ -540,11 +552,18 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 
 ## 5. 工具治理中的已知不一致
 
-1. **自定义/对话 Agent 的“隐藏能力”没有被工具页表达。**
+1. **【已修复 §5.1】自定义/对话 Agent 的“隐藏能力”没有被工具页表达。**
    `ToolResolve` 只过滤 DB 中存在的工具，SDK 的 S、`WebFetch` 和条件注入的 shell 会直接透传。因此定位为
-   “只写报告”的 `reporter` 实际默认拥有 Bash、文件写和 WebFetch，取消工具绑定也关不掉（required 模式下
-   Bash/WebFetch 不可执行，见 §5.9）。建议为 reporter 这类角色裁剪代码侧基础工具，或在工具页明确分成
-   “代码固定能力 / DB 可配置绑定 / Skill / MCP”。
+   “只写报告”的 `reporter` 曾默认拥有 Bash、文件写和 WebFetch，取消工具绑定也关不掉。现已两头都收口：
+   - **裁剪：** `agent/chat.go` 新增 `isReportOnlyChatAgent`/`chatAgentHasBaseTools`，`reporter` 的
+     `chatBaseTools` 返回空、`assembleChatTools` 不再注入 Bash/WebFetch、`Chat` 不再给它 Bash 环境变量和
+     会话工作目录提示（仅保留 harness 级 `TodoWrite` + 可编辑 prompt + 绑定的 DB 工具）。
+   - **如实展示：** `agent.CodeFixedTools(agentKey)` 给出每个角色的“代码固定能力”清单（SDK DefaultTools
+     + `WebFetch` + `TodoWrite`，按当前 `SUNCROW_SANDBOX` 标注沙箱门槛），`GET /api/agents/{key}` 新增
+     `code_fixed_tools` 与 `sandbox_required`；Agents 编辑页 Tools 标签顶部以“代码固定能力（由代码注入，
+     不受工具绑定控制）”独立区块展示，`Reporter` 显示为“（无）”，不再和可勾选的 DB 绑定混在一起。
+   - 测试：`agent/code_fixed_tools_test.go`（reporter/auto/mainagent/triage 无 SDK 基础工具、planner/worker/
+     自定义 chat 清单、与 `Chat()` 实际注入一致、`chatSystem` 必带输出语言规则）。
 2. **【已修复 §5.2】无任务上下文角色被绑定了任务型工具（`auto`、`pentest`、自建对话 Agent）。**
    `auto` 默认绑定 `report_finding`，但 Auto 的域工具来自 `buildDomainReg` 的无任务 ToolSet，
    `report_finding` 会直接返回“requires a task context”；它的 `update_finding_report` 与 3 个 access 工具
@@ -725,16 +744,23 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     task 运行时（TaskID/IntentID、sandbox scope、finding 归属），或把 prompt 与默认工具面重写成 chat 专用
     并删掉任务型指令；若两者都不做，应把它从默认聊天入口隐藏/移除，而不是保留一个“看起来能做全套、
     实际默认跑不动”的入口。
-12. **两处低优先级一致性缺口。**
+12. **两处低优先级一致性缺口（§5.12，已收敛）。**
     - `pentest` 在 `builtinAgents` 中被显式写入 `run_seconds=0`（`db/db.go:341`，同组其他角色传 `nil`
       走 1200 默认），而 `agentRunSeconds` 把 0 解释为“无限”（`server/server.go:608`）。`max_turns` 列
       对所有 Agent 默认均为 0（无限），并非 `pentest` 独有；但 `pentest` 是唯一同时默认开启
       `interactive_shell` 且 `run_seconds=0` 的 chat 角色，建议确认“无限墙钟 + 无限轮次”是否产品本意并在
       UI 显式展示；若不是，只对齐它的 1200 秒墙钟，不要误改所有 Agent 的共享 `max_turns` 默认。
+      **【已收敛】** 保留 `run_seconds=0` 作为产品本意：`pentest` 是操作员亲自发起、可随时中止的交互式
+      对话，不应被单轮墙钟掐断；Agents 编辑页的输入框标签已是“Run duration (seconds, 0 = unlimited)”，
+      `db/builtin_agent_defaults_test.go` 固定“仅 pentest 为 0、其余走 1200”这一默认，避免被顺手改掉。
     - `outputLanguageRule` 的注释称“附加到每个 Agent 的可编辑正文之后”（`agent/prompt.go:75`），但 chat
-      路径只给 `auto` 和 `pentest` 注入（`agent/chat.go:113`；`goals`/`mainagent`/`planner`/`worker` 另有
-      注入），custom chat、`retester`、`reporter` 没有；`reporter` 的默认 prompt 还硬编码 “Write in
-      English throughout”。应统一策略并补测试，否则中文操作员的对话输出语言可能漂移。
+      路径只给 `auto` 和 `pentest` 注入（`agent/chat.go:113`），custom chat、`retester`、`reporter` 没有；
+      `reporter` 的默认 prompt 还硬编码 “Write in English throughout”。
+      **【已修复】** `chatSystem` 对所有 chat 运行（`auto`、`pentest`、`retester`、`reporter`、自建 Agent）
+      统一追加 `outputLanguageRule`；`ReporterDefaultPrompt` 去掉英文硬编码，改为“按操作员语言书写（以
+      代码侧输出语言规则为准）”，旧库由一次性迁移 `upgradeReporterPromptLanguage`（只改仍原样带旧句子的
+      prompt，用户改过的不动）同步。测试：`TestChatSystemAlwaysPinsOutputLanguage`、
+      `TestUpgradeReporterPromptLanguage`。
 13. **全局编排读取和来源任务内读取共用了同一组、仅信任参数的 `task_id` 工具。**
     `delegateToTask` 明确按入参解析任意 `task_id`，随后换到目标任务的 Store 执行
     （`server/orchestration.go:181`）；`get_task_graph`、`list_task_findings`、`get_task_worker_trace`、
@@ -1337,8 +1363,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 
 1. **【已落地】P0：Finding severity 与枚举校验。** 创建路径校验、共享事务 mutation、`set_finding_severity`
    的归属/CAS/幂等/审计与默认绑定已实现，见 §6.2、§6.3。
-2. **P0：收紧并如实展示 custom/chat Agent 的基础能力。** reporter 若只负责写报告，不应默认保留 Bash、
-   文件写和 WebFetch；若保留，则工具页必须明确标注这是不可由绑定关闭的代码能力。
+2. **【已落地】P0：收紧并如实展示 custom/chat Agent 的基础能力。** `reporter` 已裁剪为无 S/无
+   Bash/无 WebFetch 的纯报告撰写角色（`isReportOnlyChatAgent`/`chatAgentHasBaseTools`）；`GET /api/agents/{key}`
+   返回 `code_fixed_tools` + `sandbox_required`，Agents 编辑页 Tools 标签把“代码固定能力（由代码注入，不受
+   工具绑定控制）”与可勾选的 DB 绑定分开显示，并按 `SUNCROW_SANDBOX` 标注沙箱门槛（§5.1）。
 3. **【已落地·短期】P0：修正默认部署下 chat 的 Bash/WebFetch 与自定义执行工具“假可用”。**
    `SUNCROW_SANDBOX=required` 是默认值，普通 chat 没有 `SandboxRunInfo`，
    `pentest`/`reporter`/自建 chat 工具列表里的 Bash/WebFetch 以及 command/script/http 自定义工具调用
@@ -1395,8 +1423,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `scopesentry` Skill 的 `mcps` 声明或陈旧注释。
 18. **P2：明确 Agent `enabled` 的语义。** 要么把它做成所有会话、触发器、任务角色都会检查的停用开关并
     提供管理入口，要么移除/标明当前仅 retester 检查，避免“页面显示停用但仍在运行”（§5.16）。
-19. **P2：收敛两处一致性小项。** `pentest` 的 `run_seconds=0` 默认要有明确的产品解释（或对齐 1200），
-    `outputLanguageRule` 对 custom chat / `retester` / `reporter` 的注入策略要统一（§5.12）。
+19. **【已落地】P2：收敛两处一致性小项。** `outputLanguageRule` 现对全部 chat 运行统一注入（含自建
+    Agent/`retester`/`reporter`），`reporter` prompt 的英文硬编码已由 `upgradeReporterPromptLanguage`
+    迁移；`pentest` 的 `run_seconds=0` 保留为交互式对话的明确产品本意，UI 标签“0 = unlimited”与
+    `db/builtin_agent_defaults_test.go` 固定该默认（§5.12）。
 20. **【已落地】P2：收紧 `mcp_status` 的可见面与错误文本。** 按调用 Agent 的可见性过滤（`auto` 全局，
     其它 Agent 只看直接可见或可见 Skill 门控的 server）；连接错误脱敏 URL/键值凭据、截断并标注为不可信
     远程文本，worker/pentest 不再看到未授权 MCP 的名称、tool 数量与原始连接错误（§5.20）。仍待做：DB 中
@@ -1446,8 +1476,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 §3.4 的目标默认分配表是本节的收敛目标，§3.5 列出了“该补的工具”与“刻意保留 operator-only 的能力”；
 实施时先做 §5.9/§5.11/§5.13/§5.19/§5.25/§5.8 这些“默认绑了也跑不了/越权”的问题，再改默认绑定，
 最后按 §3.5 补 `resume_task`、`delete_task_credential` 与 Skill/MCP/tool 绑定闭环；
-§5.9、§5.17、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.31 的分项统计仍待补；
-§7 第 2 项的“工具页如实展示代码固定能力”仍待做。
+§5.9、§5.17、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.1、§5.12 与 §7 第 2、19 项
+已落地（reporter 基础工具裁剪 + 工具页“代码固定能力”区块 + 输出语言规则统一）；§5.31 的分项统计仍待补。
 
 ## 8. 验收与回归标准
 
@@ -1514,8 +1544,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   `accessToolAuthorizeAction`，发起人被禁用后必须被拒绝。无 actor 的触发/系统运行保持 `NULL` 并
   fail-closed；`source_task_ids`/`company_ids` 不能扩大模型可执行的授权范围，company operator consent
   在会话创建路径仍默认不继承。
-- **角色基础能力：** 按最终产品策略决定 reporter 是否保留 S/WebFetch；无论保留与否，工具页或文档都必须
-  如实列出不可由 DB 绑定关闭的能力，不能把它们显示成普通可解绑工具。
+- **角色基础能力（§5.1 已落地）：** reporter 不再保留 S/WebFetch（纯报告撰写角色）；其它角色的代码侧
+  能力由 `agent.CodeFixedTools` 如实列出，工具页 Tools 标签以“代码固定能力”区块单列，不能把它们显示成
+  普通可解绑工具。
 - **任务型绑定：** Auto 的解析后工具集中不再出现必然报错的 `report_finding`、`update_finding_report`、
   `get_finding_traffic`、`bind_finding_traffic`、`ask_operator` 与 access 工具；`pentest` 默认绑定不再包含
   chat 运行下必然报错的任务型工具（§5.2、§5.7 已落地：默认绑定 + 一次性清理迁移，

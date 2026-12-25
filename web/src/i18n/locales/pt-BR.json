@@ -6881,5 +6881,9 @@
   "Recent {action} produced no new information; cooldown until {until}.": "A recente {action} não produziu novas informações; em resfriamento até {until}.",
   "HTTP observation refresh": "atualização da observação HTTP",
   "Service fingerprint refresh": "atualização da impressão digital do serviço",
-  "Profile gap review": "revisão das lacunas do perfil"
+  "Profile gap review": "revisão das lacunas do perfil",
+  "Code-fixed capabilities": "Capacidades fixas do código",
+  "Injected by code; not controlled by tool bindings": "Injetadas pelo código; não controladas pelas vinculações de ferramentas",
+  "needs sandbox": "requer sandbox",
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Ferramentas com sandbox só são injetadas em execuções de tarefa e retestes; conversas avulsas as omitem quando SUNCROW_SANDBOX=required."
 }

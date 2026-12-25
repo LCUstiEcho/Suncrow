@@ -613,6 +613,11 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 		"task_timeout_wrapup_default":           agent.TaskTimeoutWrapupDefault(a.Key),
 		"task_timeout_wrapup_max_turns":         a.TaskTimeoutWrapupMaxTurns,
 		"task_timeout_wrapup_max_turns_default": agent.WrapupTurnsDefault(a.Key),
+
+		// Code-fixed base capabilities (SDK DefaultTools + Bash/WebFetch) that no
+		// tool binding can turn off; the tools tab lists them apart from DB bindings.
+		"code_fixed_tools": agent.CodeFixedTools(a.Key),
+		"sandbox_required": agent.SandboxRequired(),
 	})
 }
 

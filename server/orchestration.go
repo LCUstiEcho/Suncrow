@@ -845,6 +845,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedWorkerPrompt()            // worker prompt: evidence quotes output lines only, the command goes in detail (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
+	s.upgradeReporterPromptLanguage() // reporter report language follows the operator (output language rule) (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
 	s.seedFindingVerificationSchema()      // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
@@ -1201,6 +1202,35 @@ func (s *Server) upgradeReporterTriggerMessage() {
 		}
 		log.Printf("[reporter] trigger message upgraded to read and return evidence_version")
 	}
+}
+
+// upgradeReporterPromptLanguage patches a stored reporter prompt that still
+// hardcodes English to defer to the code-owned output language rule (see
+// agent.UpgradeReporterPromptLanguage). One-time, flag-guarded; user-edited
+// prompts without the legacy sentence are left untouched.
+func (s *Server) upgradeReporterPromptLanguage() {
+	const flag = "reporter_prompt_language_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+	a, err := s.m.pg.GetAgentByKey("reporter")
+	if err != nil || a == nil {
+		return // no reporter agent on this DB (deleted by the user) — nothing to upgrade
+	}
+	cur, err := s.m.pg.CurrentPrompt(a.ID)
+	if err != nil {
+		return
+	}
+	next, changed := agent.UpgradeReporterPromptLanguage(cur)
+	if !changed {
+		return // user-edited prompt or already upgraded — leave it alone
+	}
+	if _, err := s.m.pg.SavePrompt(a.ID, next, "system: report language follows the operator output language rule", "system"); err != nil {
+		log.Printf("[reporter] failed to upgrade prompt language line: %v", err)
+		return
+	}
+	log.Printf("[reporter] prompt language line upgraded to follow the operator language rule")
 }
 
 // seedReporterAgent presets a "report writer" custom agent (builtin=false, editable/deletable in the UI):

@@ -885,6 +885,37 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
       {/* Tools bindings */}
       <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        {/* Code-fixed base capabilities: injected by code and not controlled by the
+            checkboxes below (SDK DefaultTools + Bash/WebFetch). */}
+        <div className="mb-3 space-y-2 rounded-md border border-dashed p-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium">{t("Code-fixed capabilities")}</p>
+            <span className="text-muted-foreground text-[11px]">
+              {t("Injected by code; not controlled by tool bindings")}
+            </span>
+          </div>
+          {(detail?.code_fixed_tools ?? []).length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {(detail?.code_fixed_tools ?? []).map((ft) => (
+                <Badge key={ft.name} variant="outline" className="px-1 py-0 font-mono text-[10px]">
+                  {ft.name}
+                  {ft.gate === "sandbox" && detail?.sandbox_required ? (
+                    <span className="text-muted-foreground ml-1 font-sans">{t("needs sandbox")}</span>
+                  ) : null}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <span className="text-muted-foreground text-xs">{t("(none)")}</span>
+          )}
+          {detail?.sandbox_required ? (
+            <p className="text-muted-foreground text-[11px]">
+              {t(
+                "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.",
+              )}
+            </p>
+          ) : null}
+        </div>
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-muted-foreground text-xs">{t("Check the built-in tools bound to this Agent.")}</p>
           {eligibleTools.length > 0 && (
