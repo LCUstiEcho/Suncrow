@@ -216,6 +216,17 @@ func (c *scanPriorityActionCollector) attachPendingCandidates(draft *scanPriorit
 }
 
 func (c *scanPriorityActionCollector) record(engine, status, errText string) {
+	c.recordWithFallback(engine, status, errText, true)
+}
+
+// recordPartial persists the actions derived from one intermediate result
+// chunk. The input-key fallback is skipped so every chunk does not log a
+// duplicate no-op action for the same input target.
+func (c *scanPriorityActionCollector) recordPartial(engine string) {
+	c.recordWithFallback(engine, scan.RunStatusSucceeded, "", false)
+}
+
+func (c *scanPriorityActionCollector) recordWithFallback(engine, status, errText string, includeFallback bool) {
 	if c == nil || c.db == nil {
 		return
 	}
@@ -226,7 +237,7 @@ func (c *scanPriorityActionCollector) record(engine, status, errText string) {
 	failed := status == scan.RunStatusFailed || status == scan.RunStatusCancelled
 	executedAt := time.Now().UTC()
 
-	if len(c.drafts) == 0 && len(c.pendingCand) == 0 && c.inputKey != "" {
+	if includeFallback && len(c.drafts) == 0 && len(c.pendingCand) == 0 && c.inputKey != "" {
 		if query, serviceKey, ok := parseScanPriorityTarget(c.inputKey); ok {
 			if assetID, err := as.ResolveExternalAssetForPriorityTarget(0, query); err == nil && assetID > 0 {
 				actionType, categories := classifyScanPriorityAction(engine, "asset")

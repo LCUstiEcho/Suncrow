@@ -88,7 +88,9 @@ Suncrow 单一控制面
   `last_error` 和逐包状态可在“内容库 → 可信内容源”中查看；
 - 内置内容包已扩充：Web 指纹 374 条自有规则 + 6,842 条 ScopeSentry 导入规则
   （独立 `scopesentry-bundled` 来源、AGPL-3.0、上游 commit 和许可证说明）；
-  httpx 默认携带 8KB `body_preview`，导入规则支持标题/响应头/正文和嵌套 AND/OR；
+  httpx 默认用 `-bp=1048576 -strip=false` 携带最长 1 MiB 原始 HTML 正文，导入规则
+  支持标题/响应头/正文和嵌套 AND/OR；结果解析行上限 8 MiB，结果上传按 8 MiB 分片
+  以 `partial` 批次增量入库，锚点由 Aho-Corasick 自动机一次扫描；
   快速字典保持 309 / 216 条，另在扫描镜像构建期
   固定 SecLists commit 并校验 SHA-256，内置 20,000 行子域和 20,115 行目录 balanced 包；
   工作流使用 `wordlist_profile=small|balanced` 选择强度，新增 3 条 balanced 工作流；
@@ -1269,7 +1271,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
   自定义指纹、通知、ICP、App Store、截图补全、风险日历、IPv6/UDP、候选/finding 去重、
   节点生命周期、active-passive 控制面、WAF challenge 和 anycast-likely 识别。
 - **仍落后**：授权商店/小程序覆盖面、公共插件市场的运营规模、ksubdomain 级超大字典吞吐；
-  指纹规则数量已基本对等，但导入包只使用 8KB 正文预览。
+  指纹规则数量与正文匹配深度已基本对等（原始正文上限 1 MiB）。
 - **仍领先**：资产图谱与多源归一、作业间差异与历史、AI 原生消费、授权/出网/审计、
   节点生命周期、调度严格性和 active-passive 控制面。
 
@@ -1278,7 +1280,7 @@ ScopeSentry server `1.9.4` + scan `1.9.1`）。本节只保留结论，避免两
 
 下一步优先级按“资产收集全和细”排序，而不是按“再装几个漏洞工具”排序：
 
-1. [已完成] 为导入指纹包增加全量合成回归、30 个正样本、30 个良性页和命中率/误报率/精确率门槛；无锚点规则隔离后有效规则 6,841 条，正文预览暂保持 8KB；
+1. [已完成] 为导入指纹包增加全量合成回归、30 个正样本、30 个良性页和命中率/误报率/精确率门槛；无锚点规则隔离后有效规则 6,841 条；正文匹配升级为最长 1 MiB 原始 HTML，修复 httpx `-bp N` 只得到 100 字符剥标签文本的问题；
 2. 授权商店和小程序采集覆盖面（Apple + 授权 HTTP 适配器已完成）；
 3. [已完成] WAF challenge/anycast-likely 识别（响应头指纹 + CNAME 预检）；
 4. 采集插件签名分发、撤销列表、版本回滚和定时同步（已完成，`0100` / `0101` migration）；

@@ -174,16 +174,19 @@ RETURNING id`,
 			engine:       batch.Engine,
 		}
 	}
+	partial := batch.Partial
 	if batch.Status == "" {
 		batch.Status = scan.RunStatusSucceeded
 	}
-	if _, err := tx.Exec(`
+	if !partial {
+		if _, err := tx.Exec(`
 UPDATE scan_runs
 SET status=$1, exit_code=$2, finished_at=now(),
     error=$3, engine_version=COALESCE(NULLIF($4,''), engine_version)
 WHERE id=$5`,
-		batch.Status, batch.ExitCode, batch.Error, batch.EngineVersion, runID); err != nil {
-		return nil, err
+			batch.Status, batch.ExitCode, batch.Error, batch.EngineVersion, runID); err != nil {
+			return nil, err
+		}
 	}
 	result := &CompleteScanWorkResult{}
 	provenanceMeta := map[string]any{
@@ -253,31 +256,42 @@ RETURNING id`,
 			return nil, err
 		}
 	}
-	summary, _ := json.Marshal(map[string]any{
-		"observations": result.Observations,
-		"duplicate":    result.Duplicate,
-	})
-	workState := scan.WorkItemStatusSucceeded
-	if batch.Status == scan.RunStatusFailed || batch.Status == scan.RunStatusCancelled {
-		workState = scan.WorkItemStatusFailed
-	}
-	if _, err := tx.Exec(`
+	if partial {
+		// Intermediate chunk: observations, assets and candidates are already
+		// applied above, but the run stays running and the work item stays
+		// leased so the node can upload the remaining chunks.
+		result.JobStatus = jobStatus
+	} else {
+		summary, _ := json.Marshal(map[string]any{
+			"observations": result.Observations,
+			"duplicate":    result.Duplicate,
+		})
+		workState := scan.WorkItemStatusSucceeded
+		if batch.Status == scan.RunStatusFailed || batch.Status == scan.RunStatusCancelled {
+			workState = scan.WorkItemStatusFailed
+		}
+		if _, err := tx.Exec(`
 UPDATE scan_work_items
 SET state=$1, result_summary=$2::jsonb, error=$3, lease_expires_at=NULL, updated_at=now()
 WHERE id=$4`, workState, summary, batch.Error, batch.WorkItemID); err != nil {
-		return nil, err
-	}
-	if err := advanceScanJob(tx, jobID, true); err != nil {
-		return nil, err
-	}
-	if err := tx.QueryRow(`SELECT status FROM scan_jobs WHERE id=$1`, jobID).Scan(&result.JobStatus); err != nil {
-		return nil, err
+			return nil, err
+		}
+		if err := advanceScanJob(tx, jobID, true); err != nil {
+			return nil, err
+		}
+		if err := tx.QueryRow(`SELECT status FROM scan_jobs WHERE id=$1`, jobID).Scan(&result.JobStatus); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	if priorityActions != nil {
-		priorityActions.record(batch.Engine, batch.Status, batch.Error)
+		if partial {
+			priorityActions.recordPartial(batch.Engine)
+		} else {
+			priorityActions.record(batch.Engine, batch.Status, batch.Error)
+		}
 	}
 	return result, nil
 }

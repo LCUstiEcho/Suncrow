@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -59,8 +60,11 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 			t.Errorf("default httpx args must not launch a browser (%s): %v", flag, args)
 		}
 	}
-	if idx := slices.Index(args, "-bp"); idx < 0 || idx+1 >= len(args) || args[idx+1] != "8192" {
-		t.Errorf("default httpx body preview missing: %v", args)
+	if !slices.Contains(args, "-bp="+strconv.Itoa(ingest.MaxBodyPreviewBytes)) || !slices.Contains(args, "-strip=false") {
+		t.Errorf("default httpx raw body capture missing: %v", args)
+	}
+	if slices.Contains(args, "-bp") {
+		t.Errorf("-bp must use the -bp=N form; a separate value leaves httpx at 100 chars: %v", args)
 	}
 
 	args, _, err = engineCommand("httpx", json.RawMessage(`{"jarm":false,"favicon":false,"screenshot":false}`), "")
@@ -81,8 +85,24 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(args, "-bp") {
+	if slices.Contains(args, "-bp") || slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "-bp=") }) {
 		t.Fatalf("body preview 0 should disable -bp: %v", args)
+	}
+	if slices.Contains(args, "-strip=false") {
+		t.Fatalf("body preview 0 should not pass strip override: %v", args)
+	}
+}
+
+func TestHttpxBodyPreviewClampsToRawLimit(t *testing.T) {
+	args, _, err := engineCommand("httpx", json.RawMessage(`{"body_preview":999999999}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-bp="+strconv.Itoa(ingest.MaxBodyPreviewBytes)) {
+		t.Fatalf("body preview not clamped: %v", args)
+	}
+	if !slices.Contains(args, "-strip=false") {
+		t.Fatalf("clamped body preview lost raw mode: %v", args)
 	}
 }
 
@@ -96,8 +116,11 @@ func TestHttpxScreenshotSkipsBodyPreview(t *testing.T) {
 			t.Errorf("screenshot args missing %s: %v", flag, args)
 		}
 	}
-	if slices.Contains(args, "-bp") {
+	if slices.ContainsFunc(args, func(arg string) bool { return arg == "-bp" || strings.HasPrefix(arg, "-bp=") }) {
 		t.Fatalf("body preview would suppress httpx screenshots: %v", args)
+	}
+	if slices.Contains(args, "-strip=false") {
+		t.Fatalf("screenshot job must not receive body capture flags: %v", args)
 	}
 
 	// An explicit preview does not override the conflict: screenshots are the
@@ -106,7 +129,7 @@ func TestHttpxScreenshotSkipsBodyPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(args, "-bp") {
+	if slices.ContainsFunc(args, func(arg string) bool { return arg == "-bp" || strings.HasPrefix(arg, "-bp=") }) {
 		t.Fatalf("screenshot job must not receive -bp: %v", args)
 	}
 }
@@ -1107,5 +1130,120 @@ func TestArtifactContentTypeForScreenshot(t *testing.T) {
 	}
 	if got := artifactContentType("raw", "/work/output/output.jsonl"); got != "application/octet-stream" {
 		t.Fatalf("raw content type = %q", got)
+	}
+}
+
+func TestResultUploadChunksStayUnderBudget(t *testing.T) {
+	base := resultBatchWire{
+		WorkItemID: 7, LeaseEpoch: 3, NodeInstanceID: "node-1", Engine: "httpx", EngineVersion: "1.0",
+	}
+	bodies := []string{
+		strings.Repeat("<", 100),
+		strings.Repeat("a", 600),
+		strings.Repeat("b", 600),
+		strings.Repeat("c", 600),
+		strings.Repeat("d", 600),
+	}
+	observations := make([]scan.ScanObservation, 0, len(bodies))
+	for i, body := range bodies {
+		key := "https://example.test/" + strconv.Itoa(i)
+		observations = append(observations, scan.ScanObservation{
+			Kind: "service", AssetKey: key, ObservedAt: time.Unix(int64(i+1), 0).UTC(),
+			Data: json.RawMessage(`{}`), RecordHash: "hash-" + strconv.Itoa(i),
+			MatchContext: &scan.ObservationMatchContext{URL: key, ResponseBodyPreview: body},
+		})
+	}
+	const budget = 1800
+	var batches []scan.ScanResultBatch
+	var rawSizes []int
+	err := eachResultChunk(base, scan.RunStatusSucceeded, 0, "", budget, observations,
+		func(partial bool, chunk []json.RawMessage) (bool, error) {
+			wire := base
+			wire.Observations = chunk
+			wire.Partial = partial
+			if !partial {
+				wire.Status = scan.RunStatusSucceeded
+				exit := 0
+				wire.ExitCode = &exit
+			}
+			raw, err := json.Marshal(wire)
+			if err != nil {
+				return true, err
+			}
+			rawSizes = append(rawSizes, len(raw))
+			var decoded scan.ScanResultBatch
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return true, err
+			}
+			batches = append(batches, decoded)
+			return false, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) < 2 {
+		t.Fatalf("batches = %d, want at least 2", len(batches))
+	}
+	var keys []string
+	for i, batch := range batches {
+		if rawSizes[i] > budget {
+			t.Fatalf("batch %d size = %d, want <= %d", i, rawSizes[i], budget)
+		}
+		if i < len(batches)-1 && !batch.Partial {
+			t.Fatalf("batch %d should be partial", i)
+		}
+		if i == len(batches)-1 && batch.Partial {
+			t.Fatalf("last batch must finalize the work item")
+		}
+		if batch.WorkItemID != base.WorkItemID || batch.LeaseEpoch != base.LeaseEpoch {
+			t.Fatalf("batch %d lost lease metadata: %+v", i, batch)
+		}
+		if i == len(batches)-1 && batch.Status != scan.RunStatusSucceeded {
+			t.Fatalf("last batch status = %q", batch.Status)
+		}
+		for _, obs := range batch.Observations {
+			keys = append(keys, obs.AssetKey)
+		}
+	}
+	if len(keys) != len(observations) {
+		t.Fatalf("observations = %d, want %d", len(keys), len(observations))
+	}
+	for i, key := range keys {
+		if key != observations[i].AssetKey {
+			t.Fatalf("observation %d key = %q, want %q", i, key, observations[i].AssetKey)
+		}
+	}
+}
+
+func TestResultUploadEmptyObservationsSendsFinalBatch(t *testing.T) {
+	base := resultBatchWire{
+		WorkItemID: 9, LeaseEpoch: 2, NodeInstanceID: "node-2", Engine: "httpx", EngineVersion: "1.0",
+	}
+	var batches []scan.ScanResultBatch
+	err := eachResultChunk(base, scan.RunStatusFailed, 1, "boom", 0, nil,
+		func(partial bool, chunk []json.RawMessage) (bool, error) {
+			wire := base
+			wire.Observations = chunk
+			wire.Partial = partial
+			if !partial {
+				wire.Status = scan.RunStatusFailed
+				wire.Error = "boom"
+			}
+			raw, err := json.Marshal(wire)
+			if err != nil {
+				return true, err
+			}
+			var decoded scan.ScanResultBatch
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return true, err
+			}
+			batches = append(batches, decoded)
+			return false, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 || batches[0].Partial || batches[0].Status != scan.RunStatusFailed || batches[0].Error != "boom" {
+		t.Fatalf("empty result batches = %+v", batches)
 	}
 }

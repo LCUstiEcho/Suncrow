@@ -1107,43 +1107,152 @@ func (c *nodeClient) leaseHeartbeat(ctx context.Context, cancel context.CancelFu
 }
 
 func (c *nodeClient) finish(ctx context.Context, claim scan.WorkClaim, status string, exitCode int, errText string, observations []scan.ScanObservation) error {
-	batch := scan.ScanResultBatch{
+	if !claim.PartialResults {
+		// Older control planes ignore ScanResultBatch.Partial and finalize the
+		// work item on the first POST. Keep the original single-batch upload so
+		// a rolling upgrade cannot drop everything after the first chunk.
+		raw, err := json.Marshal(scan.ScanResultBatch{
+			WorkItemID: claim.WorkItem.ID, LeaseEpoch: claim.WorkItem.LeaseEpoch,
+			NodeInstanceID: c.cfg.instanceID, Engine: claim.WorkItem.Engine,
+			EngineVersion: claim.EnginePack.Version, Status: status, ExitCode: &exitCode,
+			Error: errText, Observations: observations,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = c.postResultRaw(ctx, claim.WorkItem.ID, raw)
+		return err
+	}
+	base := resultBatchWire{
 		WorkItemID: claim.WorkItem.ID, LeaseEpoch: claim.WorkItem.LeaseEpoch,
 		NodeInstanceID: c.cfg.instanceID, Engine: claim.WorkItem.Engine,
-		EngineVersion: claim.EnginePack.Version, Status: status, ExitCode: &exitCode,
-		Error: errText, Observations: observations,
+		EngineVersion: claim.EnginePack.Version,
 	}
+	return eachResultChunk(base, status, exitCode, errText, resultUploadChunkBytes, observations,
+		func(partial bool, chunk []json.RawMessage) (bool, error) {
+			wire := base
+			wire.Observations = chunk
+			wire.Partial = partial
+			if !partial {
+				wire.Status = status
+				wire.ExitCode = &exitCode
+				wire.Error = errText
+			}
+			raw, err := json.Marshal(wire)
+			if err != nil {
+				return true, err
+			}
+			return c.postResultRaw(ctx, claim.WorkItem.ID, raw)
+		})
+}
+
+func eachResultChunk(
+	base resultBatchWire, status string, exitCode int, errText string, budget int,
+	observations []scan.ScanObservation,
+	send func(partial bool, observations []json.RawMessage) (bool, error),
+) error {
+	if budget <= 0 {
+		budget = resultUploadChunkBytes
+	}
+	overhead, err := resultBatchOverhead(base, status, exitCode, errText)
+	if err != nil {
+		return err
+	}
+	chunk := make([]json.RawMessage, 0, 16)
+	used := overhead
+	for i := range observations {
+		raw, err := json.Marshal(&observations[i])
+		if err != nil {
+			return fmt.Errorf("marshal observation %d: %w", i, err)
+		}
+		if len(chunk) > 0 && used+len(raw)+1 > budget {
+			if stop, err := send(true, chunk); err != nil || stop {
+				return err
+			}
+			chunk = make([]json.RawMessage, 0, 16)
+			used = overhead
+		}
+		chunk = append(chunk, raw)
+		used += len(raw) + 1
+	}
+	_, err = send(false, chunk)
+	return err
+}
+
+// resultUploadChunkBytes keeps one result POST comfortably below the control
+// plane's 32 MiB JSON limit. Raw HTML bodies can expand several times under
+// JSON escaping, so chunk boundaries are measured on the marshaled
+// observations rather than on the raw response length.
+const resultUploadChunkBytes = 8 << 20
+
+// resultBatchWire is the scan-node view of scan.ScanResultBatch. Observations
+// are pre-marshaled so a large body is escaped exactly once per upload attempt.
+type resultBatchWire struct {
+	WorkItemID     int64             `json:"work_item_id"`
+	LeaseEpoch     int64             `json:"lease_epoch"`
+	NodeInstanceID string            `json:"node_instance_id"`
+	Engine         string            `json:"engine"`
+	EngineVersion  string            `json:"engine_version,omitempty"`
+	Status         string            `json:"status,omitempty"`
+	ExitCode       *int              `json:"exit_code,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	Partial        bool              `json:"partial,omitempty"`
+	Observations   []json.RawMessage `json:"observations"`
+}
+
+func resultBatchOverhead(base resultBatchWire, status string, exitCode int, errText string) (int, error) {
+	partial := base
+	partial.Partial = true
+	partial.Observations = nil
+	partialRaw, err := json.Marshal(partial)
+	if err != nil {
+		return 0, err
+	}
+	final := base
+	final.Status = status
+	final.ExitCode = &exitCode
+	final.Error = errText
+	final.Observations = nil
+	finalRaw, err := json.Marshal(final)
+	if err != nil {
+		return 0, err
+	}
+	return max(len(partialRaw), len(finalRaw)) + 2, nil
+}
+
+func (c *nodeClient) postResultRaw(ctx context.Context, workItemID int64, raw []byte) (bool, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return true, ctx.Err()
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
 		}
-		code, body, err := c.postJSON(ctx, fmt.Sprintf("/work/%d/result", claim.WorkItem.ID), batch, true)
+		code, body, err := c.postRawJSON(ctx, fmt.Sprintf("/work/%d/result", workItemID), raw, true)
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		switch {
 		case code == http.StatusOK:
-			return nil
+			return false, nil
 		case code == http.StatusConflict || code == http.StatusGone:
 			// The control plane already finalized this lease (for example the
-			// first POST committed but its response was lost) or cancelled the
-			// job. Retrying cannot help.
-			log.Printf("[scan-node] work %d result not applied: %s", claim.WorkItem.ID, strings.TrimSpace(string(body)))
-			return nil
+			// POST committed but its response was lost, or an earlier chunk
+			// already finalized the work item) or cancelled the job. Retrying
+			// cannot help.
+			log.Printf("[scan-node] work %d result not applied: %s", workItemID, strings.TrimSpace(string(body)))
+			return true, nil
 		case code >= 500:
 			lastErr = fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
 			continue
 		default:
-			return fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
+			return true, fmt.Errorf("result status %d: %s", code, strings.TrimSpace(string(body)))
 		}
 	}
-	return lastErr
+	return true, lastErr
 }
 
 func (c *nodeClient) engineImage(claim scan.WorkClaim) (string, error) {
@@ -1426,14 +1535,19 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			"-threads", strconv.Itoa(threads)}
 		// httpx v1.6.9 drops screenshot_path when -bp and -ss are passed
 		// together: the job succeeds but no screenshot file is produced.
-		// Screenshot runs therefore skip the body preview by default; the
+		// Screenshot runs therefore skip the body capture by default; the
 		// screenshot collector only needs the page image, while regular scan
-		// stages keep body preview for fingerprint matching.
-		if preview := paramInt(p, "body_preview", 8192); preview > 0 && !screenshot {
-			if preview > 32768 {
-				preview = 32768
+		// stages keep the raw response body for fingerprint matching.
+		//
+		// -bp strips HTML tags by default, which hides exactly the markup and
+		// inline script fragments most fingerprint rules look for, so raw mode
+		// is required. The value must use -bp=N: "-bp N" leaves the default 100
+		// character preview and treats N as a positional input.
+		if preview := paramInt(p, "body_preview", ingest.MaxBodyPreviewBytes); preview > 0 && !screenshot {
+			if preview > ingest.MaxBodyPreviewBytes {
+				preview = ingest.MaxBodyPreviewBytes
 			}
-			args = append(args, "-bp", strconv.Itoa(preview))
+			args = append(args, "-bp="+strconv.Itoa(preview), "-strip=false")
 		}
 		if ua := scanUserAgent(); ua != "" {
 			args = append(args, "-H", "User-Agent: "+ua)
@@ -2786,6 +2900,10 @@ func (c *nodeClient) postJSON(ctx context.Context, path string, body any, auth b
 	if err != nil {
 		return 0, nil, err
 	}
+	return c.postRawJSON(ctx, path, raw, auth)
+}
+
+func (c *nodeClient) postRawJSON(ctx context.Context, path string, raw []byte, auth bool) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiBase()+path, bytes.NewReader(raw))
 	if err != nil {
 		return 0, nil, err

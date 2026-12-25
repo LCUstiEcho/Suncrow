@@ -32,8 +32,17 @@ const NotableMax = 20
 // MaxItems caps the assets and facts one file may yield.
 const MaxItems = 50000
 
-// MaxLineBytes caps one JSONL line, its newline included.
-const MaxLineBytes = 64 << 10
+// MaxLineBytes caps one JSONL line, its newline included. It has to fit an
+// httpx result carrying MaxBodyPreviewBytes of raw HTML: JSON escaping of
+// quotes, angle brackets and control characters can inflate the line several
+// times over, so leave the worst-case sixfold expansion plus field headroom.
+const MaxLineBytes = 8 << 20
+
+// MaxBodyPreviewBytes is the raw HTTP response body retained for web
+// fingerprint matching. It is large enough for ordinary HTML pages and inline
+// JavaScript bundles stored at the end of an SPA shell, while still bounding
+// what one hostile server can make a scan node transfer per URL.
+const MaxBodyPreviewBytes = 1 << 20
 
 const FactSourceToolOutput = "tool_output"
 
@@ -137,10 +146,10 @@ type Asset struct {
 	ContentType      string          `json:"content_type,omitempty"`
 	FinalURL         string          `json:"final_url,omitempty"`
 	DNSRecords       []DNSRecord     `json:"dns_records,omitempty"`
-	// ResponseHeaders and ResponseBodyPreview are matching inputs for the
-	// web-fingerprint engine. They are deliberately excluded from JSON so they
-	// never reach scan history or asset rows; the scan-node carries them in the
-	// observation match context instead.
+	// ResponseHeaders and ResponseBodyPreview (the bounded raw response body)
+	// are matching inputs for the web-fingerprint engine. They are deliberately
+	// excluded from JSON so they never reach scan history or asset rows; the
+	// scan-node carries them in the observation match context instead.
 	ResponseHeaders     map[string][]string `json:"-"`
 	ResponseBodyPreview string              `json:"-"`
 	// ScreenshotArtifactID is filled by the scan node after it uploads the
@@ -951,7 +960,7 @@ const (
 	maxResponseHeaderCount = 64
 	maxResponseHeaderBytes = 16 << 10
 	maxResponseHeaderValue = 1024
-	maxBodyPreviewBytes    = 8 << 10
+	maxBodyPreviewBytes    = MaxBodyPreviewBytes
 )
 
 // boundedHeaderValues keeps fingerprint matching inputs small enough to travel

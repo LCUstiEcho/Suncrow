@@ -270,6 +270,94 @@ func BenchmarkMatchBundledScopeSentry(b *testing.B) {
 		},
 		ResponseBodyPreview: "<!doctype html><html><head><title>Acme</title></head><body>" + strings.Repeat("menu ", 1600) + "</body></html>",
 	}
+	_ = matchWebFingerprintExpressionRules(rules, asset)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = matchWebFingerprintExpressionRules(rules, asset)
+	}
+}
+
+func TestMatchWebFingerprintExpressionBodyBeyondLegacyPreview(t *testing.T) {
+	rule := compileTestExpression(t, fingerprintExpression{Roots: []fingerprintExprNode{{
+		Logic: "AND",
+		Conditions: []fingerprintExprNode{
+			{Location: "body", MatchType: "contains", Pattern: `<script src="/static/acme-console.js">`},
+		},
+	}}})
+	body := strings.Repeat("<div>padding</div>", 50000) + `<script src="/static/acme-console.js"></script>`
+	if len(body) <= 512<<10 || len(body) > ingest.MaxBodyPreviewBytes {
+		t.Fatalf("fixture body length = %d, want >512 KiB and <= %d", len(body), ingest.MaxBodyPreviewBytes)
+	}
+	asset := &ingest.Asset{
+		Type:                "service",
+		URL:                 "https://app.example.com/",
+		ResponseBodyPreview: body,
+	}
+	if got := matchWebFingerprintExpressionRules([]WebFingerprintExpressionRule{rule}, asset); !reflect.DeepEqual(got, []string{"Test Product"}) {
+		t.Fatalf("matched = %v, want Test Product from body offset > 512 KiB", got)
+	}
+}
+
+func TestAnchorMatcherFindsOverlappingAnchors(t *testing.T) {
+	rules := []WebFingerprintExpressionRule{
+		{Technology: "a", Anchors: []string{"she"}},
+		{Technology: "b", Anchors: []string{"he"}},
+		{Technology: "c", Anchors: []string{"hers"}},
+		{Technology: "d", Anchors: []string{"his"}},
+	}
+	matcher := newAnchorMatcher(rules)
+	hits := matcher.matchRules(len(rules), "", "ushers", "")
+	if !hits[0] || !hits[1] || !hits[2] || hits[3] {
+		t.Fatalf("body hits = %v, want she/he/hers only", hits)
+	}
+	hits = matcher.matchRules(len(rules), "his-name", "", "")
+	if hits[0] || hits[1] || hits[2] || !hits[3] {
+		t.Fatalf("header hits = %v, want his only", hits)
+	}
+	// A pattern split across two haystacks must not match: haystacks are
+	// independent fields, not a concatenated blob.
+	split := []WebFingerprintExpressionRule{{Technology: "x", Anchors: []string{"abcdef"}}}
+	hits = newAnchorMatcher(split).matchRules(len(split), "abc", "def", "")
+	if hits[0] {
+		t.Fatalf("anchor matched across a haystack boundary")
+	}
+}
+
+func BenchmarkMatchBundledScopeSentryFullBody(b *testing.B) {
+	pack, err := readBundledFingerprintPack()
+	if err != nil {
+		b.Fatal(err)
+	}
+	rules := make([]WebFingerprintExpressionRule, 0, len(pack.Rules))
+	for _, seed := range pack.Rules {
+		expr := seed.Expression
+		if !compileExpression(&expr) {
+			b.Fatalf("rule %s did not compile", seed.FingerprintID)
+		}
+		rules = append(rules, WebFingerprintExpressionRule{
+			Technology: seed.Technology,
+			Roots:      expr.Roots,
+			Anchors:    expressionAnchors(expr.Roots),
+		})
+	}
+	body := `<!doctype html><html><head><title>Acme Portal</title></head><body>` +
+		strings.Repeat(`<div class="section"><span>menu</span></div>`, 28000) +
+		`<script src="/static/acme-console.js"></script></body></html>`
+	if len(body) > ingest.MaxBodyPreviewBytes {
+		body = body[:ingest.MaxBodyPreviewBytes]
+	}
+	asset := &ingest.Asset{
+		Type:      "service",
+		URL:       "https://app.example.com/",
+		PageTitle: "Acme Portal",
+		ResponseHeaders: map[string][]string{
+			"Server":       {"nginx/1.24.0"},
+			"X-Powered-By": {"PHP/8.2"},
+		},
+		ResponseBodyPreview: body,
+	}
+	_ = matchWebFingerprintExpressionRules(rules, asset)
+	b.SetBytes(int64(len(body)))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = matchWebFingerprintExpressionRules(rules, asset)

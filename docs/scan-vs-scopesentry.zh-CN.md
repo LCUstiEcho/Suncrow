@@ -43,7 +43,8 @@
   `wordlist_profile=small|balanced` 按工作流选择。ScopeSentry 为 20,024 / 10,769 行。
 - **Web 指纹覆盖已追平**：Suncrow 保留 **374 条自有规则**，并以独立
   `scopesentry-bundled` 包导入 **6,842 条** ScopeSentry 规则（标题、响应头、
-  8KB 正文预览和嵌套 AND/OR）。两套规则独立标记来源、许可证和上游 commit。
+  最长 1 MiB 的原始 HTML 正文和嵌套 AND/OR；正文锚点用多模式自动机一次预筛）。
+  两套规则独立标记来源、许可证和上游 commit。
 - Suncrow 的漏洞模板并不弱：节点镜像固定 ProjectDiscovery `nuclei-templates`
   `v10.1.0`，本次核验为 **9,680 个 YAML**，并支持自定义模板/POC、在线模板 URL 和
   workflow URL。真正需要补的是 Web 指纹与字典，而不是盲目扩大 nuclei 数量。
@@ -116,7 +117,7 @@
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
 | HTTP 测绘/截图 | ✅ httpx 全字段；自动截图补全、重试、失效引用清理 | ✅ httpx + screenshot | 对等；Suncrow 自动补全更强 |
-| Web 指纹 | ✅ httpx/wappalyzergo + 374 条自有规则 + 6,842 条导入规则；标题/响应头/8KB 正文 | ✅ wappalyzergo + 6,843 条规则 | 规则数量基本对等；Suncrow 仍缺完整正文匹配 |
+| Web 指纹 | ✅ httpx/wappalyzergo + 374 条自有规则 + 6,842 条导入规则；标题/响应头/最长 1 MiB 原始正文 | ✅ wappalyzergo + 6,843 条规则 | 规则数量与正文匹配深度基本对等；超过 1 MiB 的页面按上限截断 |
 | 目录扫描 | ✅ ffuf 2.3.0，自动校准、递归、内容管理 | ✅ SentryDir | 引擎能力对等 |
 | 内置目录字典 | ✅ 216 条快速包 + 20,115 条 balanced 包 | ✅ 10,769 行 | Suncrow 的 balanced 包已超过对方，默认仍保持轻量 |
 | 漏洞扫描 | ✅ nuclei 3.3.7 + 9,680 个固定模板；自定义/在线模板 | ✅ nuclei 3.3.6 + POC 导入 | 对等；Suncrow 随镜像模板更完整 |
@@ -173,7 +174,7 @@
 
 | # | 差距 | 现状 | 影响 | 建议 |
 |---|---|---|---|---|
-| 1 | 内置 Web 指纹库 | Suncrow 374 条自有规则 + 6,842 条 ScopeSentry 导入规则；ScopeSentry 6,843 条 | 长尾产品覆盖已接近，但导入包只使用标题、响应头和 8KB 正文预览 | 已增加全量合成回归、30 个正样本、30 个良性页、命中率/误报率/精确率门槛；无锚点规则已隔离，有效规则 6,841 条。正文预览暂保持 8KB，按真实漏检再评估提高到 16KB 或做正文摘要 |
+| 1 | 内置 Web 指纹库 | Suncrow 374 条自有规则 + 6,842 条 ScopeSentry 导入规则；ScopeSentry 6,843 条 | 长尾产品覆盖已接近，原先把 httpx 被剥掉标签的 100 字符文本预览当作正文，且传到服务端还会再截到 8 KiB | 已增加全量合成回归、30 个正样本、30 个良性页、命中率/误报率/精确率门槛；无锚点规则已隔离，有效规则 6,841 条。现已改为抓取最长 1 MiB 原始 HTML（`-bp=1048576 -strip=false`），解析行上限 8 MiB，结果按 8 MiB 分片增量回传，锚点用 Aho-Corasick 自动机一次扫描 |
 | 2 | Android/小程序官方采集 | Suncrow 有 iOS、授权商店适配器、手工导入；ScopeSentry 公开代码未核验自动采集器 | 移动端资产覆盖依赖运营方接口，无法稳定自动化 | 只接有正式授权的 Google/华为/小米/OPPO/vivo/应用宝及微信/支付宝/百度小程序接口，并保留来源和授权凭据 |
 
 ### P1：影响规模、生态和长期运营

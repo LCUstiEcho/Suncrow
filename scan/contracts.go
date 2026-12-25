@@ -525,8 +525,9 @@ type ScanObservation struct {
 }
 
 // ObservationMatchContext is transient fingerprint-matching input. Headers and
-// the body preview can be large and may contain secrets, so the node sends them
-// separately from Data and the server discards them after matching.
+// the bounded raw response body can be large and may contain secrets, so the
+// node sends them separately from Data and the server discards them after
+// matching.
 type ObservationMatchContext struct {
 	URL                 string              `json:"url,omitempty"`
 	ResponseHeaders     map[string][]string `json:"response_headers,omitempty"`
@@ -548,6 +549,11 @@ type ScanResultBatch struct {
 	ExitCode       *int              `json:"exit_code,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	Observations   []ScanObservation `json:"observations"`
+	// Partial marks an intermediate upload chunk of a large result. The server
+	// ingests its observations but keeps the work item leased and running; only
+	// a batch without Partial finalizes the run and advances the job. Old nodes
+	// omit the field, which preserves the original single-shot behavior.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // ResultBatch is a shorter alias for ScanResultBatch.
@@ -1363,6 +1369,11 @@ type WorkClaim struct {
 	EnginePack    *EnginePack `json:"engine_pack,omitempty"`
 	EgressLabel   string      `json:"egress_label"`
 	EgressExpires time.Time   `json:"egress_expires_at"`
+	// PartialResults tells the node this control plane understands
+	// ScanResultBatch.Partial and can accept chunked uploads. Older control
+	// planes omit it and treat every result POST as final, so the node falls
+	// back to one batch instead of losing everything after the first chunk.
+	PartialResults bool `json:"partial_results,omitempty"`
 }
 
 // DirectEgressLabel marks a claim that runs without an egress proxy.

@@ -1035,6 +1035,7 @@ FROM scan_work_items WHERE id=$1`, id))
 		claims = append(claims, scan.WorkClaim{
 			WorkItem: *item, Job: *job, Step: *step, EnginePack: pack,
 			EgressLabel: egressLabel, EgressExpires: time.Now().Add(60 * time.Second),
+			PartialResults: true,
 		})
 		if _, err := tx.Exec(`UPDATE scan_jobs SET status='running' WHERE id=$1 AND status='queued'`, jobID); err != nil {
 			return nil, err

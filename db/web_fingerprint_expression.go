@@ -459,8 +459,8 @@ func compileExprNode(node *fingerprintExprNode) bool {
 // expressionAnchors returns a safe prefilter for a rule. Roots are OR
 // alternatives, so every root must contribute at least one necessary positive
 // pattern; otherwise a match could come from the anchorless branch. The
-// returned list is deliberately evaluated with anyAnchorPresent (OR), which is
-// weaker than the expression itself but never skips a real match.
+// returned list is evaluated as OR by the anchor automaton, which is weaker
+// than the expression itself but never skips a real match.
 func expressionAnchors(roots []fingerprintExprNode) []string {
 	seen := map[string]bool{}
 	out := []string{}
@@ -538,19 +538,18 @@ func matchWebFingerprintExpressionRules(rules []WebFingerprintExpressionRule, a 
 	if len(haystack) == 0 {
 		return nil
 	}
-	combined := haystack["header"] + "\n" + haystack["body"] + "\n" + haystack["title"]
+	matcher := webFingerprintAnchorMatcher(rules)
+	anchorHits := matcher.matchRules(len(rules), haystack["header"], haystack["body"], haystack["title"])
 	var out []string
 	seen := map[string]bool{}
 	for _, tech := range a.Technologies {
 		seen[strings.ToLower(strings.TrimSpace(tech))] = true
 	}
-	for _, rule := range rules {
-		if len(rule.Anchors) == 0 {
+	for i := range rules {
+		if len(rules[i].Anchors) == 0 || !anchorHits[i] {
 			continue
 		}
-		if !anyAnchorPresent(combined, rule.Anchors) {
-			continue
-		}
+		rule := &rules[i]
 		if !expressionMatches(rule.Roots, haystack) {
 			continue
 		}
@@ -594,15 +593,6 @@ func fingerprintHaystacks(a *ingest.Asset) map[string]string {
 		out["title"] = title
 	}
 	return out
-}
-
-func anyAnchorPresent(combined string, anchors []string) bool {
-	for _, anchor := range anchors {
-		if strings.Contains(combined, anchor) {
-			return true
-		}
-	}
-	return false
 }
 
 func expressionMatches(roots []fingerprintExprNode, haystack map[string]string) bool {

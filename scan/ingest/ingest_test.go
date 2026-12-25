@@ -218,6 +218,30 @@ func TestBoundedBodyPreviewKeepsValidUTF8(t *testing.T) {
 	}
 }
 
+func TestReadHttpxJSONLParsesRawBodyBeyondLegacyLineLimit(t *testing.T) {
+	marker := `<script src="/static/acme-console.js"></script>`
+	body := strings.Repeat(`<div class="pad">menu</div>`, 8000) + marker
+	line, err := json.Marshal(map[string]any{
+		"url": "https://app.example.com/", "status_code": 200, "body_preview": body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(line) <= 64<<10 {
+		t.Fatalf("fixture line length = %d, want > 64 KiB", len(line))
+	}
+	res, err := Parse("httpx-jsonl", strings.NewReader(string(line)+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Oversized != 0 || len(res.Assets) != 1 {
+		t.Fatalf("oversized=%d assets=%d", res.Oversized, len(res.Assets))
+	}
+	if got := res.Assets[0].ResponseBodyPreview; !strings.Contains(got, marker) {
+		t.Fatalf("raw body marker missing (len=%d)", len(got))
+	}
+}
+
 func TestReadNucleiJSONLProducesCandidateNotFinding(t *testing.T) {
 	res, err := Parse("nuclei-jsonl", strings.NewReader(`
 {"template-id":"CVE-2026-0001","info":{"name":"Example RCE","severity":"HIGH"},"host":"https://user:pass@app.example.com","matched-at":"https://app.example.com/x","matcher-name":"body","extracted-results":["root"]}
