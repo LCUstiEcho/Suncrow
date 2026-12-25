@@ -49,9 +49,14 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	if err != nil || out != "output.jsonl" {
 		t.Fatalf("engineCommand: out=%q err=%v", out, err)
 	}
-	for _, flag := range []string{"-web-server", "-cdn", "-irh", "-jarm", "-tls-grab", "-favicon", "-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"} {
+	for _, flag := range []string{"-web-server", "-cdn", "-irh", "-jarm", "-tls-grab", "-favicon"} {
 		if !slices.Contains(args, flag) {
 			t.Errorf("default httpx args missing %s: %v", flag, args)
+		}
+	}
+	for _, flag := range []string{"-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"} {
+		if slices.Contains(args, flag) {
+			t.Errorf("default httpx args must not launch a browser (%s): %v", flag, args)
 		}
 	}
 	if idx := slices.Index(args, "-bp"); idx < 0 || idx+1 >= len(args) || args[idx+1] != "8192" {
@@ -78,6 +83,31 @@ func TestHttpxEngineCommandEnrichmentFlags(t *testing.T) {
 	}
 	if slices.Contains(args, "-bp") {
 		t.Fatalf("body preview 0 should disable -bp: %v", args)
+	}
+}
+
+func TestHttpxScreenshotSkipsBodyPreview(t *testing.T) {
+	args, _, err := engineCommand("httpx", json.RawMessage(`{"screenshot":true}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"} {
+		if !slices.Contains(args, flag) {
+			t.Errorf("screenshot args missing %s: %v", flag, args)
+		}
+	}
+	if slices.Contains(args, "-bp") {
+		t.Fatalf("body preview would suppress httpx screenshots: %v", args)
+	}
+
+	// An explicit preview does not override the conflict: screenshots are the
+	// reason the stage exists, so -bp stays off.
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"screenshot":true,"body_preview":4096}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(args, "-bp") {
+		t.Fatalf("screenshot job must not receive -bp: %v", args)
 	}
 }
 
@@ -1031,23 +1061,23 @@ func TestNucleiDastAndHeadlessArgs(t *testing.T) {
 	}
 }
 
-func TestHttpxScreenshotsDefaultToBrowserResources(t *testing.T) {
+func TestHttpxScreenshotsAreOptInAndRequestBrowserResources(t *testing.T) {
 	args, _, err := engineCommand("httpx", json.RawMessage(`{}`), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(args, "-ss") {
-		t.Fatalf("default httpx screenshots missing: %v", args)
+	if slices.Contains(args, "-ss") {
+		t.Fatalf("default httpx stage must not launch a browser: %v", args)
 	}
-	if !browserRequested("httpx", json.RawMessage(`{}`)) {
-		t.Fatal("default httpx screenshots need browser resources")
+	if browserRequested("httpx", json.RawMessage(`{}`)) {
+		t.Fatal("default httpx stage must not request browser resources")
 	}
-	args, _, err = engineCommand("httpx", json.RawMessage(`{"screenshot":false}`), "")
+	args, _, err = engineCommand("httpx", json.RawMessage(`{"screenshot":true}`), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(args, "-ss") || browserRequested("httpx", json.RawMessage(`{"screenshot":false}`)) {
-		t.Fatalf("disabled screenshots must drop Chromium flags/resources: %v", args)
+	if !slices.Contains(args, "-ss") || !browserRequested("httpx", json.RawMessage(`{"screenshot":true}`)) {
+		t.Fatalf("explicit screenshots need Chromium flags/resources: %v", args)
 	}
 	if !browserRequested("katana", json.RawMessage(`{"headless":true}`)) {
 		t.Fatal("headless katana needs browser resources")

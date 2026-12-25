@@ -9,6 +9,7 @@ import {
   CalendarClockIcon,
   CalendarDaysIcon,
   CalendarRangeIcon,
+  CameraIcon,
   CheckIcon,
   ClockIcon,
   Globe2Icon,
@@ -17,7 +18,9 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  RefreshCwIcon,
   ServerIcon,
+  Settings2Icon,
   SparklesIcon,
   SunriseIcon,
   TargetIcon,
@@ -57,7 +60,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
-import type { ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
+import type { ScanMaintenanceSchedule, ScanProfile, ScanSchedule, ScanScheduleRun } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import {
@@ -212,6 +215,9 @@ const RUN_STATE_META = {
 export default function ScanSchedulesPage() {
   const router = useRouter();
   const [schedules, setSchedules] = React.useState<ScanSchedule[]>([]);
+  const [maintenance, setMaintenance] = React.useState<ScanMaintenanceSchedule[]>([]);
+  const [maintenanceBusy, setMaintenanceBusy] = React.useState<string | null>(null);
+  const [maintenanceEdit, setMaintenanceEdit] = React.useState<ScanMaintenanceSchedule | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [dialog, setDialog] = React.useState<{ open: boolean; edit?: ScanSchedule }>({ open: false });
   const [history, setHistory] = React.useState<ScanSchedule | null>(null);
@@ -229,6 +235,12 @@ export default function ScanSchedulesPage() {
       toast.error(t("Failed to load scan schedules: {error}", { error: (err as Error).message }));
     } finally {
       setLoading(false);
+    }
+    try {
+      const m = await api.scanMaintenanceSchedules();
+      setMaintenance(m.schedules ?? []);
+    } catch {
+      // Older control planes may not expose built-in maintenance schedules.
     }
   }, []);
 
@@ -289,6 +301,38 @@ export default function ScanSchedulesPage() {
       toast.error((err as Error).message);
     } finally {
       setRunningId(null);
+    }
+  };
+
+  const toggleMaintenance = async (item: ScanMaintenanceSchedule, enabled: boolean) => {
+    setMaintenanceBusy(item.key);
+    try {
+      const r = await api.scanUpdateMaintenanceSchedule(item.key, { enabled });
+      setMaintenance((current) => current.map((it) => (it.key === item.key ? r.schedule : it)));
+      toast.success(t("Schedule updated"));
+    } catch (err) {
+      toast.error((err as Error).message);
+      await load();
+    } finally {
+      setMaintenanceBusy(null);
+    }
+  };
+
+  const runMaintenanceNow = async (item: ScanMaintenanceSchedule) => {
+    if (maintenanceBusy) return;
+    setMaintenanceBusy(item.key);
+    try {
+      const r = await api.scanRunMaintenanceNow(item.key);
+      if (r.result.status === "failed") {
+        toast.error(r.result.message);
+      } else {
+        toast.success(t("Maintenance run queued {jobs} job(s)", { jobs: r.result.jobs }));
+      }
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setMaintenanceBusy(null);
     }
   };
 
@@ -354,6 +398,120 @@ export default function ScanSchedulesPage() {
           </>
         }
       />
+
+      {maintenance.length > 0 && (
+        <section className="mb-5 rounded-xl border bg-card/70 p-3.5">
+          <div className="mb-3 flex items-start gap-2.5">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Settings2Icon className="size-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-medium text-sm">{t("Automatic maintenance")}</h2>
+              <p className="mt-0.5 text-muted-foreground text-xs">
+                {t(
+                  "Built-in maintenance workflows run on their own schedule and only process assets that still need work.",
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {maintenance.map((item) => {
+              const Icon = item.key === "auto-screenshot" ? CameraIcon : RefreshCwIcon;
+              const label = item.key === "auto-screenshot" ? t("Automatic screenshots") : t("Asset refresh");
+              const description =
+                item.key === "auto-screenshot"
+                  ? t("Capture missing HTTP screenshots for library assets, grouped by company.")
+                  : t("Refresh HTTP status, title, web server and favicon for library assets.");
+              const busy = maintenanceBusy === item.key;
+              return (
+                <div
+                  key={item.key}
+                  className={cn(
+                    "flex flex-col gap-2.5 rounded-xl border bg-background/60 p-3",
+                    !item.enabled && "border-dashed opacity-80",
+                  )}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <Icon className="size-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-sm">{label}</span>
+                        <Badge variant={item.enabled ? "secondary" : "outline"} className="h-5 px-1.5 text-[10px]">
+                          {item.enabled ? t("Enabled") : t("Paused")}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-muted-foreground text-xs">{description}</p>
+                    </div>
+                    <Switch
+                      checked={item.enabled}
+                      disabled={busy}
+                      aria-label={label}
+                      onCheckedChange={(checked) => void toggleMaintenance(item, checked)}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wide">
+                        {t("Run frequency")}
+                      </div>
+                      <code
+                        className="mt-0.5 block truncate font-mono text-[11px]"
+                        title={`${item.cron_expr} · ${item.timezone}`}
+                      >
+                        {item.cron_expr}
+                      </code>
+                      <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{item.timezone}</div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground uppercase tracking-wide">{t("Next run")}</div>
+                      <ScanTime value={item.next_run_at} className="mt-0.5 block text-foreground" />
+                      <div className="mt-0.5 text-[10px] text-muted-foreground">
+                        {t("Last run")} <ScanTime value={item.last_run_at} className="ml-0.5" />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          item.last_status === "failed"
+                            ? "bg-destructive"
+                            : item.last_status === "ok"
+                              ? "bg-emerald-500"
+                              : "bg-muted-foreground/40",
+                        )}
+                      />
+                      <span className="truncate text-muted-foreground" title={item.last_message}>
+                        {item.last_message || t("No maintenance run yet")}
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setMaintenanceEdit(item)}
+                    >
+                      <PencilIcon className="size-3.5" /> {t("Edit")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      disabled={busy}
+                      onClick={() => void runMaintenanceNow(item)}
+                    >
+                      <ZapIcon className="size-3.5" /> {t("Run now")}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {selected.size > 0 && (
         <div
@@ -542,7 +700,156 @@ export default function ScanSchedulesPage() {
         onSaved={load}
       />
       <HistoryDialog schedule={history} onOpenChange={(open) => !open && setHistory(null)} />
+      <MaintenanceDialog
+        item={maintenanceEdit}
+        onOpenChange={(open) => !open && setMaintenanceEdit(null)}
+        onSaved={load}
+      />
     </div>
+  );
+}
+
+const MAINTENANCE_PRESETS = [
+  { cron: "*/5 * * * *", label: "Every 5 minutes" },
+  { cron: "*/15 * * * *", label: "Every 15 minutes" },
+  { cron: "*/30 * * * *", label: "Every 30 minutes" },
+  { cron: "0 * * * *", label: "Every hour" },
+  { cron: "0 */2 * * *", label: "Every 2 hours" },
+  { cron: "0 */6 * * *", label: "Every 6 hours" },
+  { cron: "0 2 * * *", label: "Daily at 02:00" },
+] as const;
+
+const MAINTENANCE_TIMEZONES = [
+  "Asia/Shanghai",
+  "UTC",
+  "Asia/Hong_Kong",
+  "Asia/Tokyo",
+  "America/New_York",
+  "Europe/London",
+];
+
+function MaintenanceDialog({
+  item,
+  onOpenChange,
+  onSaved,
+}: {
+  item: ScanMaintenanceSchedule | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => Promise<void> | void;
+}) {
+  const [enabled, setEnabled] = React.useState(true);
+  const [cron, setCron] = React.useState("");
+  const [timezone, setTimezone] = React.useState("Asia/Shanghai");
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!item) return;
+    setEnabled(item.enabled);
+    setCron(item.cron_expr);
+    setTimezone(item.timezone || "Asia/Shanghai");
+  }, [item]);
+
+  if (!item) return null;
+  const trimmedCron = cron.trim();
+  const preset = MAINTENANCE_PRESETS.some((option) => option.cron === trimmedCron) ? trimmedCron : "custom";
+  const label = item.key === "auto-screenshot" ? t("Automatic screenshots") : t("Asset refresh");
+  const zones = Array.from(new Set([...MAINTENANCE_TIMEZONES, timezone]));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.scanUpdateMaintenanceSchedule(item.key, { enabled, cron_expr: trimmedCron, timezone });
+      toast.success(t("Schedule updated"));
+      await onSaved();
+      onOpenChange(false);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !saving && onOpenChange(open)}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {t("Maintenance schedule")} · {label}
+          </DialogTitle>
+          <DialogDescription>
+            {t(
+              "Built-in maintenance workflows run on their own schedule and only process assets that still need work.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+            <div>
+              <div className="font-medium text-sm">{enabled ? t("Enabled") : t("Paused")}</div>
+              <div className="mt-0.5 text-muted-foreground text-xs">
+                {t("When paused, this maintenance workflow stops claiming assets.")}
+              </div>
+            </div>
+            <Switch checked={enabled} onCheckedChange={setEnabled} disabled={saving} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t("Run frequency")}</Label>
+            <Select
+              value={preset}
+              onValueChange={(value) => {
+                if (value !== "custom") setCron(value);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MAINTENANCE_PRESETS.map((option) => (
+                  <SelectItem key={option.cron} value={option.cron}>
+                    {t(option.label)}
+                  </SelectItem>
+                ))}
+                <SelectItem value="custom">{t("Custom Cron")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="maintenance-cron">{t("Cron expression")}</Label>
+            <Input
+              id="maintenance-cron"
+              value={cron}
+              onChange={(event) => setCron(event.target.value)}
+              className="font-mono text-xs"
+              placeholder="*/30 * * * *"
+            />
+            <p className="text-[11px] text-muted-foreground">{t("Use five fields: minute hour day month weekday.")}</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t("Timezone")}</Label>
+            <Select value={timezone} onValueChange={setTimezone}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {zones.map((zone) => (
+                  <SelectItem key={zone} value={zone}>
+                    {zone}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={() => void save()} disabled={saving || trimmedCron === ""}>
+            {saving ? t("Saving…") : t("Save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

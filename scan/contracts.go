@@ -193,6 +193,35 @@ type Schedule struct {
 	DeletedAt           *time.Time      `json:"deleted_at,omitempty"`
 }
 
+// Built-in maintenance schedule keys and recorded run statuses.
+const (
+	MaintenanceKeyAutoScreenshot = "auto-screenshot"
+	MaintenanceKeyAssetRefresh   = "asset-refresh"
+
+	MaintenanceStatusOK     = "ok"
+	MaintenanceStatusFailed = "failed"
+)
+
+// MaintenanceSchedule is a built-in recurring asset maintenance workflow
+// (automatic screenshots, asset refresh). Unlike Schedule it does not pin a
+// scan profile or target scope: every due pass claims whichever assets
+// currently need the workflow, grouped by company.
+type MaintenanceSchedule struct {
+	Key         string     `json:"key"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Enabled     bool       `json:"enabled"`
+	CronExpr    string     `json:"cron_expr"`
+	Timezone    string     `json:"timezone"`
+	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
+	LastStatus  string     `json:"last_status"`
+	LastMessage string     `json:"last_message"`
+	LastJobs    int        `json:"last_jobs"`
+	UpdatedBy   string     `json:"updated_by"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
 // Job is one scan execution. Origin and TargetSource are independent: a manual
 // job can target an imported asset set, and a scheduled job always has a
 // schedule_id plus scheduled_for.

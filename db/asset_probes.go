@@ -38,8 +38,11 @@ LIMIT 1`).Scan(&id)
 }
 
 // ClaimProbeCandidates selects library HTTP assets that still lack a status
-// code or favicon. The scan-node profile combines both probes in one httpx run,
-// so task-less FOFA assets no longer sit permanently without HTTP metadata.
+// code or a favicon. The scan-node profile combines both probes in one httpx
+// run, so task-less FOFA assets no longer sit permanently without HTTP
+// metadata. Favicons are only retried for 2xx/3xx responses: error pages and
+// JSON APIs have no icon to fetch. Each asset gets at most three automatic
+// attempts (six hours apart, then 24 hours), after which it is left alone.
 func (s *ScanStore) ClaimProbeCandidates(limit int, retryAfter time.Duration) ([]ProbeCandidate, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
@@ -66,17 +69,14 @@ WITH candidates AS (
           (a.status_code IS NULL AND cardinality(COALESCE(a.task_ids,'{}')) = 0)
           OR (
               COALESCE(a.favicon_mmh3,'') = ''
-              AND (
-                  cardinality(COALESCE(a.task_ids,'{}')) = 0
-                  OR a.status_code IS NOT NULL
-              )
+              AND a.status_code BETWEEN 200 AND 399
           )
       )
+      AND a.probe_attempts < 3
       AND (
           a.probe_attempted_at IS NULL
           OR a.probe_attempted_at < now() - CASE
-              WHEN a.probe_attempts >= 6 THEN interval '30 days'
-              WHEN a.probe_attempts >= 3 THEN interval '7 days'
+              WHEN a.probe_attempts >= 2 THEN interval '24 hours'
               ELSE ($2::int * interval '1 second')
           END
       )

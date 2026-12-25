@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,55 +14,41 @@ import (
 )
 
 const (
-	assetProbeCollectorTick      = 10 * time.Minute
-	assetProbeCollectorDelay     = 30 * time.Second
 	assetProbeCollectorBatch     = 200
 	assetProbeCollectorRetry     = 6 * time.Hour
 	assetProbeCollectorCreatedBy = "asset-probe-collector"
 )
 
-// runAssetProbeCollector refreshes HTTP status and favicon for library assets.
-// It is the task-less counterpart of the panel-side HTTP completion lane and
-// also fills favicon hashes for assets that already have a status code.
-func (s *Server) runAssetProbeCollector(ctx context.Context) {
-	timer := time.NewTimer(assetProbeCollectorDelay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-timer.C:
-	}
-	s.collectAssetProbes()
-	ticker := time.NewTicker(assetProbeCollectorTick)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.collectAssetProbes()
-		}
-	}
-}
-
-func (s *Server) collectAssetProbes() {
+// collectAssetProbes runs one asset-refresh pass. It is driven by the built-in
+// "asset-refresh" maintenance schedule (see server/scan_maintenance.go), which
+// controls cadence, enablement and records the returned summary. The pass
+// refreshes HTTP status/title/server for assets that still lack them and fills
+// favicon hashes for assets that already have a status code.
+func (s *Server) collectAssetProbes() (int, string, error) {
 	store := s.scanStore()
 	if store == nil {
-		return
+		return 0, "", errors.New("database unavailable")
 	}
 	profileID, err := store.AssetRefreshProfileID()
 	if errors.Is(err, db.ErrAssetRefreshProfileUnavailable) {
-		return
+		return 0, "asset-refresh profile is disabled or unavailable", nil
 	}
 	if err != nil {
 		log.Printf("[asset-probe] profile: %v", err)
-		return
+		return 0, "", fmt.Errorf("asset-refresh profile: %w", err)
 	}
 	candidates, err := store.ClaimProbeCandidates(assetProbeCollectorBatch, assetProbeCollectorRetry)
 	if err != nil {
 		log.Printf("[asset-probe] claim candidates: %v", err)
-		return
+		return 0, "", fmt.Errorf("claim candidates: %w", err)
 	}
+	if len(candidates) == 0 {
+		return 0, "no assets need a refresh", nil
+	}
+	jobs := 0
+	queuedAssets := 0
+	failures := 0
+	var firstErr error
 	for start := 0; start < len(candidates); {
 		companyID := candidates[start].CompanyID
 		end := start
@@ -82,13 +67,28 @@ func (s *Server) collectAssetProbes() {
 		if len(urls) > 0 {
 			if err := s.startAssetProbeJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs); err != nil {
 				log.Printf("[asset-probe] start company=%d assets=%d: %v", companyID, len(assetIDs), err)
+				failures++
+				if firstErr == nil {
+					firstErr = err
+				}
 				if releaseErr := store.ReleaseProbeCandidates(assetIDs); releaseErr != nil {
 					log.Printf("[asset-probe] release company=%d assets=%d: %v", companyID, len(assetIDs), releaseErr)
 				}
+			} else {
+				jobs++
+				queuedAssets += len(assetIDs)
 			}
 		}
 		start = end
 	}
+	message := fmt.Sprintf("queued %d job(s) for %d asset(s)", jobs, queuedAssets)
+	if failures > 0 {
+		message += fmt.Sprintf("; %d batch(es) failed: %v", failures, firstErr)
+	}
+	if jobs == 0 && failures > 0 {
+		return 0, message, fmt.Errorf("no asset refresh batch could be started: %w", firstErr)
+	}
+	return jobs, message, nil
 }
 
 func (s *Server) startAssetProbeJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) error {

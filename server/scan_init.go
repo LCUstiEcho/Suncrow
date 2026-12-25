@@ -39,8 +39,6 @@ func (s *Server) initScanPlane() {
 		log.Printf("[scan] local node: %v", err)
 	}
 	s.addSingletonRole("scan-artifact-gc", s.runScanArtifactGC)
-	s.addSingletonRole("screenshot-collector", s.runScreenshotCollector)
-	s.addSingletonRole("asset-probe-collector", s.runAssetProbeCollector)
 	s.addSingletonRole("screenshot-thumbnail-backfill", s.runScreenshotThumbnailBackfill)
 }
 

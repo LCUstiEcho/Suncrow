@@ -5168,6 +5168,22 @@ export interface ScanScheduleRun {
   created_at: string;
 }
 
+export interface ScanMaintenanceSchedule {
+  key: "auto-screenshot" | "asset-refresh" | string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  cron_expr: string;
+  timezone: string;
+  next_run_at?: string;
+  last_run_at?: string;
+  last_status: "" | "ok" | "failed";
+  last_message: string;
+  last_jobs: number;
+  updated_by: string;
+  updated_at: string;
+}
+
 // ── risk calendar ────────────────────────────────────────────────────────────
 
 export interface RiskCalendarDay {

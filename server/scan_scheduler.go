@@ -41,6 +41,7 @@ func (sc *ScanScheduleScheduler) Run(ctx context.Context) {
 			} else if n > 0 {
 				log.Printf("[scan-scheduler] fired %d job(s)", n)
 			}
+			sc.s.runDueScanMaintenance(time.Now())
 			offline, err := store.ReapScanLeasesWithOffline()
 			if err != nil {
 				log.Printf("[scan-scheduler] reap leases: %v", err)

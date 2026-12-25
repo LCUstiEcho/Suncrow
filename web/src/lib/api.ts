@@ -227,6 +227,7 @@ import type {
   ScanJob,
   ScanJobAssetDiff,
   ScanJobNodeUsage,
+  ScanMaintenanceSchedule,
   ScanNode,
   ScanNodeAutoUpgrade,
   ScanNodeCommand,
@@ -3883,6 +3884,12 @@ export const api = {
   scanPauseSchedule: (id: number) => post<{ schedule: ScanSchedule }>(`/scan/schedules/${id}/pause`),
   scanResumeSchedule: (id: number) => post<{ schedule: ScanSchedule }>(`/scan/schedules/${id}/resume`),
   scanScheduleRuns: (id: number) => get<{ runs: ScanScheduleRun[]; count: number }>(`/scan/schedules/${id}/runs`),
+  scanMaintenanceSchedules: () =>
+    get<{ schedules: ScanMaintenanceSchedule[]; count: number }>("/scan/maintenance-schedules"),
+  scanUpdateMaintenanceSchedule: (key: string, body: Record<string, unknown>) =>
+    patch<{ schedule: ScanMaintenanceSchedule }>(`/scan/maintenance-schedules/${key}`, body),
+  scanRunMaintenanceNow: (key: string) =>
+    post<{ result: { jobs: number; status: string; message: string } }>(`/scan/maintenance-schedules/${key}/run-now`),
   scanNodes: () =>
     get<{
       nodes: ScanNode[];

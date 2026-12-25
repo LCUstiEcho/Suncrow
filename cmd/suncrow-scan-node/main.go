@@ -1418,12 +1418,18 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 		return args, "output.txt", nil
 	case "httpx":
 		threads := paramInt(p, "threads", defaultScanThreads())
-		if screenshotRequested(params) {
+		screenshot := screenshotRequested(params)
+		if screenshot {
 			threads = min(threads, defaultScreenshotThreads())
 		}
 		args := []string{"-l", "/work/input.txt", "-json", "-silent", "-o", "/work/output.jsonl",
 			"-threads", strconv.Itoa(threads)}
-		if preview := paramInt(p, "body_preview", 8192); preview > 0 {
+		// httpx v1.6.9 drops screenshot_path when -bp and -ss are passed
+		// together: the job succeeds but no screenshot file is produced.
+		// Screenshot runs therefore skip the body preview by default; the
+		// screenshot collector only needs the page image, while regular scan
+		// stages keep body preview for fingerprint matching.
+		if preview := paramInt(p, "body_preview", 8192); preview > 0 && !screenshot {
 			if preview > 32768 {
 				preview = 32768
 			}
@@ -1454,7 +1460,11 @@ func engineCommand(engine string, params json.RawMessage, discoveredPorts string
 			{"favicon", []string{"-favicon"}},
 			{"screenshot", []string{"-ss", "-esb", "-ehb", "-system-chrome", "-ho=-no-sandbox"}},
 		} {
-			if paramBool(p, flag.key, true) {
+			// Screenshots are opt-in: a browser per target is expensive and the
+			// automatic screenshot workflow owns capture. Other enrichment
+			// flags keep their historical default-on behaviour.
+			defaultOn := flag.key != "screenshot"
+			if paramBool(p, flag.key, defaultOn) {
 				args = append(args, flag.args...)
 				if flag.key == "screenshot" {
 					if v := paramInt(p, "screenshot_timeout", 0); v > 0 {
@@ -2393,11 +2403,11 @@ func hasParam(params map[string]any, key string) bool {
 func screenshotRequested(params json.RawMessage) bool {
 	var p map[string]any
 	if json.Unmarshal(params, &p) != nil {
-		return true
+		return false
 	}
-	// httpx screenshots are on unless a stage explicitly turns them off, so the
-	// browser resource profile must use the same default.
-	return paramBool(p, "screenshot", true)
+	// Screenshots are opt-in. Only the http-screenshot workflow (and any
+	// operator-authored stage that asks for them) launches Chromium.
+	return paramBool(p, "screenshot", false)
 }
 
 // browserRequested reports whether the engine launches Chromium. Those jobs

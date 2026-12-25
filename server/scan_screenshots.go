@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,42 +14,20 @@ import (
 )
 
 const (
-	scanScreenshotCollectorTick      = 2 * time.Minute
-	scanScreenshotCollectorDelay     = 20 * time.Second
 	scanScreenshotCollectorBatch     = 200
 	scanScreenshotCollectorRetry     = 6 * time.Hour
 	scanScreenshotCollectorStale     = time.Hour
 	scanScreenshotCollectorCreatedBy = "screenshot-collector"
 )
 
-// runScreenshotCollector continuously fills missing asset screenshots. Manual
-// capture stays available as an immediate retry, but normal operation should
-// not require the operator to click every asset.
-func (s *Server) runScreenshotCollector(ctx context.Context) {
-	timer := time.NewTimer(scanScreenshotCollectorDelay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-timer.C:
-	}
-	s.collectMissingScreenshots()
-	ticker := time.NewTicker(scanScreenshotCollectorTick)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.collectMissingScreenshots()
-		}
-	}
-}
-
-func (s *Server) collectMissingScreenshots() {
+// collectMissingScreenshots runs one automatic screenshot pass. It is driven
+// by the built-in "auto-screenshot" maintenance schedule (see
+// server/scan_maintenance.go), which controls cadence, enablement and records
+// the returned summary. Manual capture stays available as an immediate retry.
+func (s *Server) collectMissingScreenshots() (int, string, error) {
 	store := s.scanStore()
 	if store == nil {
-		return
+		return 0, "", errors.New("database unavailable")
 	}
 	if n, err := store.ClearInvalidScreenshotRefs(); err != nil {
 		log.Printf("[screenshots] clear invalid references: %v", err)
@@ -81,24 +58,31 @@ func (s *Server) collectMissingScreenshots() {
 	active, err := store.HasActiveScreenshotJob()
 	if err != nil {
 		log.Printf("[screenshots] check active jobs: %v", err)
-		return
+		return 0, "", fmt.Errorf("check active jobs: %w", err)
 	}
 	if active {
-		return
+		return 0, "a screenshot job is already queued or running", nil
 	}
 	profileID, err := store.ScreenshotProfileID()
 	if errors.Is(err, db.ErrScreenshotProfileUnavailable) {
-		return
+		return 0, "http-screenshot profile is disabled or unavailable", nil
 	}
 	if err != nil {
 		log.Printf("[screenshots] profile: %v", err)
-		return
+		return 0, "", fmt.Errorf("screenshot profile: %w", err)
 	}
 	candidates, err := store.ClaimScreenshotCandidates(scanScreenshotCollectorBatch, scanScreenshotCollectorRetry)
 	if err != nil {
 		log.Printf("[screenshots] claim candidates: %v", err)
-		return
+		return 0, "", fmt.Errorf("claim candidates: %w", err)
 	}
+	if len(candidates) == 0 {
+		return 0, "no assets need a screenshot", nil
+	}
+	jobs := 0
+	queuedAssets := 0
+	failures := 0
+	var firstErr error
 	for start := 0; start < len(candidates); {
 		companyID := candidates[start].CompanyID
 		end := start
@@ -117,13 +101,28 @@ func (s *Server) collectMissingScreenshots() {
 		if len(urls) > 0 {
 			if err := s.startAutoScreenshotJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs); err != nil {
 				log.Printf("[screenshots] start company=%d assets=%d: %v", companyID, len(assetIDs), err)
+				failures++
+				if firstErr == nil {
+					firstErr = err
+				}
 				if releaseErr := store.ReleaseScreenshotCandidates(assetIDs); releaseErr != nil {
 					log.Printf("[screenshots] release company=%d assets=%d: %v", companyID, len(assetIDs), releaseErr)
 				}
+			} else {
+				jobs++
+				queuedAssets += len(assetIDs)
 			}
 		}
 		start = end
 	}
+	message := fmt.Sprintf("queued %d job(s) for %d asset(s)", jobs, queuedAssets)
+	if failures > 0 {
+		message += fmt.Sprintf("; %d batch(es) failed: %v", failures, firstErr)
+	}
+	if jobs == 0 && failures > 0 {
+		return 0, message, fmt.Errorf("no screenshot batch could be started: %w", firstErr)
+	}
+	return jobs, message, nil
 }
 
 func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) error {

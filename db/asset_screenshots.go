@@ -258,8 +258,11 @@ WHERE id = ANY($1::bigint[])`, assetIDs)
 }
 
 // ClaimScreenshotCandidates atomically selects assets missing a screenshot and
-// stamps their last attempt. Active screenshot jobs are excluded by scope URL,
-// and a failed capture is retried only after retryAfter elapses.
+// stamps their last attempt. Active screenshot jobs are excluded by scope URL.
+// Retryable responses (2xx/3xx) back off two hours, then 24 hours after three
+// attempts, and stop after five automatic attempts. Other responses back off
+// retryAfter and stop after three attempts, so a refused page cannot churn the
+// screenshot queue forever.
 func (s *ScanStore) ClaimScreenshotCandidates(limit int, retryAfter time.Duration) ([]ScreenshotCandidate, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
@@ -288,18 +291,23 @@ WITH candidates AS (
               WHERE sa.id=a.screenshot_artifact_id AND sa.size_bytes > 0
           )
       )
-      AND (
-          a.screenshot_attempted_at IS NULL
-          OR a.screenshot_attempted_at < now() - (
-              CASE WHEN COALESCE(a.status_code,0) BETWEEN 200 AND 399
-                   THEN LEAST($2::int, 7200)
-                   ELSE $2::int END * interval '1 second')
-      )
       AND COALESCE(a.status_code,0) <> 204
       AND COALESCE(a.screenshot_skip_reason,'') = ''
-      AND NOT (
-          a.screenshot_attempts >= 3
-          AND COALESCE(a.status_code,0) NOT BETWEEN 200 AND 299
+      AND CASE
+          WHEN COALESCE(a.status_code,0) BETWEEN 200 AND 399
+              THEN a.screenshot_attempts < 5
+          ELSE a.screenshot_attempts < 3
+      END
+      AND (
+          a.screenshot_attempts = 0
+          OR a.screenshot_attempted_at IS NULL
+          OR a.screenshot_attempted_at < now() - CASE
+              WHEN COALESCE(a.status_code,0) BETWEEN 200 AND 399
+                  THEN CASE WHEN a.screenshot_attempts >= 3
+                            THEN interval '24 hours'
+                            ELSE interval '2 hours' END
+              ELSE ($2::int * interval '1 second')
+          END
       )
       AND NOT EXISTS (
           SELECT 1
