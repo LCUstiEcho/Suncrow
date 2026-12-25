@@ -949,7 +949,7 @@ export default function ScanWorkflowsPage() {
     <div>
       <PageHeader
         className="mb-5"
-        title={t("Scan workflows")}
+        title={t("Workflows")}
         description={t(
           "Workflows are versioned, structured Stage/Step definitions. They contain no shell commands; the scan node maps each engine and typed input to a hardened adapter.",
         )}
