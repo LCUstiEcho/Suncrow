@@ -334,7 +334,7 @@ export function FindingsTable({
             />
           </TableHead>
           <TableHead className="w-8" />
-          <TableHead className="w-16 text-right">{t("ID")}</TableHead>
+          <TableHead className="w-16">{t("ID")}</TableHead>
           <TableHead className="w-28">{t("Severity")}</TableHead>
           <TableHead className="w-[34%]">{t("Vulnerability")}</TableHead>
           <TableHead className="w-[13%]">{t("Asset")}</TableHead>
@@ -380,7 +380,7 @@ export function FindingsTable({
                     />
                   </Button>
                 </TableCell>
-                <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                <TableCell className="text-left" onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Link
                       href={`/function/findings/detail?id=${f.finding_id}&return_to=${encodeURIComponent("/function/findings")}`}
