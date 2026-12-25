@@ -5571,6 +5571,7 @@ export interface RiskIntelQueuePage {
   limit: number;
   offset: number;
   counts: Record<string, number>;
+  strength_counts: Record<string, number>;
 }
 
 export interface RiskIntelFindingLink {

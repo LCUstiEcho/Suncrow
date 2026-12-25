@@ -29,7 +29,7 @@ const (
 	nvdDetailBatchSize = 100
 	nvdEnrichLimit     = 1000
 	epssChunk          = 100
-	riskMatcherVersion = "risk-matcher-v2"
+	riskMatcherVersion = "risk-matcher-v3"
 )
 
 var riskIntelSyncMu sync.Mutex
@@ -617,21 +617,22 @@ var riskGenericProductTokens = map[string]bool{
 	"advertising": true, "agent": true, "all": true, "amazon": true,
 	"analytics": true, "android": true, "api": true, "app": true,
 	"application": true, "aws": true, "azure": true, "cdn": true,
-	"center": true, "cisco": true, "client": true, "cloud": true,
+	"apache": true, "center": true, "cisco": true, "client": true, "cloud": true,
+	"cms":       true,
 	"component": true, "console": true, "control": true, "core": true,
 	"data": true, "database": true, "door": true, "edition": true,
-	"engine": true, "enterprise": true, "facebook": true, "framework": true,
+	"edge": true, "engine": true, "enterprise": true, "facebook": true, "framework": true,
 	"front": true, "gateway": true, "google": true, "ibm": true,
-	"insight": true, "ios": true, "kernel": true, "library": true,
+	"http": true, "insight": true, "ios": true, "kernel": true, "library": true,
 	"linkedin": true, "linux": true, "macos": true, "management": true,
-	"manager": true, "meta": true, "microsoft": true, "module": true,
+	"mail": true, "manager": true, "meta": true, "microsoft": true, "module": true,
 	"network": true, "office": true, "oracle": true, "panel": true,
 	"pixel": true, "platform": true, "plugin": true, "portal": true,
 	"professional": true, "proxy": true, "reddit": true, "server": true,
-	"service": true, "services": true, "software": true, "standard": true,
+	"runtime": true, "service": true, "services": true, "software": true, "standard": true,
 	"studio": true, "suite": true, "system": true, "systems": true,
 	"tag": true, "tools": true, "tool": true, "twitter": true,
-	"unix": true, "web": true, "windows": true,
+	"unix": true, "web": true, "webmail": true, "windows": true,
 }
 
 func isNumericToken(s string) bool {
@@ -724,29 +725,23 @@ func riskPhraseIsStrong(key string) bool {
 	if len(tokens) == 0 {
 		return false
 	}
-	hasWord := false
+	hasDistinctiveToken := false
 	for _, tok := range tokens {
 		if tok == "" {
 			return false
 		}
-		if !isNumericToken(tok) {
-			hasWord = true
+		if !isNumericToken(tok) && len([]rune(tok)) >= 2 && !riskGenericProductTokens[tok] {
+			hasDistinctiveToken = true
 		}
 	}
-	if !hasWord {
-		return false
-	}
-	if len(tokens) == 1 {
-		tok := tokens[0]
-		return len([]rune(tok)) >= 2 && !riskGenericProductTokens[tok]
-	}
-	return true
+	return hasDistinctiveToken
 }
 
 // riskProductPhrases returns only phrase-level fallbacks. Short parenthetical
 // aliases such as APIM, CSA and IIS are included, while single generic words
-// such as azure, pixel, manager and microsoft are rejected before any vendor
-// combination is built.
+// and phrases made entirely from generic words such as web server, edge,
+// webmail or cms are rejected before any vendor combination is built. A
+// multi-word phrase must contain at least one distinctive product token.
 func riskProductPhrases(vendor, product string) []string {
 	vendorKey := normKey(vendor)
 	var out []string
@@ -934,7 +929,7 @@ func (idx *riskMatchIndex) match(vendor, product string, cpes []string) []db.Ris
 		for _, phrase := range riskProductPhrases(vendor, product) {
 			for _, ref := range idx.refsForPhrase(phrase) {
 				if versionOK(ref) {
-					add(ref, "product_token_fallback")
+					add(ref, "product_name_fingerprint")
 				}
 			}
 		}

@@ -199,8 +199,8 @@
 | 强度 | 条件 | 含义 |
 | --- | --- | --- |
 | `strong` | 包含 `cpe_exact_version` | 精确到版本级 CPE 命中 |
-| `medium` | 包含任一 wildcard CPE 原因 | 产品 CPE 命中但版本不精确 |
-| `weak` | 仅包含 `product_token_fallback` | 仅产品名兜底命中 |
+| `medium` | 包含任一 wildcard CPE 原因或 `product_name_fingerprint` | 产品/CPE 证据明确，但部署版本仍需核实 |
+| `weak` | 仅包含历史原因 `product_token_fallback` | 仅产品名兜底命中 |
 | `unknown` | 其他或空原因 | 无法分类，保留而非隐藏 |
 
 派生优先级：strong > medium > weak；强原因存在时不会再降级为 weak。
@@ -213,19 +213,20 @@
   - `reliable`：排除 `weak`，用于默认降噪视图；
   - `strong` / `medium` / `weak`：精确筛选。
 - 排序改为：处置状态 → 匹配强度 → KEV → EPSS → CVSS → id。
-- summary 增加 `match_strength_counts`，用于在隐藏弱匹配时显示准确提示。
+- summary 增加公司范围的 `match_strength_counts`；队列页新增 `strength_counts`，按当前状态与其余筛选条件统计不同强度，供前端显示准确数量。
 
 ### 5.3 前端行为
 
 - 默认队列筛选为 `reliable`，隐藏弱产品名兜底匹配，但不删除数据。
 - 当存在被隐藏的弱匹配时，摘要条显示“已折叠 N 条产品名兜底匹配”，提供“查看弱匹配”快捷按钮。
-- 筛选下拉提供：推荐视图、仅强匹配、仅中匹配、仅弱匹配、全部匹配。
-- 每条匹配在 CVE/情报列显示匹配强度 badge，不再只靠原始 `match_reasons` 字符串判断。
+- 队列顶部固定解释“匹配置信度只表示资产证据，不代表 CVE 严重度”，并给出精确版本、明确证据待核实、产品名兜底三类数量与快捷筛选。
+- 筛选下拉提供：优先队列（排除弱兜底）、仅精确版本、待核实证据、仅产品名兜底、全部匹配。
+- 产品指纹命中显示“产品指纹命中 · 待核实版本”，通配 CPE 显示“通配 CPE 命中 · 待核实版本”，历史弱兜底显示“产品名兜底”，不再只靠原始 `match_reasons` 字符串判断。
 - 弱匹配仍保留 KEV、CVSS、EPSS 等情报值，避免用户把“匹配弱”误解为“漏洞不严重”。
 
 ### 5.4 验收
 
-- 只有 `product_token_fallback` 的活动匹配派生为 weak。
+- `product_name_fingerprint` 派生为 medium；只有历史 `product_token_fallback` 派生为 weak；v3 匹配器不再写入旧弱原因。
 - 默认推荐视图不下发 weak 结果，但不影响 summary 的 weak 计数和显式查看。
 - strong/medium/weak 筛选、排序、详情字段与 OpenAPI/TS 类型一致。
 - strong 与 medium 夹带 fallback 原因时不会被错误降级。

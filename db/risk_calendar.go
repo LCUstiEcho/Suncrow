@@ -544,9 +544,16 @@ LIMIT $2`, since.Format("2006-01-02"), limit)
 // output; callers page only the resulting CVE list, never this input.
 func (s *RiskCalendarStore) RiskIntelForMatch(ctx context.Context) ([]RiskCVEFingerprint, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT cve_id, vendor, product, COALESCE(array_to_json(cpes)::text, '[]')
-FROM risk_intel_cves
-ORDER BY cve_id`)
+SELECT c.cve_id, c.vendor, c.product, COALESCE(array_to_json(c.cpes)::text, '[]')
+FROM risk_intel_cves c
+WHERE COALESCE(c.vendor, '') <> ''
+   OR COALESCE(c.product, '') <> ''
+   OR COALESCE(array_length(c.cpes, 1), 0) > 0
+   OR EXISTS (
+     SELECT 1 FROM risk_intel_matches m
+     WHERE m.cve_id = c.cve_id AND m.active
+   )
+ORDER BY c.cve_id`)
 	if err != nil {
 		return nil, err
 	}

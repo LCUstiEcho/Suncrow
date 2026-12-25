@@ -17,7 +17,7 @@ func RiskMatchStrengthFromReasons(reasons []string) string {
 		switch reason {
 		case "cpe_exact_version":
 			return RiskMatchStrengthStrong
-		case "cpe_vendor_product_wildcard", "cpe_product_wildcard":
+		case "cpe_vendor_product_wildcard", "cpe_product_wildcard", "product_name_fingerprint":
 			medium = true
 		case "product_token_fallback":
 			weak = true
@@ -36,7 +36,8 @@ func riskMatchStrengthSQL(alias string) string {
 	return `(CASE
 		WHEN 'cpe_exact_version' = ANY(` + alias + `.match_reasons) THEN 'strong'
 		WHEN 'cpe_vendor_product_wildcard' = ANY(` + alias + `.match_reasons)
-		  OR 'cpe_product_wildcard' = ANY(` + alias + `.match_reasons) THEN 'medium'
+		  OR 'cpe_product_wildcard' = ANY(` + alias + `.match_reasons)
+		  OR 'product_name_fingerprint' = ANY(` + alias + `.match_reasons) THEN 'medium'
 		WHEN 'product_token_fallback' = ANY(` + alias + `.match_reasons) THEN 'weak'
 		ELSE 'unknown'
 	END)`
@@ -46,7 +47,8 @@ func riskMatchStrengthOrderSQL(alias string) string {
 	return `(CASE
 		WHEN 'cpe_exact_version' = ANY(` + alias + `.match_reasons) THEN 0
 		WHEN 'cpe_vendor_product_wildcard' = ANY(` + alias + `.match_reasons)
-		  OR 'cpe_product_wildcard' = ANY(` + alias + `.match_reasons) THEN 1
+		  OR 'cpe_product_wildcard' = ANY(` + alias + `.match_reasons)
+		  OR 'product_name_fingerprint' = ANY(` + alias + `.match_reasons) THEN 1
 		WHEN 'product_token_fallback' = ANY(` + alias + `.match_reasons) THEN 2
 		ELSE 3
 	END)`

@@ -34,9 +34,9 @@
 
 | 能力 | 现状（代码位置） |
 | --- | --- |
-| 风险情报同步 | 后台每 6 小时同步 CISA KEV / NVD / EPSS，支持手动“立即同步”；匹配器版本 `risk-matcher-v2`。同步状态按匹配器版本分键，升级后自动执行一次全量重算。（`server/risk_intel.go`） |
+| 风险情报同步 | 后台每 6 小时同步 CISA KEV / NVD / EPSS，支持手动“立即同步”；匹配器版本 `risk-matcher-v3`。同步状态按匹配器版本分键，升级后自动执行一次全量重算。（`server/risk_intel.go`） |
 | CVE→资产匹配 | 仅针对外网 `assets`（`quality='ok'`）的 `service_product` / `service_version` / `service_cpe` / `technologies` / `app_name` / `web_server` / `service_name`，经 `asset_refs` 映射到资源域引用。（`db/risk_calendar.go:RiskIntelAssets`、`server/risk_intel.go:riskMatchIndex`） |
-| 匹配原因 | `cpe_exact_version`、`cpe_vendor_product_wildcard`、`cpe_product_wildcard`、`product_token_fallback`；`product_token_fallback` 为兼容既有事件保留的代码，v2 实际要求完整产品短语或括号别名在同一指纹字段中连续出现，并拒绝 `azure`、`pixel`、`manager`、`microsoft` 等单字泛指词；情报带版本约束时仍需兼容。（`server/risk_intel.go:match`） |
+| 匹配原因 | `cpe_exact_version`、`cpe_vendor_product_wildcard`、`cpe_product_wildcard`、`product_name_fingerprint`、`product_token_fallback`。v3 要求产品短语或括号别名在同一指纹字段中连续出现，且整条短语至少包含一个非数字、非通用词的独特 token；`cms`、`edge`、`webmail`、`runtime`、`apache`、`http` 等泛指词不能单独构成命中。`product_token_fallback` 仅作为旧版弱兜底原因保留，不再由 v3 写入；情报带版本约束时仍需兼容。（`server/risk_intel.go:match`） |
 | 匹配生命周期 | `risk_intel_matches` 有 `active`、`cleared_at`、`match_reasons`、`matcher_version`、`revision`；每次重算只更新变化行，人工状态在重算后保持。（`db/risk_calendar.go:ReplaceRiskCVEMatches`） |
 | 人工处置 | `pending_review → in_review → ignored/closed`，可从 `ignored`/`closed` 重开；乐观锁 `revision`；事件写入 `risk_intel_match_events`（`actor_user_id` 可空）。（`db/risk_triage.go`） |
 | 证据与可利用性 | 证据等级三档 `fingerprint_matched` / `confirmed_present` / `confirmed_exploited`；可利用性 `not_tested` / `inconclusive` / `verified` / `failed`；升级或给出验证结论必须引用 `finding`、已完成且有结论的 `finding_retests`，或 `asset_observations`，并填写理由。（`db/risk_triage.go:UpdateEvidence`、`validateRiskEvidenceReferenceTx`） |
@@ -47,7 +47,7 @@
 ### 1.2 差距
 
 - 没有建议数据的存储、没有批量初审入口；每条匹配都要人从头阅读 CVE 与资产指纹。
-- 产品短语回退（沿用代码 `product_token_fallback`）与精确版本命中（`cpe_exact_version`）在队列里没有区分展示，人工阅读成本高。
+- 历史产品名兜底（`product_token_fallback`）与明确产品指纹（`product_name_fingerprint`）、精确版本命中在队列中必须明确区分，避免把弱兜底和高价值候选混为一类。
 - 人工判断与验证之间缺少闭环：验证结果要手工找 observation/retest id 再填写；验证动作本身也没有从风险项发起的入口。
 - 审计事件没有区分 `user` / `rule` / `agent` 来源，无法承载非人工写回。
 
@@ -86,7 +86,7 @@
                     ▼
         ┌──────────────────────────┐
         │ L0 规则引擎（无 LLM）     │  纯函数 + 版本化规则集
-        │ risk-review-rules-v1     │
+        │ risk-review-rules-v2     │
         └────────────┬─────────────┘
                      │ 规则建议（规则自动处置仅白名单且可选）
                      ▼
@@ -117,7 +117,7 @@
 
 | 组件 | 位置（代码） | 职责 |
 | --- | --- | --- |
-| 规则引擎 | `server/risk_review_rules.go` | 纯函数：输入匹配事实快照，输出规则建议；规则集版本常量 `risk-review-rules-v1`。 |
+| 规则引擎 | `server/risk_review_rules.go` | 纯函数：输入匹配事实快照，输出规则建议；规则集版本常量 `risk-review-rules-v2`。 |
 | 建议存储 | `db/risk_review.go` + 迁移 `0155_risk_ai_review.sql` | 建议、批次运行、验证请求的持久化；乐观锁、摘要、状态替代。 |
 | AI 复核 Worker | `server/risk_review_ai.go` | 后台消费待复核条目；组装证据包、调用 LLM 池、校验输出、写建议、记录用量；受预算与开关控制。 |
 | 验证编排 | `server/risk_verification.go` | 验证请求状态机、reaper 与完成钩子（行锁防竞态）；按 `(company_id, asset_ref_id)` 将多条请求合并到共享 `risk_verify` 任务，单任务最多 20 条；逐请求汇总结果并回写证据。 |
@@ -181,7 +181,7 @@ CREATE INDEX IF NOT EXISTS idx_risk_review_suggestions_status
 
 - `citations`：`[{ "kind": "match_reason|cve_field|asset_field|finding|observation|retest", "ref": "..." }]`；服务端校验引用对象存在且属于该 `asset_ref_id`，未知引用直接判定输出非法。
 - `verification_plan`：`{ "goal": "...", "checks": ["http_fingerprint", "version_probe", "nuclei_tech"] }`；**不保存也不接受模型给出的 target**，发起验证时目标一律由服务端从 `asset_ref` 解析（主机/URL）；`checks` 必须在服务端白名单内，否则丢弃该计划。
-- `reason_code` / `reason`：规则建议写 `reason_code`（如 `weak_product_match`、`exact_version_cpe`），`reason` 可为空，界面按 reason code 走六语言本地化；AI 建议 `reason_code=''`，`reason` 为模型生成的当前语言文本。两者不允许同时为空。
+- `reason_code` / `reason`：规则建议写 `reason_code`（如 `product_fingerprint_without_version`、`weak_product_match`、`exact_version_cpe`），`reason` 可为空，界面按 reason code 走六语言本地化；AI 建议 `reason_code=''`，`reason` 为模型生成的当前语言文本。两者不允许同时为空。
 - `confidence` 是**建议置信档**，AI 自评仅作展示参考，不参与自动处置门槛。
 - `match_revision` 与 `facts_digest` 同时保存：前者用于乐观锁与并发冲突提示，后者用于识别事实是否变化（`stale`）。
 - `ruleset_version` / `prompt_version` / `model_profile_id` 只用于说明建议由哪一版规则、提示词与模型生成；它们不参与 `facts_digest`。界面据此计算 `outdated`（生成版本 ≠ 当前版本，仅提示可重新分析，不影响 `stale`，见 5.5）。
@@ -370,7 +370,7 @@ facts_digest = sha256(
 **`stale` 与 `outdated` 分离：**
 
 - `stale`（事实过期）：仅当建议行的 `facts_digest` 与当前事实摘要不一致时为 `true`。
-- `outdated`（版本落后）：规则建议的 `ruleset_version` ≠ 当前 `risk-review-rules-v1` 常量，或 AI 建议的 `prompt_version` ≠ 当前 prompt 版本时为 `true`。版本升级**不会**让旧建议 `stale`，也不自动全量重跑（见 7.1）；旧建议仍可查看与采纳（事实未变），界面只提示“有新版本，可重新分析”。只有显式“重新分析”，或开启 `SUNCROW_RISK_AI_REFRESH_OUTDATED=1` 后由巡检在每日预算内按企业灰度刷新，才会生成新版本建议并 `superseded` 旧建议。
+- `outdated`（版本落后）：规则建议的 `ruleset_version` ≠ 当前 `risk-review-rules-v2` 常量，或 AI 建议的 `prompt_version` ≠ 当前 prompt 版本时为 `true`。版本升级**不会**让旧建议 `stale`，也不自动全量重跑（见 7.1）；旧建议仍可查看与采纳（事实未变），界面只提示“有新版本，可重新分析”。只有显式“重新分析”，或开启 `SUNCROW_RISK_AI_REFRESH_OUTDATED=1` 后由巡检在每日预算内按企业灰度刷新，才会生成新版本建议并 `superseded` 旧建议。
 
 **摘要快照与实时校验：**
 
@@ -416,10 +416,11 @@ RETURNING calls_used;
 
 ## 6. 规则层（L0，确定性）
 
-规则集 `risk-review-rules-v1` 为纯函数，输入为匹配事实快照，输出 `verdict / recommended_action / reason_code / citations / missing_evidence`。规则按固定顺序匹配，命中第一条即返回；未命中任何规则返回“无规则建议”，由 AI 层处理（若开启）。
+规则集 `risk-review-rules-v2` 为纯函数，输入为匹配事实快照，输出 `verdict / recommended_action / reason_code / citations / missing_evidence`。规则按固定顺序匹配，命中第一条即返回；未命中任何规则返回“无规则建议”，由 AI 层处理（若开启）。
 
 | 规则 ID | 条件 | verdict | 建议动作 | 说明 |
 | --- | --- | --- | --- | --- |
+| `product_fingerprint_without_version` | 无 `cpe_*` 原因且含 `product_name_fingerprint` | `needs_verification` | `verify` | 明确且独特的资产产品指纹，但尚未确认部署版本；不能直接认定受影响，也不应误判为不存在；`missing_evidence: ["version", "cpe"]` |
 | `weak_product_match` | `match_reasons` 仅包含 `product_token_fallback`（或含它但无任何 `cpe_*`） | `needs_verification` | `verify` | 产品名回退是模糊命中，必须探测/版本确认；`missing_evidence: ["version", "cpe"]` |
 | `wildcard_cpe_without_version` | 含 `cpe_*_wildcard`，且资产 `service_version` 为空 | `needs_verification` | `verify` | 通配 CPE 只能说明产品出现，无法对版本区间下结论；`missing_evidence: ["version"]` |
 | `exact_version_cpe` | 含 `cpe_exact_version` | `likely_affected` | `verify` | 版本级指纹命中，仍只是指纹证据，不等于“已确认存在”；建议验证 |
@@ -483,7 +484,7 @@ RETURNING calls_used;
   }],
   "matches": [{
     "match_id": 123, "asset_ref_id": 456, "match_reasons": ["cpe_exact_version"],
-    "matcher_version": "risk-matcher-v2", "evidence_level": "fingerprint_matched",
+    "matcher_version": "risk-matcher-v3", "evidence_level": "fingerprint_matched",
     "exploitability_state": "not_tested", "triage_state": "pending_review",
     "asset": {
       "plane": "external", "kind": "service",
@@ -733,7 +734,7 @@ RETURNING calls_used;
 
 | 阶段 | 内容 | 可独立发布 |
 | --- | --- | --- |
-| **P0 规则与建议底座** | 迁移 `0155_risk_ai_review.sql`；`db/risk_review.go`；`server/risk_review_rules.go`（`risk-review-rules-v1`）；规则建议写入、`facts_digest` 计算与 `review_facts_digest` 快照、巡检单例角色、存量 `triage_source` 回填与规则 provenance、API `summary`/`matches` 扩展/`rerun`；队列徽标与详情卡片只读展示；规则自动处置开关（默认关） | 是（不依赖任何 LLM） |
+| **P0 规则与建议底座** | 迁移 `0155_risk_ai_review.sql`；`db/risk_review.go`；`server/risk_review_rules.go`（`risk-review-rules-v2`）；规则建议写入、`facts_digest` 计算与 `review_facts_digest` 快照、巡检单例角色、存量 `triage_source` 回填与规则 provenance、API `summary`/`matches` 扩展/`rerun`；队列徽标与详情卡片只读展示；规则自动处置开关（默认关） | 是（不依赖任何 LLM） |
 | **P1 AI 建议** | `server/risk_review_ai.go` 批处理 Worker（leader 单例）、提示词 `risk-review-prompt-v1`、协议级/条目级两层严格 JSON 校验、`risk_review_daily_usage` 原子预算与开关、`review/runs` API（范围/语言/重试/取消可追溯）与进度 UI、采纳/忽略流程（含同状态采纳）、审计事件扩展、六语言文案 | 是 |
 | **P2 受控验证** | `risk_verification_requests` 状态机与 reaper、按资产批量共享的 `risk_verify` 任务（单任务最多 20 条、同资产串行）与完成钩子（行锁防竞态）、allowlist 检查项与服务端确定性 runner、逐请求聚合 observation 与 `confirmation_level`、证据幂等回写、验证弹窗与进度卡片 | 是 |
 | **P3 增强（已落地）** | 规则自动处置扩展 `linked_finding_open` 白名单、自动验证策略、100 条合成规则评估集与摘要指标、系统设置页可视化开关、保留期清理、`nuclei_tech` 固定模板执行器 | 否（依赖前序） |

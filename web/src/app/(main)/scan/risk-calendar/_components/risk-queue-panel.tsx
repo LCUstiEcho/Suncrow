@@ -116,10 +116,35 @@ const SEVERITY_TONE: Record<string, string> = {
 
 const MATCH_STRENGTH_LABEL: Record<RiskMatchStrength, string> = {
   strong: t("Exact version"),
-  medium: t("Wildcard CPE"),
+  medium: t("Explicit product or CPE evidence"),
   weak: t("Product-name fallback"),
   unknown: t("Unclassified match"),
 };
+
+function matchStrengthLabel(match: Pick<RiskIntelQueueItem, "match_strength" | "match_reasons">) {
+  if (match.match_strength === "medium") {
+    if (match.match_reasons.includes("product_name_fingerprint")) {
+      return t("Product fingerprint · verify version");
+    }
+    if (
+      match.match_reasons.includes("cpe_vendor_product_wildcard") ||
+      match.match_reasons.includes("cpe_product_wildcard")
+    ) {
+      return t("Wildcard CPE · verify version");
+    }
+  }
+  return MATCH_STRENGTH_LABEL[match.match_strength];
+}
+
+function matchNeedsVersionVerification(match: Pick<RiskIntelQueueItem, "match_strength" | "match_reasons">) {
+  return (
+    match.match_strength === "weak" ||
+    (match.match_strength === "medium" &&
+      (match.match_reasons.includes("product_name_fingerprint") ||
+        match.match_reasons.includes("cpe_vendor_product_wildcard") ||
+        match.match_reasons.includes("cpe_product_wildcard")))
+  );
+}
 
 const MATCH_STRENGTH_TONE: Record<RiskMatchStrength, string> = {
   strong: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
@@ -132,6 +157,7 @@ const MATCH_REASON_LABEL: Record<string, string> = {
   cpe_exact_version: t("Exact version CPE match"),
   cpe_vendor_product_wildcard: t("Vendor and product CPE match without an exact version"),
   cpe_product_wildcard: t("Product CPE match without an exact version"),
+  product_name_fingerprint: t("Product fingerprint without a confirmed version"),
   product_token_fallback: t("Product-name fallback only"),
 };
 
@@ -174,6 +200,9 @@ const REVIEW_CONFIDENCE_LABEL: Record<RiskReviewConfidence, string> = {
 const RULE_REASON_LABEL: Record<string, string> = {
   exact_version_cpe: t("Version-level fingerprint hit: verify the deployed build and patch level"),
   wildcard_cpe_without_version: t("Wildcard CPE hit without a recorded version: verify the product version"),
+  product_fingerprint_without_version: t(
+    "Explicit product fingerprint without a confirmed version: verify the deployed version",
+  ),
   weak_product_match: t("Product-name fallback match only: verify the version and CPE"),
   linked_finding_open: t("An open finding already tracks this asset, so it is already covered"),
   linked_finding_resolved: t("All linked findings are resolved or risk accepted"),
@@ -1087,7 +1116,11 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
     [ruleSuggestion?.id, aiSuggestion?.id].filter((id): id is number => typeof id === "number"),
   );
   const olderSuggestions = detail ? detail.review_suggestions.filter((item) => !currentLayerIds.has(item.id)) : [];
-  const weakHiddenCount = strength === "reliable" ? (summary?.match_strength_counts?.weak ?? 0) : 0;
+  const strengthCounts = page?.strength_counts ?? {};
+  const exactStrengthCount = strengthCounts.strong ?? 0;
+  const explicitStrengthCount = strengthCounts.medium ?? 0;
+  const fallbackStrengthCount = strengthCounts.weak ?? 0;
+  const weakHiddenCount = strength === "reliable" ? fallbackStrengthCount : 0;
   const verificationGate = summary?.verification_gate;
   const verificationGateBlocked =
     Boolean(summary?.verify_auto) &&
@@ -1353,10 +1386,10 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="reliable">{t("Recommended matches")}</SelectItem>
-              <SelectItem value="strong">{t("Strong match only")}</SelectItem>
-              <SelectItem value="medium">{t("Medium match only")}</SelectItem>
-              <SelectItem value="weak">{t("Weak match only")}</SelectItem>
+              <SelectItem value="reliable">{t("Priority queue (excludes weak fallback)")}</SelectItem>
+              <SelectItem value="strong">{t("Exact version only")}</SelectItem>
+              <SelectItem value="medium">{t("Evidence to verify")}</SelectItem>
+              <SelectItem value="weak">{t("Product-name fallback only")}</SelectItem>
               <SelectItem value="all">{t("All matches")}</SelectItem>
             </SelectContent>
           </Select>
@@ -1451,6 +1484,45 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </DropdownMenu>
           ) : null}
         </div>
+
+        {page && (exactStrengthCount > 0 || explicitStrengthCount > 0 || fallbackStrengthCount > 0) ? (
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+            <ShieldCheckIcon className="size-3.5 shrink-0 text-sky-500" />
+            <span>{t("Match confidence describes the asset evidence, not the severity of the CVE.")}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {exactStrengthCount > 0 ? (
+                <Button
+                  variant={strength === "strong" ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setStrength("strong")}
+                >
+                  {t("{count} exact-version matches", { count: exactStrengthCount })}
+                </Button>
+              ) : null}
+              {explicitStrengthCount > 0 ? (
+                <Button
+                  variant={strength === "medium" ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setStrength("medium")}
+                >
+                  {t("{count} explicit-evidence matches", { count: explicitStrengthCount })}
+                </Button>
+              ) : null}
+              {fallbackStrengthCount > 0 ? (
+                <Button
+                  variant={strength === "weak" ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-6 px-2 text-[11px] text-amber-600 dark:text-amber-400"
+                  onClick={() => setStrength("weak")}
+                >
+                  {t("{count} product-name fallbacks", { count: fallbackStrengthCount })}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {summary &&
         (summary.stale > 0 ||
@@ -1706,7 +1778,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                       variant="outline"
                       className={cn("h-4 px-1 text-[9px]", MATCH_STRENGTH_TONE[item.match_strength])}
                     >
-                      {MATCH_STRENGTH_LABEL[item.match_strength]}
+                      {matchStrengthLabel(item)}
                     </Badge>
                     {!item.active ? (
                       <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
@@ -2228,7 +2300,7 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                       MATCH_STRENGTH_TONE[falsePositiveDetail.match.match_strength],
                     )}
                   >
-                    {MATCH_STRENGTH_LABEL[falsePositiveDetail.match.match_strength]}
+                    {matchStrengthLabel(falsePositiveDetail.match)}
                   </Badge>
                   {falsePositiveDetail.match.linked_finding_count > 0 ? (
                     <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
@@ -2267,6 +2339,12 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
                   <div className="rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
                     {t(
                       "This is only a product-name fallback match. Verify the product and version before confirming a false positive.",
+                    )}
+                  </div>
+                ) : matchNeedsVersionVerification(falsePositiveDetail.match) ? (
+                  <div className="rounded border border-sky-500/30 bg-sky-500/5 px-2 py-1.5 text-[11px] text-sky-600 dark:text-sky-400">
+                    {t(
+                      "Version evidence is still missing. Verify the product and version before confirming a false positive.",
                     )}
                   </div>
                 ) : null}
@@ -2356,581 +2434,615 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
       </Dialog>
 
       <Dialog open={Boolean(detail) || detailLoading} onOpenChange={(open) => !open && setDetail(null)}>
-        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl">
+        <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
           {detailLoading && !detail ? (
-            <div className="space-y-3 py-6">
+            <div className="space-y-3 p-5">
               <Skeleton className="h-6 w-56" />
               <Skeleton className="h-24 w-full" />
               <Skeleton className="h-40 w-full" />
             </div>
           ) : detail ? (
             <>
-              <DialogHeader>
-                <DialogTitle className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono">{detail.match.cve_id}</span>
-                  <Badge variant="outline" className={severityTone(detail.match.severity)}>
-                    {severityText(detail.match.severity)}
-                  </Badge>
-                  <Badge variant="outline">{TRIAGE_LABEL[detail.match.triage_state]}</Badge>
-                  {detail.match.kev ? (
-                    <Badge variant="outline" className="border-rose-500/40 text-rose-500">
-                      KEV
+              <div className="shrink-0 border-b bg-muted/20 px-5 py-4 pr-12">
+                <DialogHeader>
+                  <DialogTitle className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{detail.match.cve_id}</span>
+                    <Badge variant="outline" className={severityTone(detail.match.severity)}>
+                      {severityText(detail.match.severity)}
                     </Badge>
-                  ) : null}
-                  {detail.match.active &&
-                  (detail.match.triage_state === "pending_review" || detail.match.triage_state === "in_review") ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="ml-auto h-7 px-2 text-[11px] text-muted-foreground hover:text-amber-600"
-                      onClick={() => {
-                        if (!detail) return;
-                        const item = detail.match;
-                        setDetail(null);
-                        void openFalsePositive(item);
-                      }}
-                    >
-                      <BanIcon className="size-3.5" />
-                      {t("Mark as false positive")}
-                    </Button>
-                  ) : null}
-                </DialogTitle>
-                <DialogDescription>{detail.match.title || detail.match.description}</DialogDescription>
-              </DialogHeader>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Card className="space-y-1.5 p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{t("Matched asset")}</span>
-                    <Badge
-                      variant="outline"
-                      className={cn("h-4 px-1 text-[9px]", MATCH_STRENGTH_TONE[detail.match.match_strength])}
-                    >
-                      {MATCH_STRENGTH_LABEL[detail.match.match_strength]}
-                    </Badge>
-                  </div>
-                  <Link
-                    href={`/function/assets?plane=${detail.match.plane}&ref=${detail.match.asset_ref_id}`}
-                    className="inline-flex items-center gap-1 text-primary hover:underline"
-                  >
-                    {assetLabel(detail.match)}
-                    <ArrowUpRightIcon className="size-3" />
-                  </Link>
-                  <div className="text-muted-foreground">
-                    {detail.match.company_name || t("Unassigned")} · {detail.match.plane} ·{" "}
-                    {detail.match.matcher_version || "—"}
-                  </div>
-                  <div className="text-muted-foreground">
-                    {t("Matched {time}", { time: formatShortDateTime(detail.match.last_matched_at) })}
-                  </div>
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {detail.match.match_reasons.map((value) => (
-                      <Badge key={value} variant="secondary" className="text-[9px]" title={value}>
-                        {MATCH_REASON_LABEL[value] ?? value}
+                    <Badge variant="outline">{TRIAGE_LABEL[detail.match.triage_state]}</Badge>
+                    {detail.match.kev ? (
+                      <Badge variant="outline" className="border-rose-500/40 text-rose-500">
+                        KEV
                       </Badge>
-                    ))}
-                  </div>
-                </Card>
-                <Card className="space-y-2 p-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">{t("Evidence and disposition")}</span>
-                    <span className="text-muted-foreground">rev {detail.match.revision}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">{t("Evidence")}</span>
-                    <span>{EVIDENCE_LABEL[detail.match.evidence_level]}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">{t("Exploitability")}</span>
-                    <span>{EXPLOIT_LABEL[detail.match.exploitability_state]}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">{t("Disposition")}</span>
-                    <span>{TRIAGE_LABEL[detail.match.triage_state]}</span>
-                  </div>
-                  {detail.match.triage_reason ? (
-                    <div className="rounded bg-muted/35 p-2 text-[11px] text-muted-foreground">
-                      {detail.match.triage_reason}
-                    </div>
-                  ) : null}
-                </Card>
-              </div>
-
-              <Card className="space-y-2 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <ShieldAlertIcon className="size-3.5 text-rose-500" />
-                  {t("Risk overview")}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <Badge variant="outline" className={cn("h-6 px-2", severityTone(detail.match.severity))}>
-                    {severityText(detail.match.severity)}
-                  </Badge>
-                  <span className="rounded-md border px-2 py-1 tabular-nums">
-                    {detail.match.cvss > 0 ? t("CVSS {score}", { score: detail.match.cvss.toFixed(1) }) : "—"}
-                  </span>
-                  <span
-                    className={cn(
-                      "rounded-md border px-2 py-1 tabular-nums",
-                      detail.match.epss_scored && detail.match.epss >= 0.5 ? "border-rose-500/40 text-rose-500" : "",
-                    )}
-                  >
-                    {epssText(detail.match.epss, detail.match.epss_scored)}
-                  </span>
-                  {detail.match.kev ? (
-                    <Badge variant="outline" className="h-6 border-rose-500/40 px-2 text-rose-500">
-                      KEV
-                    </Badge>
-                  ) : null}
-                  {detail.match.kev_due_at ? (
-                    <span className="text-muted-foreground">
-                      {t("KEV due {date}", { date: detail.match.kev_due_at })}
-                    </span>
-                  ) : null}
-                </div>
-              </Card>
-
-              {detail.verification_plan ? (
-                <Card className="space-y-2.5 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <ShieldCheckIcon className="size-3.5 text-emerald-500" />
-                      {t("Suggested verification plan")}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                        {detail.verification_plan.source === "ai"
-                          ? t("AI layer")
-                          : detail.verification_plan.source === "rule"
-                            ? t("Rule layer")
-                            : t("Default plan")}
-                      </Badge>
-                      <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                        {detail.verification_plan.mode === "template_scan" ? t("Template scan") : t("Detect only")}
-                      </Badge>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {detail.verification_plan.read_only_checks.map((check) => (
-                      <Badge key={check} variant="outline" className="text-[10px]">
-                        {VERIFY_CHECK_LABEL[check] ?? check}
-                      </Badge>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {detail.verify_enabled ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-[11px]"
-                        disabled={
-                          !detail.match.active ||
-                          detail.match.triage_state === "ignored" ||
-                          detail.match.triage_state === "closed"
-                        }
-                        onClick={() => openVerifyDialog(null, detail)}
-                      >
-                        <ShieldCheckIcon className="size-3.5" />
-                        {t("Start read-only verification")}
-                      </Button>
                     ) : null}
-                    {detail.verification_plan.poc_available ? (
+                    {detail.match.active &&
+                    (detail.match.triage_state === "pending_review" || detail.match.triage_state === "in_review") ? (
                       <Button
+                        variant="ghost"
                         size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-[11px]"
-                        disabled={
-                          !detail.match.active ||
-                          detail.match.plane !== "external" ||
-                          detail.match.triage_state === "ignored" ||
-                          detail.match.triage_state === "closed"
-                        }
+                        className="ml-auto h-7 px-2 text-[11px] text-muted-foreground hover:text-amber-600"
                         onClick={() => {
-                          setPocTarget(detail.match);
-                          setPocConfirm(false);
+                          if (!detail) return;
+                          const item = detail.match;
+                          setDetail(null);
+                          void openFalsePositive(item);
                         }}
                       >
-                        <BugIcon className="size-3.5" />
-                        {t("Escalate to POC validation job")}
+                        <BanIcon className="size-3.5" />
+                        {t("Mark as false positive")}
                       </Button>
-                    ) : (
-                      <span className="text-[10px] text-muted-foreground">
-                        {t("POC unavailable")}: {reviewErrorText(detail.verification_plan.poc_unavailable_reason ?? "")}
-                      </span>
-                    )}
-                    {detail.verification_plan.poc_template_id ? (
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {detail.verification_plan.poc_template_id}
-                      </span>
                     ) : null}
-                  </div>
-                </Card>
-              ) : null}
+                  </DialogTitle>
+                  <DialogDescription>{detail.match.title || detail.match.description}</DialogDescription>
+                </DialogHeader>
+              </div>
 
-              <Card className="space-y-3 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <LayersIcon className="size-3.5 text-primary" />
-                    {t("Review layers")}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-[11px]"
-                      onClick={() => void rerunRuleReview()}
-                      disabled={rerunningRule}
-                    >
-                      <ShieldCheckIcon className={cn("size-3.5", rerunningRule && "animate-spin")} />
-                      {t("Run rule review")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-[11px]"
-                      onClick={() => void rerunReview()}
-                      disabled={rerunning}
-                    >
-                      <RefreshCwIcon className={cn("size-3.5", rerunning && "animate-spin")} />
-                      {t("Re-analyze")}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-2 rounded-md border p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-                      <ShieldCheckIcon className="size-3.5 text-sky-500" />
-                      {t("Rule layer")}
-                      <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
-                        {t("Runs automatically")}
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <Card className="space-y-1.5 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{t("Matched asset")}</span>
+                      <Badge
+                        variant="outline"
+                        className={cn("h-4 px-1 text-[9px]", MATCH_STRENGTH_TONE[detail.match.match_strength])}
+                      >
+                        {matchStrengthLabel(detail.match)}
                       </Badge>
                     </div>
-                    {ruleSuggestion ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {renderSuggestionActions(ruleSuggestion)}
+                    <Link
+                      href={`/function/assets?plane=${detail.match.plane}&ref=${detail.match.asset_ref_id}`}
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      {assetLabel(detail.match)}
+                      <ArrowUpRightIcon className="size-3" />
+                    </Link>
+                    <div className="text-muted-foreground">
+                      {detail.match.company_name || t("Unassigned")} · {detail.match.plane} ·{" "}
+                      {detail.match.matcher_version || "—"}
+                    </div>
+                    <div className="text-muted-foreground">
+                      {t("Matched {time}", { time: formatShortDateTime(detail.match.last_matched_at) })}
+                    </div>
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {detail.match.match_reasons.map((value) => (
+                        <Badge key={value} variant="secondary" className="text-[9px]" title={value}>
+                          {MATCH_REASON_LABEL[value] ?? value}
+                        </Badge>
+                      ))}
+                    </div>
+                    {matchNeedsVersionVerification(detail.match) ? (
+                      <div className="rounded border border-sky-500/30 bg-sky-500/5 px-2 py-1.5 text-[11px] text-sky-600 dark:text-sky-400">
+                        {t("Version evidence is still missing; verify the deployed product version.")}
                       </div>
                     ) : null}
-                  </div>
-                  {ruleSuggestion ? (
-                    renderSuggestionBody(ruleSuggestion)
-                  ) : (
-                    <div className="text-[11px] text-muted-foreground">
-                      {t("No deterministic rule matched this match.")}
+                  </Card>
+                  <Card className="space-y-2 p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">{t("Evidence and disposition")}</span>
+                      <span className="text-muted-foreground">rev {detail.match.revision}</span>
                     </div>
-                  )}
-                </div>
-
-                <div className="space-y-2 rounded-md border p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-                      <SparklesIcon className="size-3.5 text-violet-500" />
-                      {t("AI layer")}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{t("Evidence")}</span>
+                      <span>{EVIDENCE_LABEL[detail.match.evidence_level]}</span>
                     </div>
-                    {aiSuggestion ? (
-                      <div className="flex flex-wrap items-center gap-1.5">{renderSuggestionActions(aiSuggestion)}</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{t("Exploitability")}</span>
+                      <span>{EXPLOIT_LABEL[detail.match.exploitability_state]}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{t("Disposition")}</span>
+                      <span>{TRIAGE_LABEL[detail.match.triage_state]}</span>
+                    </div>
+                    {detail.match.triage_reason ? (
+                      <div className="rounded bg-muted/35 p-2 text-[11px] text-muted-foreground">
+                        {detail.match.triage_reason}
+                      </div>
                     ) : null}
-                  </div>
-                  {aiSuggestion ? (
-                    renderSuggestionBody(aiSuggestion)
-                  ) : (
-                    <div className="text-[11px] text-muted-foreground">
-                      {summary?.ai_enabled
-                        ? t("No AI suggestion yet. Re-analyze to queue an AI review.")
-                        : t("AI review is disabled in system settings.")}
+                  </Card>
+
+                  <Card className="space-y-2 p-3 sm:col-span-2 lg:col-span-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <ShieldAlertIcon className="size-3.5 text-rose-500" />
+                      {t("Risk overview")}
                     </div>
-                  )}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <Badge variant="outline" className={cn("h-6 px-2", severityTone(detail.match.severity))}>
+                        {severityText(detail.match.severity)}
+                      </Badge>
+                      <span className="rounded-md border px-2 py-1 tabular-nums">
+                        {detail.match.cvss > 0 ? t("CVSS {score}", { score: detail.match.cvss.toFixed(1) }) : "—"}
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-md border px-2 py-1 tabular-nums",
+                          detail.match.epss_scored && detail.match.epss >= 0.5
+                            ? "border-rose-500/40 text-rose-500"
+                            : "",
+                        )}
+                      >
+                        {epssText(detail.match.epss, detail.match.epss_scored)}
+                      </span>
+                      {detail.match.kev ? (
+                        <Badge variant="outline" className="h-6 border-rose-500/40 px-2 text-rose-500">
+                          KEV
+                        </Badge>
+                      ) : null}
+                      {detail.match.kev_due_at ? (
+                        <span className="text-muted-foreground">
+                          {t("KEV due {date}", { date: detail.match.kev_due_at })}
+                        </span>
+                      ) : null}
+                    </div>
+                  </Card>
                 </div>
 
-                {verificationRecords.length ? (
-                  <div className="space-y-1.5 border-t pt-2">
-                    <div className="text-[11px] font-semibold">{t("Verification records")}</div>
-                    {verificationRecords.map((record) =>
-                      record.kind === "read_only" ? (
-                        <div
-                          key={record.key}
-                          className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
-                        >
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                            {t("Read-only")}
-                          </Badge>
-                          <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                            {verificationSummary(record.request)}
-                          </Badge>
-                          {record.request.requested_by == null ? (
-                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                              {t("Automatic")}
+                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+                  <div className="space-y-4">
+                    {detail.verification_plan ? (
+                      <Card className="space-y-2.5 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            <ShieldCheckIcon className="size-3.5 text-emerald-500" />
+                            {t("Suggested verification plan")}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                              {detail.verification_plan.source === "ai"
+                                ? t("AI layer")
+                                : detail.verification_plan.source === "rule"
+                                  ? t("Rule layer")
+                                  : t("Default plan")}
                             </Badge>
-                          ) : null}
-                          <span className="text-muted-foreground">
-                            {record.request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
-                          </span>
-                          {record.request.task_id ? (
-                            <Link
-                              href={`/function/tasks/detail?id=${record.request.task_id}`}
-                              className="inline-flex items-center gap-1 text-primary hover:underline"
-                            >
-                              {t("Task #{id}", { id: record.request.task_id })}
-                              <ArrowUpRightIcon className="size-3" />
-                            </Link>
-                          ) : null}
-                          {record.request.observation_id ? (
-                            <span className="text-muted-foreground">
-                              {t("Observation #{id}", { id: record.request.observation_id })}
-                            </span>
-                          ) : null}
-                          {record.request.retest_id ? (
-                            <span className="text-muted-foreground">
-                              {t("Retest #{id}", { id: record.request.retest_id })}
-                            </span>
-                          ) : null}
-                          {record.request.conclusion_note ? (
-                            <span className="w-full truncate text-muted-foreground">
-                              {record.request.conclusion_note}
-                            </span>
-                          ) : null}
-                          {record.request.status === "queued" || record.request.status === "running" ? (
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                              {detail.verification_plan.mode === "template_scan"
+                                ? t("Template scan")
+                                : t("Detect only")}
+                            </Badge>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {detail.verification_plan.read_only_checks.map((check) => (
+                            <Badge key={check} variant="outline" className="text-[10px]">
+                              {VERIFY_CHECK_LABEL[check] ?? check}
+                            </Badge>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {detail.verify_enabled ? (
                             <Button
-                              variant="ghost"
                               size="sm"
-                              className="ml-auto h-6 px-2 text-[11px]"
-                              onClick={() => void cancelVerification(record.request)}
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              disabled={
+                                !detail.match.active ||
+                                detail.match.triage_state === "ignored" ||
+                                detail.match.triage_state === "closed"
+                              }
+                              onClick={() => openVerifyDialog(null, detail)}
                             >
-                              {t("Cancel")}
+                              <ShieldCheckIcon className="size-3.5" />
+                              {t("Start read-only verification")}
                             </Button>
                           ) : null}
+                          {detail.verification_plan.poc_available ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              disabled={
+                                !detail.match.active ||
+                                detail.match.plane !== "external" ||
+                                detail.match.triage_state === "ignored" ||
+                                detail.match.triage_state === "closed"
+                              }
+                              onClick={() => {
+                                setPocTarget(detail.match);
+                                setPocConfirm(false);
+                              }}
+                            >
+                              <BugIcon className="size-3.5" />
+                              {t("Escalate to POC validation job")}
+                            </Button>
+                          ) : (
+                            <span className="text-[10px] text-muted-foreground">
+                              {t("POC unavailable")}:{" "}
+                              {reviewErrorText(detail.verification_plan.poc_unavailable_reason ?? "")}
+                            </span>
+                          )}
+                          {detail.verification_plan.poc_template_id ? (
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {detail.verification_plan.poc_template_id}
+                            </span>
+                          ) : null}
+                        </div>
+                      </Card>
+                    ) : null}
+
+                    <Card className="space-y-3 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold">
+                          <LayersIcon className="size-3.5 text-primary" />
+                          {t("Review layers")}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() => void rerunRuleReview()}
+                            disabled={rerunningRule}
+                          >
+                            <ShieldCheckIcon className={cn("size-3.5", rerunningRule && "animate-spin")} />
+                            {t("Run rule review")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-[11px]"
+                            onClick={() => void rerunReview()}
+                            disabled={rerunning}
+                          >
+                            <RefreshCwIcon className={cn("size-3.5", rerunning && "animate-spin")} />
+                            {t("Re-analyze")}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 rounded-md border p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                            <ShieldCheckIcon className="size-3.5 text-sky-500" />
+                            {t("Rule layer")}
+                            <Badge variant="outline" className="h-4 px-1 text-[9px] text-muted-foreground">
+                              {t("Runs automatically")}
+                            </Badge>
+                          </div>
+                          {ruleSuggestion ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {renderSuggestionActions(ruleSuggestion)}
+                            </div>
+                          ) : null}
+                        </div>
+                        {ruleSuggestion ? (
+                          renderSuggestionBody(ruleSuggestion)
+                        ) : (
+                          <div className="text-[11px] text-muted-foreground">
+                            {t("No deterministic rule matched this match.")}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-2 rounded-md border p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                            <SparklesIcon className="size-3.5 text-violet-500" />
+                            {t("AI layer")}
+                          </div>
+                          {aiSuggestion ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {renderSuggestionActions(aiSuggestion)}
+                            </div>
+                          ) : null}
+                        </div>
+                        {aiSuggestion ? (
+                          renderSuggestionBody(aiSuggestion)
+                        ) : (
+                          <div className="text-[11px] text-muted-foreground">
+                            {summary?.ai_enabled
+                              ? t("No AI suggestion yet. Re-analyze to queue an AI review.")
+                              : t("AI review is disabled in system settings.")}
+                          </div>
+                        )}
+                      </div>
+
+                      {verificationRecords.length ? (
+                        <div className="space-y-1.5 border-t pt-2">
+                          <div className="text-[11px] font-semibold">{t("Verification records")}</div>
+                          {verificationRecords.map((record) =>
+                            record.kind === "read_only" ? (
+                              <div
+                                key={record.key}
+                                className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                              >
+                                <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                  {t("Read-only")}
+                                </Badge>
+                                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                                  {verificationSummary(record.request)}
+                                </Badge>
+                                {record.request.requested_by == null ? (
+                                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                    {t("Automatic")}
+                                  </Badge>
+                                ) : null}
+                                <span className="text-muted-foreground">
+                                  {record.request.mode === "detect_only" ? t("Detect only") : t("Template scan")}
+                                </span>
+                                {record.request.task_id ? (
+                                  <Link
+                                    href={`/function/tasks/detail?id=${record.request.task_id}`}
+                                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                                  >
+                                    {t("Task #{id}", { id: record.request.task_id })}
+                                    <ArrowUpRightIcon className="size-3" />
+                                  </Link>
+                                ) : null}
+                                {record.request.observation_id ? (
+                                  <span className="text-muted-foreground">
+                                    {t("Observation #{id}", { id: record.request.observation_id })}
+                                  </span>
+                                ) : null}
+                                {record.request.retest_id ? (
+                                  <span className="text-muted-foreground">
+                                    {t("Retest #{id}", { id: record.request.retest_id })}
+                                  </span>
+                                ) : null}
+                                {record.request.conclusion_note ? (
+                                  <span className="w-full truncate text-muted-foreground">
+                                    {record.request.conclusion_note}
+                                  </span>
+                                ) : null}
+                                {record.request.status === "queued" || record.request.status === "running" ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="ml-auto h-6 px-2 text-[11px]"
+                                    onClick={() => void cancelVerification(record.request)}
+                                  >
+                                    {t("Cancel")}
+                                  </Button>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <div
+                                key={record.key}
+                                className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
+                              >
+                                <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                  POC
+                                </Badge>
+                                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                                  {validationSummary(record.job)}
+                                </Badge>
+                                {record.job.requested_by == null ? (
+                                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                    {t("Automatic")}
+                                  </Badge>
+                                ) : null}
+                                <span className="font-mono text-[10px] text-muted-foreground">
+                                  {record.job.template_id}
+                                </span>
+                                {record.job.scan_job_id ? (
+                                  <Link
+                                    href={`/scan/jobs/detail?id=${record.job.scan_job_id}`}
+                                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                                  >
+                                    {t("Scan job #{id}", { id: record.job.scan_job_id })}
+                                    <ArrowUpRightIcon className="size-3" />
+                                  </Link>
+                                ) : null}
+                                {record.job.conclusion_note ? (
+                                  <span className="w-full truncate text-muted-foreground">
+                                    {record.job.conclusion_note}
+                                  </span>
+                                ) : null}
+                                {record.job.status === "queued" || record.job.status === "running" ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="ml-auto h-6 px-2 text-[11px]"
+                                    onClick={() => void cancelValidation(record.job)}
+                                  >
+                                    {t("Cancel")}
+                                  </Button>
+                                ) : null}
+                              </div>
+                            ),
+                          )}
+                        </div>
+                      ) : null}
+
+                      {olderSuggestions.length ? (
+                        <details className="border-t pt-2 text-[11px]">
+                          <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                            <HistoryIcon className="size-3.5" />
+                            {t("Suggestion history ({count})", { count: olderSuggestions.length })}
+                          </summary>
+                          <div className="mt-2 space-y-1.5">
+                            {olderSuggestions.map((item) => (
+                              <div key={item.id} className="rounded-md border px-2.5 py-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                                    {REVIEW_VERDICT_LABEL[item.verdict]}
+                                  </Badge>
+                                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                    {item.source === "ai" ? t("AI suggestion") : t("Rule suggestion")}
+                                  </Badge>
+                                  <span className="text-muted-foreground">
+                                    {SUGGESTION_STATUS_LABEL[item.status] ?? item.status}
+                                  </span>
+                                  {item.stale ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="h-4 border-amber-500/40 px-1 text-[9px] text-amber-500"
+                                    >
+                                      {t("Stale suggestion")}
+                                    </Badge>
+                                  ) : null}
+                                  <span className="text-muted-foreground">{formatShortDateTime(item.created_at)}</span>
+                                </div>
+                                <div className="mt-1 text-muted-foreground">{suggestionReasonText(item)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      ) : null}
+                    </Card>
+                  </div>
+
+                  <div className="space-y-4">
+                    <Card className="space-y-3 p-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <ShieldAlertIcon className="size-3.5 text-amber-500" />
+                        {t("Record evidence")}
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <Select
+                          value={evidenceLevel}
+                          onValueChange={(value) => setEvidenceLevel(value as RiskEvidenceLevel)}
+                        >
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(Object.keys(EVIDENCE_LABEL) as RiskEvidenceLevel[]).map((value) => (
+                              <SelectItem key={value} value={value}>
+                                {EVIDENCE_LABEL[value]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Select
+                          value={exploitability}
+                          onValueChange={(value) => setExploitability(value as RiskExploitabilityState)}
+                        >
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(Object.keys(EXPLOIT_LABEL) as RiskExploitabilityState[]).map((value) => (
+                              <SelectItem key={value} value={value}>
+                                {EXPLOIT_LABEL[value]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Select value={referenceKind} onValueChange={setReferenceKind}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="finding">{t("Finding")}</SelectItem>
+                            <SelectItem value="verification">{t("Verification result")}</SelectItem>
+                            <SelectItem value="component">{t("Component observation")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          value={referenceID}
+                          onChange={(event) => setReferenceID(event.target.value)}
+                          placeholder={t("Evidence reference id")}
+                          inputMode="numeric"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <Input
+                        value={evidenceReason}
+                        onChange={(event) => setEvidenceReason(event.target.value)}
+                        placeholder={t("Why this evidence is valid")}
+                        className="h-8 text-xs"
+                      />
+                      <Button size="sm" className="self-end" onClick={() => void submitEvidence()} disabled={saving}>
+                        {t("Update evidence")}
+                      </Button>
+                    </Card>
+
+                    <Card className="space-y-3 p-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <LinkIcon className="size-3.5 text-emerald-500" />
+                        {t("Linked findings")}
+                      </div>
+                      {detail.links.length ? (
+                        <div className="space-y-1.5">
+                          {detail.links.map((link) => (
+                            <Link
+                              key={link.id}
+                              href={`/function/findings/detail?id=${link.finding_id}`}
+                              className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs hover:bg-muted/35"
+                            >
+                              <BugIcon className="size-3.5 text-muted-foreground" />
+                              <span className="min-w-0 flex-1 truncate">
+                                #{link.finding_id} · {link.finding_name}
+                              </span>
+                              <Badge variant="outline" className="text-[9px]">
+                                {link.source}
+                              </Badge>
+                            </Link>
+                          ))}
                         </div>
                       ) : (
-                        <div
-                          key={record.key}
-                          className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-[11px]"
-                        >
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                            POC
-                          </Badge>
-                          <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                            {validationSummary(record.job)}
-                          </Badge>
-                          {record.job.requested_by == null ? (
-                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                              {t("Automatic")}
-                            </Badge>
-                          ) : null}
-                          <span className="font-mono text-[10px] text-muted-foreground">{record.job.template_id}</span>
-                          {record.job.scan_job_id ? (
-                            <Link
-                              href={`/scan/jobs/detail?id=${record.job.scan_job_id}`}
-                              className="inline-flex items-center gap-1 text-primary hover:underline"
-                            >
-                              {t("Scan job #{id}", { id: record.job.scan_job_id })}
-                              <ArrowUpRightIcon className="size-3" />
-                            </Link>
-                          ) : null}
-                          {record.job.conclusion_note ? (
-                            <span className="w-full truncate text-muted-foreground">{record.job.conclusion_note}</span>
-                          ) : null}
-                          {record.job.status === "queued" || record.job.status === "running" ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="ml-auto h-6 px-2 text-[11px]"
-                              onClick={() => void cancelValidation(record.job)}
-                            >
-                              {t("Cancel")}
-                            </Button>
-                          ) : null}
+                        <div className="text-[11px] text-muted-foreground">{t("No explicit finding link yet")}</div>
+                      )}
+                      <Input
+                        value={linkNote}
+                        onChange={(event) => setLinkNote(event.target.value)}
+                        placeholder={t("Link or conversion note")}
+                        className="h-8 text-xs"
+                      />
+                      <div className="grid gap-2">
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={findingID}
+                            onChange={(event) => setFindingID(event.target.value)}
+                            placeholder={t("Existing finding id")}
+                            inputMode="numeric"
+                            className="h-8 text-xs"
+                          />
+                          <Button variant="outline" size="sm" onClick={() => void linkFinding()} disabled={saving}>
+                            <LinkIcon className="size-3.5" />
+                            {t("Link")}
+                          </Button>
                         </div>
-                      ),
-                    )}
-                  </div>
-                ) : null}
-
-                {olderSuggestions.length ? (
-                  <details className="border-t pt-2 text-[11px]">
-                    <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-                      <HistoryIcon className="size-3.5" />
-                      {t("Suggestion history ({count})", { count: olderSuggestions.length })}
-                    </summary>
-                    <div className="mt-2 space-y-1.5">
-                      {olderSuggestions.map((item) => (
-                        <div key={item.id} className="rounded-md border px-2.5 py-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                              {REVIEW_VERDICT_LABEL[item.verdict]}
-                            </Badge>
-                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                              {item.source === "ai" ? t("AI suggestion") : t("Rule suggestion")}
-                            </Badge>
-                            <span className="text-muted-foreground">
-                              {SUGGESTION_STATUS_LABEL[item.status] ?? item.status}
-                            </span>
-                            {item.stale ? (
-                              <Badge
-                                variant="outline"
-                                className="h-4 border-amber-500/40 px-1 text-[9px] text-amber-500"
-                              >
-                                {t("Stale suggestion")}
-                              </Badge>
-                            ) : null}
-                            <span className="text-muted-foreground">{formatShortDateTime(item.created_at)}</span>
-                          </div>
-                          <div className="mt-1 text-muted-foreground">{suggestionReasonText(item)}</div>
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={taskID}
+                            onChange={(event) => setTaskID(event.target.value)}
+                            placeholder={t("Task id for new finding")}
+                            inputMode="numeric"
+                            className="h-8 text-xs"
+                          />
+                          <Button size="sm" onClick={() => void createFinding()} disabled={saving}>
+                            <FilePlus2Icon className="size-3.5" />
+                            {t("Create finding")}
+                          </Button>
                         </div>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
-              </Card>
-
-              <Card className="space-y-3 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <ShieldAlertIcon className="size-3.5 text-amber-500" />
-                  {t("Record evidence")}
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Select value={evidenceLevel} onValueChange={(value) => setEvidenceLevel(value as RiskEvidenceLevel)}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(Object.keys(EVIDENCE_LABEL) as RiskEvidenceLevel[]).map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {EVIDENCE_LABEL[value]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value={exploitability}
-                    onValueChange={(value) => setExploitability(value as RiskExploitabilityState)}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(Object.keys(EXPLOIT_LABEL) as RiskExploitabilityState[]).map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {EXPLOIT_LABEL[value]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select value={referenceKind} onValueChange={setReferenceKind}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="finding">{t("Finding")}</SelectItem>
-                      <SelectItem value="verification">{t("Verification result")}</SelectItem>
-                      <SelectItem value="component">{t("Component observation")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    value={referenceID}
-                    onChange={(event) => setReferenceID(event.target.value)}
-                    placeholder={t("Evidence reference id")}
-                    inputMode="numeric"
-                    className="h-8 text-xs"
-                  />
-                </div>
-                <Input
-                  value={evidenceReason}
-                  onChange={(event) => setEvidenceReason(event.target.value)}
-                  placeholder={t("Why this evidence is valid")}
-                  className="h-8 text-xs"
-                />
-                <Button size="sm" onClick={() => void submitEvidence()} disabled={saving}>
-                  {t("Update evidence")}
-                </Button>
-              </Card>
-
-              <Card className="space-y-3 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <LinkIcon className="size-3.5 text-emerald-500" />
-                  {t("Linked findings")}
-                </div>
-                {detail.links.length ? (
-                  <div className="space-y-1.5">
-                    {detail.links.map((link) => (
-                      <Link
-                        key={link.id}
-                        href={`/function/findings/detail?id=${link.finding_id}`}
-                        className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs hover:bg-muted/35"
-                      >
-                        <BugIcon className="size-3.5 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate">
-                          #{link.finding_id} · {link.finding_name}
-                        </span>
-                        <Badge variant="outline" className="text-[9px]">
-                          {link.source}
-                        </Badge>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-muted-foreground">{t("No explicit finding link yet")}</div>
-                )}
-                <Input
-                  value={linkNote}
-                  onChange={(event) => setLinkNote(event.target.value)}
-                  placeholder={t("Link or conversion note")}
-                  className="h-8 text-xs"
-                />
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="flex gap-1.5">
-                    <Input
-                      value={findingID}
-                      onChange={(event) => setFindingID(event.target.value)}
-                      placeholder={t("Existing finding id")}
-                      inputMode="numeric"
-                      className="h-8 text-xs"
-                    />
-                    <Button variant="outline" size="sm" onClick={() => void linkFinding()} disabled={saving}>
-                      <LinkIcon className="size-3.5" />
-                      {t("Link")}
-                    </Button>
-                  </div>
-                  <div className="flex gap-1.5">
-                    <Input
-                      value={taskID}
-                      onChange={(event) => setTaskID(event.target.value)}
-                      placeholder={t("Task id for new finding")}
-                      inputMode="numeric"
-                      className="h-8 text-xs"
-                    />
-                    <Button size="sm" onClick={() => void createFinding()} disabled={saving}>
-                      <FilePlus2Icon className="size-3.5" />
-                      {t("Create finding")}
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-
-              <div>
-                <div className="mb-2 text-xs font-semibold">{t("Audit history")}</div>
-                <div className="space-y-1.5">
-                  {detail.history.map((event) => (
-                    <div key={event.id} className="rounded-md border px-2.5 py-2 text-[11px]">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="secondary" className="text-[9px]">
-                          {event.event_kind}
-                        </Badge>
-                        {event.actor_kind && event.actor_kind !== "user" ? (
-                          <Badge variant="outline" className="text-[9px]">
-                            {event.actor_kind}
-                          </Badge>
-                        ) : null}
-                        <span className="text-muted-foreground">{formatShortDateTime(event.created_at)}</span>
-                        {event.to_triage_state ? (
-                          <span>
-                            {event.from_triage_state ? `${event.from_triage_state} → ` : ""}
-                            {event.to_triage_state}
-                          </span>
-                        ) : null}
-                        {event.to_evidence_level ? <span className="font-mono">{event.to_evidence_level}</span> : null}
                       </div>
-                      {event.reason ? <div className="mt-1 text-muted-foreground">{event.reason}</div> : null}
-                    </div>
-                  ))}
+                    </Card>
+
+                    <Card className="space-y-2 p-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <HistoryIcon className="size-3.5 text-muted-foreground" />
+                        {t("Audit history")}
+                      </div>
+                      <div className="space-y-1.5">
+                        {detail.history.map((event) => (
+                          <div key={event.id} className="rounded-md border px-2.5 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="secondary" className="text-[9px]">
+                                {event.event_kind}
+                              </Badge>
+                              {event.actor_kind && event.actor_kind !== "user" ? (
+                                <Badge variant="outline" className="text-[9px]">
+                                  {event.actor_kind}
+                                </Badge>
+                              ) : null}
+                              <span className="text-muted-foreground">{formatShortDateTime(event.created_at)}</span>
+                              {event.to_triage_state ? (
+                                <span>
+                                  {event.from_triage_state ? `${event.from_triage_state} → ` : ""}
+                                  {event.to_triage_state}
+                                </span>
+                              ) : null}
+                              {event.to_evidence_level ? (
+                                <span className="font-mono">{event.to_evidence_level}</span>
+                              ) : null}
+                            </div>
+                            {event.reason ? <div className="mt-1 text-muted-foreground">{event.reason}</div> : null}
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
                 </div>
               </div>
             </>

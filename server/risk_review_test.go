@@ -39,6 +39,10 @@ func TestEvaluateRiskReviewRulesTable(t *testing.T) {
 			f.MatchReasons = []string{"product_token_fallback"}
 			f.ServiceVersion = ""
 		}, "weak_product_match", "needs_verification"},
+		{"product_fingerprint_without_version", func(f *db.RiskReviewFacts) {
+			f.MatchReasons = []string{"product_name_fingerprint"}
+			f.ServiceVersion = ""
+		}, "product_fingerprint_without_version", "needs_verification"},
 		{"linked_open_beats_fingerprint", func(f *db.RiskReviewFacts) {
 			f.LinkedFindings = []db.RiskReviewFindingFact{{ID: 1, Status: "confirmed", Severity: "high"}}
 		}, "linked_finding_open", "already_covered"},

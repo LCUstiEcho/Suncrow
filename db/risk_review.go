@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	RiskReviewRulesetVersion = "risk-review-rules-v1"
+	RiskReviewRulesetVersion = "risk-review-rules-v2"
 	RiskReviewPromptVersion  = "risk-review-prompt-v1"
 	RiskReviewMaxIDsPerRun   = 200
 )

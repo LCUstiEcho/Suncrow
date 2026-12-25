@@ -91,13 +91,15 @@ type RiskIntelQueueItem struct {
 
 // RiskIntelQueuePage is the queue response. Counts contains the four active
 // triage states plus inactive history for the same company/asset/evidence/
-// search scope, before the state filter.
+// search scope, before the state filter. StrengthCounts uses the same scope
+// with the selected state, before the strength filter.
 type RiskIntelQueuePage struct {
-	Items  []RiskIntelQueueItem `json:"items"`
-	Total  int                  `json:"total"`
-	Limit  int                  `json:"limit"`
-	Offset int                  `json:"offset"`
-	Counts map[string]int       `json:"counts"`
+	Items          []RiskIntelQueueItem `json:"items"`
+	Total          int                  `json:"total"`
+	Limit          int                  `json:"limit"`
+	Offset         int                  `json:"offset"`
+	Counts         map[string]int       `json:"counts"`
+	StrengthCounts map[string]int       `json:"strength_counts"`
 }
 
 type RiskIntelFindingLink struct {
@@ -360,7 +362,13 @@ func (s *RiskCalendarStore) ListQueue(ctx context.Context, filter RiskIntelQueue
 		filter.Offset = 0
 	}
 	where, args := riskQueueWhere(filter, true)
-	page := &RiskIntelQueuePage{Items: []RiskIntelQueueItem{}, Limit: filter.Limit, Offset: filter.Offset, Counts: map[string]int{}}
+	page := &RiskIntelQueuePage{
+		Items:          []RiskIntelQueueItem{},
+		Limit:          filter.Limit,
+		Offset:         filter.Offset,
+		Counts:         map[string]int{},
+		StrengthCounts: map[string]int{},
+	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM risk_intel_matches m
 JOIN risk_intel_cves c ON c.cve_id=m.cve_id
 JOIN asset_refs r ON r.id=m.asset_ref_id
@@ -406,6 +414,33 @@ JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+countWhere+` GROUP BY m.tria
 		page.Counts[state] = count
 	}
 	if err := countRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Strength counts describe the same state and scope as the page while
+	// ignoring the strength filter itself. The UI can therefore explain what
+	// is currently visible and exactly how many legacy fallback rows are hidden.
+	strengthFilter := filter
+	strengthFilter.Strength = ""
+	strengthWhere, strengthArgs := riskQueueWhere(strengthFilter, true)
+	strengthRows, err := s.db.QueryContext(ctx, `SELECT `+riskMatchStrengthSQL("m")+` AS strength, COUNT(*) FROM risk_intel_matches m
+JOIN risk_intel_cves c ON c.cve_id=m.cve_id
+JOIN asset_refs r ON r.id=m.asset_ref_id
+JOIN asset_owner_scopes s ON s.id=r.owner_scope_id`+strengthWhere+` GROUP BY 1`, strengthArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for strengthRows.Next() {
+		var strength string
+		var count int
+		if err := strengthRows.Scan(&strength, &count); err != nil {
+			strengthRows.Close()
+			return nil, err
+		}
+		page.StrengthCounts[strength] = count
+	}
+	strengthRows.Close()
+	if err := strengthRows.Err(); err != nil {
 		return nil, err
 	}
 

@@ -162,7 +162,9 @@ SELECT id FROM asset_refs
 WHERE plane='external' AND local_id=$1
 ORDER BY archived_at NULLS FIRST, id LIMIT 1`, id).Scan(&refID)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, http.StatusOK, &db.RiskIntelQueuePage{Items: []db.RiskIntelQueueItem{}, Counts: map[string]int{}})
+		writeJSON(w, http.StatusOK, &db.RiskIntelQueuePage{
+			Items: []db.RiskIntelQueueItem{}, Counts: map[string]int{}, StrengthCounts: map[string]int{},
+		})
 		return
 	}
 	if err != nil {

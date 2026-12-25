@@ -878,7 +878,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_risk_intel_match_events_client_request
 实施注意：
 
 - `asset_refs` 删除时必须先用触发器或同一服务事务把相关活动匹配置为 `active=false`、写 `cleared` 事件，再允许外键 `SET NULL`；否则约束会拒绝删除资产引用。禁止直接删除匹配行。
-- `match_reasons` 只使用代码，例如 `cpe_exact_version`、`cpe_vendor_product_wildcard`、`product_token_fallback`、`legacy_array_import`；显示文案由前端/i18n 决定。
+- `match_reasons` 只使用代码，例如 `cpe_exact_version`、`cpe_vendor_product_wildcard`、`product_name_fingerprint`、`product_token_fallback`（历史弱兜底）、`legacy_array_import`；显示文案由前端/i18n 决定。
 - `before_state` / `after_state` / `evidence_refs` 只放状态和证据定位符，不放密码、Cookie、完整请求响应或未脱敏敏感内容。
 - `risk_intel_sync_state` 可追加 `status`、`last_attempt_at`、`last_success_at`、`consecutive_failures`、`last_result JSONB`，保留旧 `last_sync_at` 作为兼容列，避免旧客户端在一次升级中失效。
 - 首个迁移不删除 `matched_assets` / `matched_companies`；它们保持为兼容缓存。只有兼容窗口结束且无读取者后才另建迁移清理。

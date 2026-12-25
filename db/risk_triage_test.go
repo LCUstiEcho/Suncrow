@@ -119,6 +119,7 @@ func TestRiskMatchStrengthDerivationAndFilters(t *testing.T) {
 	}{
 		{"exact", []string{"product_token_fallback", "cpe_exact_version"}, RiskMatchStrengthStrong},
 		{"wildcard", []string{"product_token_fallback", "cpe_product_wildcard"}, RiskMatchStrengthMedium},
+		{"product fingerprint", []string{"product_name_fingerprint"}, RiskMatchStrengthMedium},
 		{"weak", []string{"product_token_fallback"}, RiskMatchStrengthWeak},
 		{"unknown", []string{"future_reason"}, RiskMatchStrengthUnknown},
 	}
@@ -140,6 +141,19 @@ func TestRiskMatchStrengthDerivationAndFilters(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].MatchStrength != RiskMatchStrengthStrong {
 		t.Fatalf("initial page=%+v err=%v", page, err)
 	}
+	if err := store.ReplaceRiskCVEMatches(ctx, f.cveID, "test-fingerprint", []RiskIntelMatch{{
+		AssetRefID: f.refID, AssetID: f.assetID, CompanyID: f.companyID,
+		Reasons: []string{"product_name_fingerprint"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := store.ListQueue(ctx, RiskIntelQueueFilter{CompanyID: f.companyID, Strength: "reliable"})
+	if err != nil || fingerprint.Total != 1 || fingerprint.Items[0].MatchStrength != RiskMatchStrengthMedium {
+		t.Fatalf("fingerprint page=%+v err=%v", fingerprint, err)
+	}
+	if fingerprint.StrengthCounts[RiskMatchStrengthMedium] != 1 {
+		t.Fatalf("fingerprint strength counts=%v", fingerprint.StrengthCounts)
+	}
 	if err := store.ReplaceRiskCVEMatches(ctx, f.cveID, "test-weak", []RiskIntelMatch{{
 		AssetRefID: f.refID, AssetID: f.assetID, CompanyID: f.companyID,
 		Reasons: []string{"product_token_fallback"},
@@ -150,6 +164,9 @@ func TestRiskMatchStrengthDerivationAndFilters(t *testing.T) {
 	if err != nil || reliable.Total != 0 {
 		t.Fatalf("reliable total=%d err=%v", reliable.Total, err)
 	}
+	if reliable.StrengthCounts[RiskMatchStrengthWeak] != 1 {
+		t.Fatalf("reliable strength counts=%v", reliable.StrengthCounts)
+	}
 	weak, err := store.ListQueue(ctx, RiskIntelQueueFilter{CompanyID: f.companyID, Strength: RiskMatchStrengthWeak})
 	if err != nil || weak.Total != 1 || weak.Items[0].MatchStrength != RiskMatchStrengthWeak {
 		t.Fatalf("weak page=%+v err=%v", weak, err)
@@ -157,6 +174,55 @@ func TestRiskMatchStrengthDerivationAndFilters(t *testing.T) {
 	summary, err := store.RiskReviewSummary(ctx, f.companyID)
 	if err != nil || summary.MatchStrengthCounts[RiskMatchStrengthWeak] != 1 {
 		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+}
+
+func TestRiskIntelForMatchSkipsEmptyCVEsWithoutActiveMatches(t *testing.T) {
+	d, err := Open(scratchDSN(t, "risk_match_candidates"))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	f := newRiskTriageFixture(t, d, "match-candidates")
+	store := d.RiskCalendar()
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	emptyID := fmt.Sprintf("CVE-2099-empty-%d", stamp)
+	usableID := fmt.Sprintf("CVE-2099-usable-%d", stamp)
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM risk_intel_cves WHERE cve_id = $1`, emptyID)
+		_, _ = d.Exec(`DELETE FROM risk_intel_cves WHERE cve_id = $1`, usableID)
+	})
+	if err := store.UpsertRiskCVE(ctx, RiskCVEWrite{
+		CVEID: emptyID, Title: "No usable fingerprint", Source: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertRiskCVE(ctx, RiskCVEWrite{
+		CVEID: usableID, Title: "Usable fingerprint", Vendor: "Acme", Product: "Widget", Source: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE risk_intel_cves SET vendor = '', product = '', cpes = '{}' WHERE cve_id = $1`, f.cveID); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := store.RiskIntelForMatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		found[candidate.CVEID] = true
+	}
+	if !found[f.cveID] {
+		t.Fatal("CVE with an active match must remain in the rematch set so stale matches can be cleared")
+	}
+	if !found[usableID] {
+		t.Fatal("CVE with a vendor/product fingerprint must be included in the rematch set")
+	}
+	if found[emptyID] {
+		t.Fatal("CVE without a fingerprint or active match must not enter the rematch set")
 	}
 }
 

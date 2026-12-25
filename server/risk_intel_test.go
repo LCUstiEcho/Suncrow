@@ -88,10 +88,18 @@ func TestRiskMatchIndexRejectsIncompatibleVersion(t *testing.T) {
 }
 
 func TestRiskMatchIndexRejectsGenericProductWords(t *testing.T) {
-	idx := newRiskMatchIndex([]db.RiskIntelAsset{{
-		ID:   1,
-		Tech: []string{"Google Tag Manager", "Microsoft Advertising", "Azure Front Door", "Facebook Pixel:2.9.444"},
-	}})
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{
+		{
+			ID:   1,
+			Tech: []string{"Google Tag Manager", "Microsoft Advertising", "Azure Front Door", "Facebook Pixel:2.9.444"},
+		},
+		{
+			ID:          2,
+			Tech:        []string{"Craft CMS", "Cloudflare edge", "webmail SPA shell", "Android runtime", "Apache HTTP Server"},
+			WebServer:   "awselb edge",
+			ServiceName: "Web Server",
+		},
+	})
 
 	cases := []struct {
 		vendor  string
@@ -101,10 +109,53 @@ func TestRiskMatchIndexRejectsGenericProductWords(t *testing.T) {
 		{"microsoft", "Microsoft"},
 		{"cisco", "Catalyst SD-WAN Manager"},
 		{"microsoft", "Azure API Management (APIM)"},
+		{"typo3", "TYPO3 CMS"},
+		{"microsoft", "Microsoft Edge"},
+		{"commvault", "Commvault Web Server"},
+		{"roundcube", "Roundcube Webmail"},
+		{"android", "Android Runtime"},
+		{"apache", "Apache HTTP Server"},
 	}
 	for _, tc := range cases {
 		if matches := idx.match(tc.vendor, tc.product, nil); len(matches) != 0 {
 			t.Fatalf("%s/%s matched unrelated fingerprint fields: %v", tc.vendor, tc.product, matchedAssetIDs(matches))
+		}
+	}
+}
+
+func TestRiskMatchIndexMatchesDistinctiveProductFingerprints(t *testing.T) {
+	idx := newRiskMatchIndex([]db.RiskIntelAsset{
+		{ID: 1, Tech: []string{"Craft CMS"}},
+		{ID: 2, Tech: []string{"APISIX"}},
+		{ID: 3, Tech: []string{"Ruby on Rails"}},
+		{ID: 4, Tech: []string{"Metabase"}},
+		{ID: 5, Tech: []string{"PHP"}},
+		{ID: 6, Tech: []string{"jQuery"}},
+		{ID: 7, Tech: []string{"Vite"}},
+		{ID: 8, Tech: []string{"TYPO3 CMS"}},
+	})
+
+	cases := []struct {
+		vendor  string
+		product string
+		want    int64
+	}{
+		{"craftcms", "Craft CMS", 1},
+		{"apache", "APISIX", 2},
+		{"rails", "Ruby on Rails", 3},
+		{"metabase", "Metabase", 4},
+		{"php", "PHP", 5},
+		{"jquery", "jQuery", 6},
+		{"vite", "Vite", 7},
+		{"typo3", "TYPO3 CMS", 8},
+	}
+	for _, tc := range cases {
+		matches := idx.match(tc.vendor, tc.product, nil)
+		if got := matchedAssetIDs(matches); !reflect.DeepEqual(got, []int64{tc.want}) {
+			t.Fatalf("%s/%s matched assets = %v, want [%d]", tc.vendor, tc.product, got, tc.want)
+		}
+		if !reflect.DeepEqual(matches[0].Reasons, []string{"product_name_fingerprint"}) {
+			t.Fatalf("%s/%s reasons = %v", tc.vendor, tc.product, matches[0].Reasons)
 		}
 	}
 }
@@ -142,18 +193,18 @@ func TestRiskMatchIndexMatchesCompleteProductPhraseAndAlias(t *testing.T) {
 func TestRiskMatchIndexAppliesCPEVersionToProductFallback(t *testing.T) {
 	idx := newRiskMatchIndex([]db.RiskIntelAsset{{
 		ID:      1,
-		Version: "2.4.58",
-		Tech:    []string{"Apache HTTP Server 2.4.58"},
+		Version: "1.24.0",
+		Tech:    []string{"nginx 1.24.0"},
 	}})
 
-	incompatible := idx.match("apache", "Apache HTTP Server", []string{
-		"cpe:2.3:a:apache:http_server:2.4.50:*:*:*:*:*:*:*",
+	incompatible := idx.match("f5", "nginx", []string{
+		"cpe:2.3:a:f5:nginx:1.23.0:*:*:*:*:*:*:*",
 	})
 	if len(incompatible) != 0 {
 		t.Fatalf("incompatible fallback matched assets: %v", matchedAssetIDs(incompatible))
 	}
-	compatible := idx.match("apache", "Apache HTTP Server", []string{
-		"cpe:2.3:a:apache:http_server:2.4.58:*:*:*:*:*:*:*",
+	compatible := idx.match("f5", "nginx", []string{
+		"cpe:2.3:a:f5:nginx:1.24.0:*:*:*:*:*:*:*",
 	})
 	if got := matchedAssetIDs(compatible); !reflect.DeepEqual(got, []int64{1}) {
 		t.Fatalf("compatible fallback matched assets = %v, want [1]", got)
@@ -192,7 +243,7 @@ func TestRiskMatchIndexReturnsEveryMatchInStableOrder(t *testing.T) {
 	if first[0].CompanyID != 1 || first[len(first)-1].CompanyID != 650 {
 		t.Fatalf("company ids were dropped: first=%d last=%d", first[0].CompanyID, first[len(first)-1].CompanyID)
 	}
-	if !reflect.DeepEqual(first[0].Reasons, []string{"product_token_fallback"}) {
+	if !reflect.DeepEqual(first[0].Reasons, []string{"product_name_fingerprint"}) {
 		t.Fatalf("match reasons = %v", first[0].Reasons)
 	}
 }

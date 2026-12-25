@@ -52,11 +52,20 @@ func hasCPEReason(reasons []string) bool {
 	return false
 }
 
+func hasMatchReason(reasons []string, target string) bool {
+	for _, reason := range reasons {
+		if reason == target {
+			return true
+		}
+	}
+	return false
+}
+
 func findingCitation(id int64) db.RiskReviewCitation {
 	return db.RiskReviewCitation{Kind: "finding", Ref: db.RiskReviewRef(strconv.FormatInt(id, 10))}
 }
 
-// evaluateRiskReviewRules runs the versioned rule set risk-review-rules-v1.
+// evaluateRiskReviewRules runs the versioned rule set risk-review-rules-v2.
 // It is pure: identical facts always produce the same suggestion. Rules never
 // produce a negative (likely_not_applicable) verdict.
 func evaluateRiskReviewRules(facts db.RiskReviewFacts) *riskRuleSuggestion {
@@ -140,6 +149,22 @@ func evaluateRiskReviewRules(facts db.RiskReviewFacts) *riskRuleSuggestion {
 			RecommendedAction: "verify",
 			ReasonCode:        "wildcard_cpe_without_version",
 			MissingEvidence:   []string{"version"},
+			Citations:         citations,
+		}
+	}
+	if !hasCPEReason(facts.MatchReasons) && hasMatchReason(facts.MatchReasons, "product_name_fingerprint") {
+		citations := reasonCitations()
+		citations = append(citations,
+			db.RiskReviewCitation{Kind: "asset_field", Ref: "technologies"},
+			db.RiskReviewCitation{Kind: "asset_field", Ref: "service_version"},
+			db.RiskReviewCitation{Kind: "cve_field", Ref: "cpes"})
+		return &riskRuleSuggestion{
+			RuleID:            "product_fingerprint_without_version",
+			Verdict:           "needs_verification",
+			Confidence:        "low",
+			RecommendedAction: "verify",
+			ReasonCode:        "product_fingerprint_without_version",
+			MissingEvidence:   []string{"version", "cpe"},
 			Citations:         citations,
 		}
 	}
