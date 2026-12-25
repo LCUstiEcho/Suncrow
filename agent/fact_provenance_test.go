@@ -74,7 +74,7 @@ func TestCompressionInputProvenance(t *testing.T) {
 // source, and the planner treats target_response as non-authoritative.
 func TestPromptSeedsCarryFactSource(t *testing.T) {
 	seeds := BuiltinPromptSeeds()
-	for _, name := range []string{"worker", "pentest"} {
+	for _, name := range []string{"worker"} { // pentest is chat-only (§5.11)
 		if !strings.Contains(seeds[name], "Declare the source") {
 			t.Errorf("%s seed does not ask for the fact source", name)
 		}

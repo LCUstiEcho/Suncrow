@@ -9,7 +9,7 @@ import "testing"
 func TestPromptSeedsCarryDedupDiscipline(t *testing.T) {
 	for name, tmpl := range BuiltinPromptSeeds() {
 		switch name {
-		case "worker", "pentest":
+		case "worker": // pentest is chat-only and no longer produces findings (§5.11)
 			if !strings.Contains(tmpl, "not registering a duplicate") {
 				t.Errorf("%s seed missing pre-report duplicate check", name)
 			}

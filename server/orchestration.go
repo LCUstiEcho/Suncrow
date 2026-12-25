@@ -846,6 +846,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.upgradeReporterPromptLanguage() // reporter report language follows the operator (output language rule) (one-time)
+	s.reseedPentestPrompt()           // pentest prompt rewritten for the chat-only runtime (one-time, §5.11)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
 	s.seedFindingVerificationSchema()      // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
@@ -1231,6 +1232,35 @@ func (s *Server) upgradeReporterPromptLanguage() {
 		return
 	}
 	log.Printf("[reporter] prompt language line upgraded to follow the operator language rule")
+}
+
+// reseedPentestPrompt swaps the old task-style "solo pentest agent" prompt for
+// the chat-only assistant prompt (§5.11). One-time, flag-guarded; only prompts
+// that still carry the legacy opening line are replaced, so a prompt the
+// operator rewrote from scratch stays untouched.
+func (s *Server) reseedPentestPrompt() {
+	const flag = "pentest_prompt_chat_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+	a, err := s.m.pg.GetAgentByKey("pentest")
+	if err != nil || a == nil {
+		return
+	}
+	cur, err := s.m.pg.CurrentPrompt(a.ID)
+	if err != nil {
+		return
+	}
+	next, changed := agent.UpgradePentestPrompt(cur)
+	if !changed {
+		return
+	}
+	if _, err := s.m.pg.SavePrompt(a.ID, next, "system: pentest prompt rewritten for the chat-only runtime", "system"); err != nil {
+		log.Printf("[pentest] failed to upgrade prompt: %v", err)
+		return
+	}
+	log.Printf("[pentest] prompt upgraded to the chat-only assistant prompt")
 }
 
 // seedReporterAgent presets a "report writer" custom agent (builtin=false, editable/deletable in the UI):

@@ -342,10 +342,13 @@ var builtinAgents = []builtinAgent{
 	// Auto: built-in "platform operations" agent. Does not join the pentest
 	// orchestration loop; driven from the chat page, operates the platform with tools.
 	{"auto", "Auto", "assistant", "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.", nil, false, nil},
-	// Pentest: built-in "solo pentest" agent. Driven from the chat page, it walks the
-	// full pentest chain alone from recon to wrap-up, planning, executing and
-	// verifying by itself. Interactive shell is on by default.
-	{"pentest", "Penetration Testing", "assistant", "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.", nil, true, intp(0)},
+	// Pentest: built-in penetration testing assistant (chat-only). It talks with
+	// the operator and works with what a conversation actually has (file tools,
+	// asset library, optional web_search / Skill / MCP; Bash/WebFetch only with a
+	// sandbox context). Full-scope execution, findings and evidence live in task
+	// runs — the prompt says so explicitly (§5.11). Interactive shell is on by
+	// default; run_seconds=0 (unlimited) is intentional for an interactive chat.
+	{"pentest", "Penetration Testing", "assistant", "Penetration testing assistant (conversation): plans tests with the operator, uses the conversation's tools and the asset library; scoped execution, findings and evidence live in task runs.", nil, true, intp(0)},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -532,7 +535,11 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	// api-recon's procedure drives curl/python3/wordlists through Bash; pentest is
+	// a chat-only assistant whose Bash is absent under the default
+	// SUNCROW_SANDBOX=required, so the seeded default leaves it to worker only
+	// (§5.11). Operators can still enable it for pentest explicitly.
+	"api-recon": {"worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
@@ -554,6 +561,18 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
 			}
 		}
+	}
+	// One-time correction for DBs seeded before api-recon left pentest's defaults:
+	// turn the seeded row off. A later explicit toggle by the operator is kept,
+	// because this runs once.
+	if v, _, _ := d.GetSetting("api_recon_pentest_unbind_v1"); v != "true" {
+		if _, err := d.Exec(`
+UPDATE agent_skill_visibility v SET enabled=false
+FROM agents a
+WHERE a.id = v.agent_id AND a.key='pentest' AND v.skill_name='api-recon' AND v.enabled=true`); err != nil {
+			return fmt.Errorf("unbind api-recon from pentest: %w", err)
+		}
+		_ = d.SetSetting("api_recon_pentest_unbind_v1", "true")
 	}
 	return nil
 }

@@ -37,6 +37,9 @@
 > “代码固定能力”区块如实展示不可由绑定关闭的能力；`chatSystem` 对所有 chat 运行统一注入
 > `outputLanguageRule`，`reporter` prompt 去英文硬编码并加一次性迁移 `upgradeReporterPromptLanguage`；
 > `pentest` 的 `run_seconds=0` 定为交互式对话本意并由 `db/builtin_agent_defaults_test.go` 固定。
+> 同轮还落地 §5.11 / §7-5：`pentest` 定为 chat-only 渗透测试助手（prompt 重写为 chat 专用并只用真实
+> 可得的工具，`agents.description` 同步，旧库由 `reseedPentestPrompt` 一次性迁移，`api-recon` 移出其
+> 默认 Skill 可见性）；任务型执行统一引导到任务或 Auto `spawn_task`。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -61,7 +64,8 @@
 - 启动时会创建 2 个可编辑的自定义 Agent：`reporter`、`retester`；用户还可以继续创建自定义 Agent。
 - `triage` 是任务运行模式，复用 mainagent runtime，但不是独立 Agent 行；`risk_verify` 是服务端确定性
   runner，不是 LLM Agent。
-- Skill 默认只把 `api-recon` 给 `worker` 和 `pentest`；其余 Skill 全部按 Agent 显式开启。MCP 默认不启用。
+- Skill 默认只把 `api-recon` 给 `worker`（§5.11 起 chat-only 的 `pentest` 不再默认可见）；其余 Skill
+  全部按 Agent 显式开启。MCP 默认不启用。
 - `pentest` 和用户自建 Agent 一样是 chat 运行（`RunInfo` 只有 `SessionID`、没有 `TaskID`），所以
   `pentest` 默认绑定里的任务型工具在对话中会直接失败；**默认绑定表不等于该角色实际可用的工具**。
 - **【已修复 §5.9】工具列表不等于可执行**：`SUNCROW_SANDBOX` 未设置时默认 `required`，而普通 chat 运行
@@ -195,7 +199,7 @@
 | `mainagent` | 人机界面与任务编排 | 无 | 无 | 无 SDK 文件、Shell 和 WebFetch 工具 |
 | `worker` | 领取并执行单个 intent | `api-recon` | 无 | Skill/MCP 可按需追加 |
 | `auto` | 平台操作对话 | 无 | 无 | 代码硬排除 Skill/MCP，只能通过管理与编排工具操作平台 |
-| `pentest` | 单 Agent 渗透对话 | `api-recon` | 无 | Skill/MCP 可按需追加 |
+| `pentest` | 渗透测试助手（单对话，chat-only） | 无（§5.11） | 无 | Skill/MCP 可按需追加，可手动启用 `api-recon` |
 | `reporter` | `report_finding` 触发的自定义对话 Agent | 无 | 无 | 可按自定义 Agent 方式授权 Skill/MCP |
 | `retester` | 从 finding 详情手动发起复测 | 无 | 无 | 可按自定义 Agent 方式授权 Skill/MCP |
 | 用户自建 Agent | 通常为对话 Agent | 无 | 无 | 工具与 Skill/MCP 都由 DB 显式配置 |
@@ -216,7 +220,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `mainagent` | 否 | 任务内会话/编排，有 task 上下文 | 任务详情 → 会话 |
 | `worker` | 否 | 任务内执行 intent，有 task sandbox | 自动（任务引擎） |
 | `auto` | 是 | 编排/平台工具可用（无 S/WebFetch）；任务型工具默认绑定已移除（§5.2、§5.7 已修复） | 聊天页 |
-| `pentest` | 是 | 只剩文件工具 + 资产库读写；任务型默认绑定已移除（§5.2 已修复），Bash/WebFetch/api-recon 仍不可用（§5.9、§5.11） | 聊天页（当前默认难以完成渗透） |
+| `pentest` | 是 | chat-only 渗透助手：文件工具 + 资产库读写 + 可选 web_search/Skill/MCP；任务型工具不再默认绑定、prompt 已改为 chat 专用（§5.2、§5.11 已修复）；required 下没有 Bash/WebFetch，真正执行/产 finding 仍需建任务（§5.9） | 聊天页（方案/资产/分析）；执行与 finding 走任务 |
 | `reporter` | 是（误露） | 仅 `report_finding` 触发的运行可用（带 `SourceTasks`）；手工会话失败（§5.10） | 自动（`report_finding` 触发） |
 | `retester` | 是（误露） | 仅 finding 复测入口可用（有 retest sandbox 上下文）；手工会话失败（§5.10） | finding 详情 → 开始复测 |
 
@@ -289,22 +293,28 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   `delete_assets_by_host` 已移出 Auto 默认（§5.17 已修复，旧库由 `seedDestructorToolUnbind` 一次性摘除），
   仅管理员显式绑定时可用，且每次执行都走 dry-run + 一次性 token + 强制 operator 审批 + 审计；
   `create_skill` / `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
-- **`pentest`**：默认是 S、`WebFetch`、`api-recon`；DB 默认绑定只剩 chat 可用的资产库工具
+- **`pentest`**：**【已修复 §5.11】已定为 chat-only 的“渗透测试助手”（方案 B）**。DB 默认绑定只剩 chat
+  可用的资产库工具
   `list_assets`、`get_asset_context`、`insert_assets`、`ingest_asset_observations`、`list_companies`
   （§5.2 已修复）。`report_finding`、`list_findings`、凭据、`ask_operator`、`get_finding_traffic`、A13
-  不再默认绑定；默认没有 traffic analysis 工具。prompt 仍引用这些工具、运行上下文仍无 sandbox
-  （§5.9、§5.11）。见 `agent/toolcatalog.go`、`server/access_tools.go`。
+  不再默认绑定；默认没有 traffic analysis 工具（见 `agent/toolcatalog.go`、`server/access_tools.go`）。
+  **prompt 已重写为 chat 专用**（`pentestDefaultTmpl`）：明确“这是对话不是任务运行”，只引用文件工具、
+  `TodoWrite`、可选 `Bash`/`WebFetch`（仅注入时）、资产库工具（`list_assets`/`get_asset_context`/
+  `insert_assets`/`ingest_asset_observations`/`list_companies`）、可选 `web_search` 与 Skill/MCP；需要
+  真实执行、scope、finding、证据绑定时引导操作员改用任务（Tasks 页或让 Auto `spawn_task`）。旧库的
+  任务型 prompt 由一次性迁移 `reseedPentestPrompt`（只替换仍带旧开头句的 prompt，用户改过的不动）更新；
+  `agents.description` 同步改为“Penetration testing assistant (conversation)”。
+  `api-recon` 已移出 `pentest` 的默认 Skill 可见性（旧库由 `seedBuiltinSkillVisibility` 内的一次性
+  `api_recon_pentest_unbind_v1` 关闭种子行；之后手动开启仍保留），因为其步骤依赖 Bash/python3/curl。
   **但 `pentest` 是 chat 运行**（`ChatAgent` 只写 `RunInfo{SessionID}`，没有 `TaskID`，见
   `agent/chat.go:264`），任务型工具若被手动重新绑定，在对话中仍会直接报错：
   `report_finding`、`list_findings`、`save_task_credential`、`list_task_credentials`、`ask_operator`
   （还要求 `IntentID`）、`get_finding_traffic`（需要所属任务或触发来源，见 §5.8）以及全部 A13 access 工具。
   默认真正可用的是 S 中的文件工具与 `Sleep`、`mcp_status`
   和直接基于 AssetStore 的资产工具：资产读工具在 `taskID<=0` 时不做 task scope 过滤
-  （`db/asset_dsl.go:777`），写入类工具另受 ingest 授权公司范围约束。
-  `api-recon` Skill 虽然默认开启，但其步骤依赖 Bash/python3/curl，required 的 chat
-  里无法执行脚本（`skills/api-recon/SKILL.md:95`、`:151`）。S 中的 `Bash` 与 `WebFetch` 只在
-  `SUNCROW_SANDBOX=off` 时才真正可执行；默认 `required` 下调用必失败，见 §5.9。它的默认 prompt 还引用
-  多个未绑定或只在任务上下文才可用的工具，见 §5.11。
+  （`db/asset_dsl.go:777`），写入类工具另受 ingest 授权公司范围约束。`Bash` 与 `WebFetch` 只在
+  `SUNCROW_SANDBOX=off` 或带沙箱上下文的运行时才注入；默认 `required` 的独立对话里不提供（§5.9）。
+  中期升级路径（真正的 operator 批准 scope 的 sandbox 会话，方案 A）仍是待产品决策的可选项，见 §7-5。
 - **`reporter`**：**【已修复 §5.1】不再获得任何代码侧基础工具**（无 S 文件工具、无 Bash、无 WebFetch，
   仅有 harness 注入的会话草稿 `TodoWrite` 与可编辑 prompt），默认绑定 `update_finding_report`、`get_task_node_detail`、
   `list_task_findings`、`get_task_worker_trace`、`list_task_worker_traces`、
@@ -358,7 +368,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 平台管理员/全局编排，默认集不含破坏性工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 已移出默认绑定，仅管理员显式绑定后可用，且每次执行强制 dry-run 一次性 token + operator 审批 + 审计（§5.17 已修复）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
-| `pentest` | 严重错配：按 solo 渗透 prompt 设计，却运行在无 sandbox 的 chat | 任务型默认绑定已移除（§5.2 已修复），但 prompt 仍引用未绑定/不可用工具；required 下 Bash/WebFetch 不可用、`api-recon` 脚本不可跑（§5.9、§5.11）；`run_seconds=0`（§5.12） |
+| `pentest` | 已收敛为 chat-only 渗透助手（方案 B） | 任务型默认绑定已移除（§5.2）、prompt 改为 chat 专用并只引用真实可得的工具、`api-recon` 移出默认可见性（§5.11 已修复）；required 下无 Bash/WebFetch（§5.9）；`run_seconds=0` 为交互式对话本意（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
 | 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败或越界；工具作用域元数据/告警仍待办，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 附件不可达（§5.19） |
@@ -373,7 +383,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
 | `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
 | `auto` | 无（代码硬排除） | 无（代码硬排除） | `list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`resume_task`（§3.5 补）、`get_task_graph`、`list_task_findings`、`add_task_hint`、`get/list/search_task_worker_trace(s)`、`get_task_node_detail`、资产 `list/insert/ingest/get_asset_context`、`list_companies`、`add_company_scope`、`set_goals`/`set_constraints`（显式 task_id）、`mcp_status`（脱敏）、`create/update_skill`、`create/update_custom_tool`、`create/update_mcp`（全部保留持久化审批） | `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`（无 task 上下文或语义不符）、`access_list`/`access_get`/`access_c2_list`（当前无 task 必失败）、`delete_assets_by_host`（已移出默认；管理员显式绑定后仍需 dry-run + 一次性 token + 强制 operator 审批 + 审计，§5.17 已修复） |
-| `pentest` | 方案 A：`api-recon`（修附件与上下文后）；方案 B：无默认（只读评审类按需） | 无 | 方案 A（推荐）：升级为带 operator 批准 scope 的 task/sandbox 会话，默认资产读写、`record_fact`、`list_findings`、`report_finding`、`ask_operator`、任务凭据、P3、scan ingest、`get_finding_traffic`、capture 开启时 TT4+TA7、按需 A13 + 受控 Skill；方案 B（短期止血）：纯 chat 工具面——资产读写 + 文件工具 + 可选 Skill/MCP，删除任务型工具与 Bash/WebFetch 默认 | 方案 B 下 `report_finding`、`list_findings`、凭据、`ask_operator`、A13、`api-recon`、Bash/WebFetch、`mcp_status` 均移出默认；两种方案都不要默认 MCP |
+| `pentest` | 无默认（**方案 B 已落地**；只读评审类可按需） | 无 | **方案 B（已落地 §5.11）**：chat-only 渗透助手——资产库读写 + 文件工具 + 可选 web_search/Skill/MCP；任务型执行引导操作员建任务（或让 Auto `spawn_task`）。方案 A（operator 批准 scope 的 task/sandbox 会话）留作中期可选升级 | `report_finding`、`list_findings`、凭据、`ask_operator`、A13、`api-recon`、默认 MCP 均已移出；`Bash`/`WebFetch` 仅在被注入时可用（required 的对话不注入） |
 | `reporter` | 无 | 无 | `update_finding_report`（限 `SourceTasks`）、`get_task_graph`/`list_task_findings`/`get_task_node_detail`/worker trace（全部限 `SourceTasks`）、`get_finding_traffic`（限 `SourceTasks`、只读） | 不带来源范围的 6 个任务读取工具、`bind_finding_traffic`、S/WebFetch（或明确标注为不可用的固定能力且不默认注入）、手工会话入口、默认 Skill/MCP |
 | `retester` | 无（可按复测类型显式授权验证类 Skill） | 无 | S（文件部分）+ WebFetch（retest sandbox）、`get_finding_retest_context`、`record_finding_retest_result` | 其它任务/全局工具、手工会话入口、默认 Skill/MCP |
 | 自建 chat Agent | 默认无（用户显式授权） | 默认无（用户显式授权） | 仅 chat 安全的文件工具（或按 sandbox 能力动态注入）、`web_search`（受全局/Agent 开关控制）、用户显式绑定的 chat-capable DB 工具 | 默认任务型/全局高危工具；required 下不注入不可执行的 Bash/WebFetch（或明确标注不可用）；Skill/MCP 显式授权并展示信任级别 |
@@ -381,8 +391,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 
 **Skill / MCP 分配原则。**
 
-- **Skill 默认关闭是正确基线。** 当前唯一默认 `api-recon → worker, pentest` 是保守选择：对 worker（任务
-  sandbox）合理，对 pentest 只有当其为 task/sandbox 运行且附件可读时才成立（§5.9、§5.19）。其余 50 个
+- **Skill 默认关闭是正确基线。** 当前唯一默认 `api-recon → worker` 是保守选择：对 worker（任务
+  sandbox）合理；`pentest` 已改为 chat-only 渗透助手（§5.11），不再默认可见 `api-recon`。其余 50 个
   Skill 全部按 Agent 显式开启，避免了上下文膨胀与越权验证。
 - **按角色给“推荐但默认关闭”的清单**，而不是默认全开：只读评审类（`database-security-review`、
   `dns-security-review`、`graphql-security-review`、`grpc-security-review`、`message-broker-review`、
@@ -481,7 +491,8 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 
 ### 4.2 Skills
 
-- 仓库当前包含 51 个 `skills/*/SKILL.md`。默认可见性只绑定 `api-recon → worker, pentest`，其余 Skill
+- 仓库当前包含 51 个 `skills/*/SKILL.md`。默认可见性只绑定 `api-recon → worker`（`pentest` 自 §5.11
+  起默认不可见，旧库由一次性 `api_recon_pentest_unbind_v1` 关闭），其余 Skill
   都需在 Agent 上显式开启。见 `db/db.go:531`–`:532`。
 - 可见 Skill 会合成一个 `Skill` meta-tool；Skill 名称按目录 basename 匹配。加载 Skill 时，可以解锁其
   frontmatter `mcps:` 声明的 MCP。
@@ -723,7 +734,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       测试：`server/agent_chat_guard_test.go`（六类角色 400、`auto` 与自建 Agent 200）。
       仍待做：用 `chat_selectable` 一类的数据字段替代代码里的 key 判断，让运维能为自建“仅触发器/仅工作流”
       Agent 显式设成不可手聊（本项暂未改表结构）。
-11. **`pentest` 的默认 prompt 按任务型 solo 流程编写，但 chat 工具面撑不起它。**
+11. **【已修复 §5.11】`pentest` 的默认 prompt 按任务型 solo 流程编写，但 chat 工具面撑不起它。**
     `pentest` 是内置对话 Agent（`builtin=true`、`role=assistant`，聊天页可选，`db/db.go:341`），prompt
     来自 `pentestDefaultTmpl`（`agent/promptcatalog.go:40`）。该 prompt 明确要求使用
     `record_fact`、`ingest_scan_output`、`search_asset_plane`、`list_task_findings`、`traffic_search` /
@@ -744,6 +755,16 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     task 运行时（TaskID/IntentID、sandbox scope、finding 归属），或把 prompt 与默认工具面重写成 chat 专用
     并删掉任务型指令；若两者都不做，应把它从默认聊天入口隐藏/移除，而不是保留一个“看起来能做全套、
     实际默认跑不动”的入口。
+    - **【已落地·方案 B】** `pentestDefaultTmpl` 已重写为 chat 专用：开头即声明“这是对话不是任务运行”，
+      不把 `report_finding`/`list_findings`/`ask_operator`/任务凭据/`access_*` 当可用工具，任务型执行
+      引导操作员改用任务（Tasks 页或 Auto `spawn_task`）。prompt 只引用默认真实可得的能力：文件工具、
+      `TodoWrite`、资产库 5 个工具、可选 `web_search`、可选 Skill/MCP，以及“仅在被注入时”的 `Bash`/
+      `WebFetch`；`agents.description` 改为“Penetration testing assistant (conversation)”。旧库 prompt 由
+      `reseedPentestPrompt`（`agent.UpgradePentestPrompt`，只替换仍带旧开头句的文本）一次性迁移；
+      `api-recon` 移出 `pentest` 默认 Skill 可见性（旧库一次性 `api_recon_pentest_unbind_v1`）。测试：
+      `TestPentestPromptIsChatOnly`、`TestUpgradePentestPrompt`、`TestPentestIsChatOnlyDefaults`，
+      原先断言 pentest 携带任务型纪律片段的 6 个 seed 契约测试同步收缩为只断言 `worker`。
+      中期方案 A（operator 批准 scope 的独立 sandbox 会话）仍是有价值但更重的选项，留待产品决策。
 12. **两处低优先级一致性缺口（§5.12，已收敛）。**
     - `pentest` 在 `builtinAgents` 中被显式写入 `run_seconds=0`（`db/db.go:341`，同组其他角色传 `nil`
       走 1200 默认），而 `agentRunSeconds` 把 0 解释为“无限”（`server/server.go:608`）。`max_turns` 列
@@ -1383,10 +1404,12 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `auto`（§5.2、§5.7 已修复；`TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
    `TestAccessToolBindingsExcludeTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration` 覆盖）。
    **仍待办：** 为任务型工具增加作用域元数据、工具页绑定阻止或告警、自建 chat Agent 的绑定提示。
-5. **P1：对齐 `pentest` 的 prompt、默认绑定与运行上下文。** 要么给它真正的 task 运行时（TaskID/
-   IntentID、sandbox scope、finding 归属），要么把 prompt 改成 chat 专用并只保留 chat 可用的工具；
-   prompt 引用的每个工具必须在默认工具面和当前运行上下文里真实可用（§5.11），并确认 `run_seconds=0`
-   是否本意（§5.12）。暂不二者时隐藏该入口。
+5. **【已落地·方案 B】P1：对齐 `pentest` 的 prompt、默认绑定与运行上下文。** `pentestDefaultTmpl` 已重写为
+   chat 专用（声明“对话不是任务运行”，只引用文件工具/`TodoWrite`/资产库/可选 `web_search`/Skill/MCP 与
+   “仅注入时”的 `Bash`/`WebFetch`，任务型执行引导建任务或 Auto `spawn_task`），`agents.description`
+   同步；旧库由 `reseedPentestPrompt` 一次性迁移；`api-recon` 移出 `pentest` 默认 Skill 可见性（旧库
+   一次性 `api_recon_pentest_unbind_v1`）；`run_seconds=0` 定为交互式对话本意（§5.11、§5.12）。
+   中期方案 A（operator 批准 scope 的独立 sandbox 会话）保留为可选的后续升级，不再阻塞当前落地。
 6. **【已落地】P1：补齐 traffic 证据工具的归属校验。** `agentFindingTrafficAccess` 改为复用
    `findingCallerTaskIDs` 并 fail-closed：手工 chat 一律拒绝，所属任务/触发来源可读写，继承只读（§5.8）。
 7. **【已落地】P1：隔离 reporter 的任务读取范围。** `delegateToTask` 按 server-owned 的
@@ -1553,10 +1576,11 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration`、
   `TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat` 覆盖）。**仍待办：** 任务型工具被手动错误
   绑定到无任务 Agent 时的阻止或明确告警（工具作用域元数据）。
-- **`pentest` 可用性：** `pentestDefaultTmpl` 引用的每个工具要么默认绑定且在默认运行上下文真实可用，
-  要么从 prompt 中移除；默认 `required` 部署下 `pentest` 要么具备可用的执行/联网能力（绑定 operator
-  批准 scope 的 sandbox），要么不作为“可完成 solo 渗透”的入口暴露；`report_finding`/`list_findings`/
-  `ask_operator`/凭据/access 在 chat 中要么不可见，要么明确报“需任务上下文”。
+- **`pentest` 可用性（§5.11 已落地·方案 B）：** `pentestDefaultTmpl` 已改为 chat 专用并只引用默认真实
+  可得的工具（文件工具、`TodoWrite`、资产库 5 工具、可选 `web_search`/Skill/MCP 与“仅注入时”的
+  `Bash`/`WebFetch`）；不再以“可完成 solo 渗透 / 产 finding”的入口自居，任务型执行引导建任务或 Auto
+  `spawn_task`；`report_finding`/`list_findings`/`ask_operator`/凭据/access 仍是任务型工具（默认不绑，
+  误绑也只会报“需任务上下文”）；`api-recon` 不再默认对 `pentest` 可见。
 - **运行预算与语言规则：** `pentest` 若保留 `run_seconds=0`（无限墙钟），UI/文档需明确它与其它 Agent
   默认 1200 秒的差异；`outputLanguageRule` 对 custom chat、`retester`、`reporter` 是否注入要有统一
   决策与断言（`reporter` 英文硬编码需写明例外原因）。

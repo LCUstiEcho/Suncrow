@@ -10,7 +10,7 @@ import "testing"
 func TestPromptSeedsCarryFindingQualityGates(t *testing.T) {
 	for name, tmpl := range BuiltinPromptSeeds() {
 		switch name {
-		case "worker", "pentest":
+		case "worker": // pentest is chat-only and no longer produces findings (§5.11)
 			for _, marker := range []string{
 				"attacker's goal achieved end to end",
 				"a number with its denominator",

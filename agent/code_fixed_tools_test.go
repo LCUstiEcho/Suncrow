@@ -153,3 +153,36 @@ func TestUpgradeReporterPromptLanguage(t *testing.T) {
 		t.Errorf("user-edited prompt must not be rewritten: changed=%v", changed)
 	}
 }
+
+// pentest is a chat-only assistant (§5.11): its prompt must not ask the model to
+// use task-run tools. The names may appear once in the "what this conversation
+// cannot do" disclaimer, never as an instruction to call them.
+func TestPentestPromptIsChatOnly(t *testing.T) {
+	for _, want := range []string{"not a task run", "spawn_task", "TodoWrite", "insert_assets", "ingest_asset_observations", "web_search"} {
+		if !strings.Contains(pentestDefaultTmpl, want) {
+			t.Errorf("pentest prompt is missing %q", want)
+		}
+	}
+	for _, taskOnly := range []string{"report_finding", "list_findings", "ask_operator", "save_task_credential", "list_task_credentials", "prove_goal", "add_intent", "record_coverage"} {
+		if n := strings.Count(pentestDefaultTmpl, taskOnly); n > 1 {
+			t.Errorf("pentest prompt mentions task-only tool %q %d times — it should only appear in the unavailable disclaimer", taskOnly, n)
+		}
+	}
+	if strings.Contains(pentestDefaultTmpl, "solo pentest agent") {
+		t.Errorf("pentest prompt still describes itself as a task-style solo pentest agent")
+	}
+}
+
+func TestUpgradePentestPrompt(t *testing.T) {
+	legacy := legacyPentestPromptMarker + " ... old task-style instructions"
+	if next, changed := UpgradePentestPrompt(legacy); !changed || next != pentestDefaultTmpl {
+		t.Errorf("legacy pentest prompt was not upgraded (changed=%v)", changed)
+	}
+	if next, changed := UpgradePentestPrompt(pentestDefaultTmpl); changed || next != pentestDefaultTmpl {
+		t.Errorf("current pentest prompt must not change again")
+	}
+	const edited = "operator's own pentest assistant prompt"
+	if next, changed := UpgradePentestPrompt(edited); changed || next != edited {
+		t.Errorf("user-edited pentest prompt must not be rewritten: changed=%v", changed)
+	}
+}
