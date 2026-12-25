@@ -30,6 +30,7 @@
   <a href="https://suncrow.vercel.app">Live demo</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#why-suncrow">Why Suncrow</a> ·
+  <a href="#comparison">Compare</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#product-map">Product map</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -53,6 +54,10 @@ keeps the whole engagement loop in one place: map the attack surface, decide wha
 pinned tools under explicit guardrails, keep raw request/response evidence, review findings, and
 manage access actions through the same scope, approval and audit model.
 
+<p align="center">
+  <strong>3 asset planes</strong> · <strong>13 pinned scan engines</strong> · <strong>29 built-in workflows</strong> · <strong>15 read-only MCP tools</strong> · <strong>71 bundled skills</strong> · <strong>11 themes</strong> · <strong>6 languages</strong>
+</p>
+
 > [!NOTE]
 > Suncrow is under active development. The AI runtime, unified three-plane asset model, risk triage
 > and company decision views, native scan plane, Access plane, proxy/remote-agent stack and console
@@ -67,24 +72,47 @@ manage access actions through the same scope, approval and audit model.
 
 <a id="release-highlights"></a>
 
-## Release highlights — v0.1.2
+## Current highlights
 
-- **Company decision and risk operations.** Company pages now summarize risk composition,
-  coverage, collection gaps and recent change in one decision view, backed by a triage queue
-  that keeps evidence grade separate from human disposition.
-- **Asset snapshots and change review.** Frozen company snapshots, entity-level diffs, relation
-  context and evidence review show exactly what moved between two points in time.
-- **Asset governance at plane scale.** Saved views, scalable facet filters, batch ownership and
-  tagging, CSV/JSON/XLSX export, field provenance and correction, duplicate preview and audited
-  merge work consistently across external, intranet and cloud planes.
-- **Agent goal integrity and account controls.** Goal completion is proof-gated against current
-  task evidence; Entra ID SSO adds diagnostics, role preview and stricter session handling.
-- **Complete localization for the new views.** All six dictionaries were filled in for the
-  company and asset-plane screens, so every supported locale renders without mixed-language
-  labels and validates at 6,226 entries.
+These capabilities are shipped on `main`; v0.1.2 is the latest tagged release. See the
+[changelog](CHANGELOG.md) and [releases](https://github.com/LCUstiEcho/Suncrow/releases) for full
+delivery history, artifacts and checksums.
 
-See the [changelog](CHANGELOG.md) and [releases](https://github.com/LCUstiEcho/Suncrow/releases)
-for the full list, download artifacts and checksums.
+- **Risk intelligence becomes an operating loop.** CISA KEV, NVD and EPSS feed a risk calendar and
+  triage queue where evidence grade stays separate from human disposition. `risk-matcher-v4`
+  preserves NVD version bounds and AND/OR/NOT logic, compares versions structurally instead of by
+  prefix, and backfills legacy NVD rules. External collection gaps now converge from committed
+  facts through a durable coordinator with a 5-second quiet window, 60-second maximum wait, leases
+  and retries. Intranet and cloud automatic convergence remain deferred; their existing manual
+  refresh path is unchanged.
+- **Three asset planes, one governed inventory.** External, intranet and cloud observations flow
+  through one ingest pipeline and are joined by `asset_refs` and `owner_scope`. Saved views,
+  scalable facets, tags, batch ownership, field provenance and correction, duplicate previews,
+  audited merges, archive lifecycle, entry-priority scoring, company snapshots, structured diffs
+  and collection-gap queues make the inventory operable after discovery.
+- **Evidence-backed autonomy, end to end.** The planner/worker loop and dual graphs are reinforced
+  by proof-gated goals, atomic proof writes, evidence-change recomputation, capability and
+  coverage checks, finding cases, optimistic reports, retest history, scoped traffic analysis and
+  list-summary queries with batch traffic counts. Worker-only `inspect_image` and `solve_captcha`
+  tools use a separately verified vision profile, stay inside the task working directory or
+  TaskFS, and return bounded text instead of injecting raw images into the agent transcript.
+- **A native scan plane, not just ad-hoc commands.** 13 digest-pinned engines and 29 built-in
+  versioned workflows cover discovery, crawling, HTTP probing, ports, services, screenshots,
+  secrets, takeover and vulnerability candidates. Jobs, schedules, local/remote nodes, signed
+  content sources, web fingerprints, page monitors, field-level diffs and reproducible benchmarks
+  share one durable execution model.
+- **Guarded access and reachability.** WebShell and Sliver C2 actions pass through scope checks,
+  risk levels, approvals, an append-only action ledger, artifact handling, redaction and audit.
+  Docker isolation, per-task subnet pools, scope-aware egress, mTLS proxy agents, TaskFS,
+  reservations, live scope updates and multi-hop pivot chains extend that model into intranet work.
+- **Agent permissions are explicit.** Per-agent Skill, MCP and tool bindings are visible and
+  enforceable, with bulk select/clear controls, tool-scope metadata, per-agent MCP visibility and
+  fail-closed task-context checks. Severity changes use compare-and-set semantics with a reason and
+  audit trail instead of silent overwrites.
+- **Built for team operations.** Entra ID OIDC with PKCE and local break-glass login, role preview,
+  SSO diagnostics, read-only Viewer access, per-user sessions and audit, async export jobs,
+  backups, active-passive leader lock, 11 light/dark themes and six interface languages sit in the
+  same console as the testing workflow.
 
 ## The name
 
@@ -116,8 +144,8 @@ mark carries the same idea: four birds circling one solar core.
    field provenance, merge previews, archive lifecycle and collection-gap tasks make the inventory
    operable at scale.
 4. **A scan plane operators can actually run.** Jobs, schedules, versioned workflows, local and
-   remote nodes, pinned engines, content packages, page monitors and field-level diffs share one
-   durable execution model.
+   remote nodes, 13 pinned engines, 29 built-in workflows, content packages, page monitors and
+   field-level diffs share one durable execution model.
 5. **Access actions live under the same guardrails.** WebShell and Sliver C2 actions use scope
    checks, risk levels, asynchronous approvals, an append-only action ledger, artifacts, redaction
    and audit history instead of bypassing the platform.
@@ -125,12 +153,35 @@ mark carries the same idea: four birds circling one solar core.
    per-task internal networks from a dedicated IP pool, scope-aware egress, mTLS remote agents,
    TaskFS, reservations and live scope updates are not optional add-ons.
 7. **Extensible without forking.** Anthropic/OpenAI-compatible provider pools, custom agents,
-   skills and tools, MCP client and a 15-tool read-only MCP server, signed declarative collector
-   plugins and durable asset-ingest hooks share the same control plane.
+   71 bundled skills, custom tools, MCP client and a 15-tool read-only MCP server, signed declarative
+   collector plugins and durable asset-ingest hooks share the same control plane.
 8. **Built for daily operations.** Entra ID OIDC SSO with local fallback password login, role
    preview, SSO diagnostics, read-only Viewer role, per-user audit, approval records, background
    export jobs, backups and active-passive leader lock sit next to 11 light/dark themes and six
    interface languages.
+
+<a id="comparison"></a>
+
+## Suncrow compared with its ARTEX baseline
+
+The upstream baseline already ships the planner/worker loop, the shared asset graph plus per-task
+exploration graph, evidence-bound findings, scope and approval controls, sandboxing, an MCP client
+and skills. Suncrow preserves those strengths. This table focuses on what has been added on top.
+
+> [!NOTE]
+> Baseline: ARTEX commit `8f2fd634be17e58995043159813642654e3c22c5` (5 Dec 2026), the exact import
+> recorded in [`NOTICE`](NOTICE). This is a product-evolution comparison against that baseline,
+> not a claim about newer ARTEX commits, unrelated forks or a security benchmark.
+
+| Area | ARTEX baseline (`8f2fd63`) | Suncrow `main` | What this improves |
+| --- | --- | --- | --- |
+| **Evidence and autonomy** | Planner → workers → two graphs, evidence-bound findings, scope, budgets, approvals and sandbox. | Keeps that loop; adds atomic proof-gated goals, recomputation on evidence change, capability/coverage claim checks, finding cases, optimistic reports, scoped traffic analysis and verified Worker vision tools. | Fewer unproven findings or falsely completed goals. |
+| **Assets and companies** | Shared asset graph, per-task exploration graph, company ownership and external asset sync. | Three resource planes, unified `asset_refs` / `owner_scope`, one ingest pipeline, saved views, priority scoring, provenance, audited merge, snapshots, structured diffs, coverage and collection gaps. | Inventory can scale beyond one task graph while remaining attributable. |
+| **Risk operations** | No dedicated KEV/NVD/EPSS calendar, match model or triage queue in this baseline. | Risk calendar and triage queue, explicit risk–asset–finding closure, `risk-matcher-v4` with structured NVD rules, and automatic external-gap convergence. | Prioritize real exposure and prove closure instead of leaving a list unowned. |
+| **Native scanning** | Agent/tool-driven scanning and ingest; no native scan-plane package. | 13 digest-pinned engines, 29 built-in workflows, jobs and schedules, local/remote nodes, signed content, fingerprints, page monitors, field diffs and benchmarks. | Repeatable coverage and scale without hand-written shell pipelines. |
+| **Access and intranet reach** | Sandbox, egress controls, proxy pool and approvals; no WebShell/Sliver access plane or remote link/proxy-agent stack. | WebShell and Sliver actions behind approvals, an append-only ledger and redaction; remote proxy agents with mTLS, TaskFS, reservations and multi-hop pivots. | Post-exploitation and intranet reach reuse the same scope and audit model. |
+| **Governance** | Local auth, users/permissions, approval records and chat bridge; identity-source columns exist, but there is no complete OIDC sign-in flow. | Entra ID OIDC with PKCE and local break-glass login, role preview and diagnostics, Viewer role, per-user session/audit, async export jobs and active-passive leader lock. | Team-ready access control and traceability. |
+| **Interface** | Original ARTEX console, five theme presets and six locales. | Operator-first navigation, 11 light/dark presets, six locales, unified `@` mentions, saved views, responsive tables/dialogs and background jobs. | Lower operational friction; this is UX value, not a claim of extra attack primitives. |
 
 <a id="highlights"></a>
 
@@ -143,10 +194,10 @@ storage, execution paths, integrations and console are developed in this tree.
 | Area | Shipped in current `main` |
 | --- | --- |
 | **Product and UX** | Suncrow identity, logo and favicons; 11 theme presets with light/dark token sets; six locales; unified `@` mentions for assets, findings and companies across chat, task chat, workers and side questions; operator-first navigation (Risk → Findings → Assets → Companies), responsive tables, dialogs, filters, saved views and background export jobs with progress, cancel, retry and download. |
-| **Evidence and AI runtime** | Evidence-linked reports with finding cases, optimistic report versioning and restricted triage mode; server-verified goal acceptance with atomic proof writes and proof recomputation; capability and coverage claims re-derived from task evidence; host-scoped traffic analysis tools; provider catalog, profiles, credential pools, health checks, quota-aware failover and retry policy; custom agents, skills and tools; MCP client and a 15-tool read-only MCP server; inbound chat bridges; human side-question workflow; ATT&CK, CWE and WSTG knowledge bases; Ghidra sidecar. |
-| **Asset intelligence** | External / intranet / cloud resource planes with unified references, ownership and ingest (company/scope checks, idempotent batches, snapshots, conflicts); six external asset types; AD, Entra ID, internal-scan, FOFA, Hunter, App Store, ICP, ScopeSentry, traffic and agent sources; structured DNS/HTTP/TLS/RDAP/ASN enrichment; favicon and company-logo handling; explainable entry-priority scoring with operator feedback; relation evidence review, field provenance, merge previews and audited merges, archive lifecycle, collection-gap queue, company analytics, snapshots, structured diffs, change alerts and scoped CSV/JSON/XLSX exports; signed declarative collector plugins with registries, quarantine and revocation, plus durable HMAC-signed ingest hooks. |
-| **Risk operations and enterprise decisions** | CISA KEV / NVD / EPSS risk calendar upgraded to a triage queue (start review, complete, ignore, close, reopen) with optimistic concurrency and explicit risk–asset–finding links; evidence grade kept separate from manual status; stale-match history; company decision summary for risk, coverage, gaps and change; asset-detail risk context; deduplicated change alerts; finding list, counts, asset tree, exports and MCP queries share one facts model. |
-| **Scan plane** | 13 digest-pinned engines and 25 built-in workflows (the console lists built-in, custom and auto-generated workflows together); on-demand and scheduled jobs; local/remote nodes with heartbeats, drain/maintenance/revocation and upgrades; content library, signed content sources and release quality gates; web fingerprints, page monitors, field-level diffs, candidate dedup and reproducible benchmarks. |
+| **Evidence and AI runtime** | Evidence-linked reports with finding cases, optimistic report versioning and restricted triage mode; server-verified goal acceptance with atomic proof writes and proof recomputation; capability and coverage claims re-derived from task evidence; host-scoped traffic analysis tools; `set_finding_severity` with reason, compare-and-set and audit; Worker-only `inspect_image` / `solve_captcha` through verified vision profiles; provider catalog, profiles, credential pools, health checks, quota-aware failover and retry policy; custom agents, 71 bundled skills, custom tools; MCP client and a 15-tool read-only MCP server; inbound chat bridges; human side-question workflow; ATT&CK, CWE and WSTG knowledge bases; Ghidra sidecar. |
+| **Asset intelligence** | External / intranet / cloud resource planes with unified references, ownership and ingest (company/scope checks, idempotent batches, snapshots, conflicts); six external asset types; AD, Entra ID, internal-scan, FOFA, Hunter, App Store, ICP, ScopeSentry, traffic and agent sources; structured DNS/HTTP/TLS/RDAP/ASN enrichment; favicon and company-logo handling; explainable entry-priority scoring with operator feedback; relation evidence review, field provenance, merge previews and audited merges, archive lifecycle, collection-gap queue with automatic external reconciliation, company analytics, snapshots, structured diffs, change alerts and scoped CSV/JSON/XLSX exports; signed declarative collector plugins with registries, quarantine and revocation, plus durable HMAC-signed ingest hooks. |
+| **Risk operations and enterprise decisions** | CISA KEV / NVD / EPSS risk calendar and triage queue with optimistic concurrency and explicit risk–asset–finding links; evidence grade kept separate from manual status; stale-match history; company decision summary for risk, coverage, gaps and change; asset-detail risk context; deduplicated change alerts; `risk-matcher-v4` preserves NVD version ranges and boolean structure and upgrades old rules; external collection-gap reconciliation uses persisted debounce state, leases, retries and periodic catch-up; finding summaries avoid long evidence columns, aggregate current-page traffic counts and keep list, counts, asset tree, exports and MCP on one facts model. |
+| **Scan plane** | 13 digest-pinned engines and 29 built-in workflows (the console lists built-in, custom and auto-generated workflows together); on-demand and scheduled jobs; local/remote nodes with heartbeats, drain/maintenance/revocation and upgrades; content library, signed content sources and release quality gates; web fingerprints, page monitors, field-level diffs, candidate dedup and reproducible benchmarks. |
 | **Access plane** | WebShell connections and workspace; Sliver server plus adapter as isolated containers; provider, listener, payload, session and task views; asynchronous post-exploitation action ledger, approval bridge, artifacts, secret redaction and audit; AI access tools constrained by task scope and initiator permissions. |
 | **Remote execution and proxy** | Docker runner, per-task worker and egress proxy; dedicated task subnet pool, sandbox management view, container status/resource use and task-level rebuild/cleanup; internal proxy agents with one-click enrollment; mTLS link; execution preflight, TaskFS, egress reservations, live scope updates, reachability probes and multi-hop pivot chains; Go 1.20 tunnel-only agent for Windows Server 2008 R2/2012 R2. |
 | **Governance and operations** | Microsoft Entra ID OIDC SSO with local fallback password login, role preview and SSO diagnostics, viewer role, per-user session and audit views; AES-256-GCM secret columns; target gate and pinned dialing; approval records; task archive/restore; active-passive control-plane leader lock; one-click install, update, reinstall, backup and GeoIP flows. |
@@ -168,7 +219,24 @@ The console is organized around operator work, not backend packages.
 ## Product tour
 
 > [!IMPORTANT]
-> Every screenshot below uses synthetic demo data only — no real targets, accounts, credentials or business information. Some images predate the latest navigation regroup; the product map above reflects current `main`. Full-size light/dark comparisons for every theme are included in the [theme gallery](#themes).
+> Every screenshot below uses synthetic demo data only — no real targets, accounts, credentials or
+> business information. The tour was refreshed against the current `main` navigation in Suncrow
+> Gold. Full-size light/dark comparisons for every theme are included in the
+> [theme gallery](#themes).
+
+**Core loop — plan, explore, verify and report**
+
+<p align="center">
+  <img src="screenshots/v2/tasks.png" alt="Task list with status, goal progress and findings" width="49%">
+  <img src="screenshots/v2/task-graph.png" alt="Per-task exploration graph linking goals, intents, facts and findings" width="49%">
+</p>
+
+![Finding detail with severity, triage status, finding case, retest and linked evidence](screenshots/v2/finding-detail.png)
+
+*Goals, intents, facts and findings remain inspectable in the exploration graph, while the finding
+page binds status, retest history and raw evidence into one review surface.*
+
+**Asset intelligence and company scope**
 
 <p align="center">
   <img src="screenshots/v2/assets-overview.png" alt="Asset overview" width="49%">
@@ -177,8 +245,13 @@ The console is organized around operator work, not backend packages.
 
 ![Asset family detail](screenshots/v2/asset-family-detail.png)
 
+<p align="center">
+  <img src="screenshots/v2/companies.png" alt="Companies and authorization scopes" width="49%">
+  <img src="screenshots/v2/findings.png" alt="Cross-task findings with severity and triage state" width="49%">
+</p>
+
 <details>
-<summary><strong>Scan plane screenshots</strong></summary>
+<summary><strong>Scan plane: jobs, nodes, workflows, monitoring and fingerprints</strong></summary>
 <br>
 
 <p align="center">
@@ -199,14 +272,12 @@ The console is organized around operator work, not backend packages.
 </details>
 
 <details>
-<summary><strong>Findings, operations and asset sources</strong></summary>
+<summary><strong>Agent control, MCP, asset sources and message delivery</strong></summary>
 <br>
 
-![Findings](screenshots/v2/findings.png)
-
 <p align="center">
-  <img src="screenshots/v2/tasks.png" alt="Tasks" width="49%">
-  <img src="screenshots/v2/companies.png" alt="Companies" width="49%">
+  <img src="screenshots/v2/agents.png" alt="Agent list with per-agent skills, MCP servers and tool counts" width="49%">
+  <img src="screenshots/v2/mcp.png" alt="Read-only Suncrow MCP server and per-agent tool visibility" width="49%">
 </p>
 
 <p align="center">
