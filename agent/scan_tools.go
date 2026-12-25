@@ -338,3 +338,49 @@ func (t *ToolSet) listScanResultsTool() actool.CoreTool {
 			})
 		})
 }
+
+// listScanProfilesTool lets an agent see which scan profiles exist so
+// create_scan_job can pick a fitting profile_id instead of always falling back
+// to the default web-baseline. Profiles are shared panel configuration: the
+// tool is read-only, needs no task context, and only returns the latest enabled
+// version of each profile name.
+func (t *ToolSet) listScanProfilesTool() actool.CoreTool {
+	return readTool("list_scan_profiles",
+		"List the enabled scan profiles that create_scan_job accepts as profile_id: id, name, version, description and the engines (stage chain) it runs. Read-only: this tool cannot create, edit, enable or schedule profiles. Pick the profile whose description/engines fit the intent, pass its id as profile_id to create_scan_job; omit profile_id there to use the default web-baseline. Any scan only produces observations and unverified candidates — verify before report_finding.",
+		obj(map[string]any{}),
+		func(_ context.Context, _ json.RawMessage) (actool.Result, error) {
+			store, err := t.scanStore()
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			profiles, err := store.ListScanProfiles()
+			if err != nil {
+				return actool.Errorf("failed to list scan profiles: " + err.Error()), nil
+			}
+			seen := map[string]bool{}
+			out := make([]map[string]any, 0, len(profiles))
+			for _, p := range profiles {
+				if !p.Enabled || seen[p.Name] {
+					continue
+				}
+				seen[p.Name] = true
+				engines := []string{}
+				if def, err := scan.ParseProfileDefinition(p.Definition); err == nil {
+					for _, st := range def.Stages {
+						if st.Engine != "" {
+							engines = append(engines, st.Engine)
+						}
+					}
+				}
+				out = append(out, map[string]any{
+					"id": p.ID, "name": p.Name, "version": p.Version,
+					"description": p.Description, "engines": engines,
+					"default": p.Name == "web-baseline",
+				})
+			}
+			return jsonResult(map[string]any{
+				"count": len(out), "profiles": out,
+				"note": "pass id as profile_id to create_scan_job; scan output is observations plus unverified candidates, never findings",
+			})
+		})
+}

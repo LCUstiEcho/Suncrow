@@ -1164,7 +1164,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.getAssetPlaneOverview(), t.searchAssetPlane(), t.getAssetPlaneItem(),
 		// one-shot native scans from the human-facing chat; schedules remain
 		// operator-only tools in the web console/API.
-		t.createScanJobTool(), t.getScanStatusTool(), t.listScanResultsTool(),
+		t.createScanJobTool(), t.getScanStatusTool(), t.listScanResultsTool(), t.listScanProfilesTool(),
 		t.addFinding(), t.recordFact(),
 		t.addTaskScope(),
 		// list_untested_assets: query untested assets in this task's scope on demand

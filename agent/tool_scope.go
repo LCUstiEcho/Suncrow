@@ -187,6 +187,8 @@ var chatCapableTools = map[string]bool{
 	"set_constraints": true,
 	// Reference knowledge base.
 	"knowledge_lookup": true,
+	// Scan profiles are shared read-only panel configuration (no task context).
+	"list_scan_profiles": true,
 	// Traffic lookup is global (no TaskID gate); the capture switch gates injection.
 	"traffic_search":   true,
 	"traffic_get":      true,

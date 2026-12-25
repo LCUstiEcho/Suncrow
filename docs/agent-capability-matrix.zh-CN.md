@@ -293,14 +293,14 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   `ingest_asset_observations`、`get_asset_plane_overview`、`search_asset_plane`、`get_asset_plane_item`、
   `add_task_scope`、`list_untested_assets`、`list_priority_entries`、
   `get_priority_explanation`、`record_priority_decision`、`create_scan_job`、`get_scan_status`、
-  `list_scan_results`、FC5（`add_company_scope` 已移出默认集，见 §5.27）。`goal_met` 在基础工具集中但默认不绑定给任何 Agent；资产覆盖关闭时移除
+  `list_scan_results`、`list_scan_profiles`、FC5（`add_company_scope` 已移出默认集，见 §5.27）。`goal_met` 在基础工具集中但默认不绑定给任何 Agent；资产覆盖关闭时移除
   `list_untested_assets`，`add_task_scope` 保留。见 `agent/tools.go:3179`、`agent/toolcatalog.go:71`。
 - **`mainagent`**：无 S、`WebFetch` 或 interactive shell。默认是 `graph_overview`、`list_findings`、
   `list_facts`、`node_detail`、`expand_digest`、`get_worker_output`、`get_worker_trace`、
   `search_all_worker_traces`、`add_hint`、`add_intent`、`steer_work`、`set_goals`、`set_constraints`、
   `insert_assets`、`list_assets`、`get_asset_context`、`ingest_asset_observations`、
   `get_asset_plane_overview`、`search_asset_plane`、`get_asset_plane_item`、`create_scan_job`、
-  `get_scan_status`、`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、
+  `get_scan_status`、`list_scan_results`、`list_scan_profiles`、`report_finding`、`record_fact`、`add_task_scope`、
   `list_untested_assets`、FC5、`get_finding_traffic`；capture 开启时另有 TA7。`add_company_scope` 已移出默认集
   （见 §5.27）。
   见 `agent/tools_insert.go:1046`。
@@ -413,8 +413,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | Agent | 默认 Skill | 默认 MCP | 建议默认工具（目标态） | 明确移出默认 / 显式 opt-in |
 |---|---|---|---|---|
 | `goals` | 无 | 无 | `set_goals`、`set_constraints`、`add_task_scope`（本任务，**已接入统一装配+allowlist**） | 其它全部（Skill/MCP/host 增强对 goals 跳过，多余绑定被 allowlist 丢弃） |
-| `planner` | 无（可按领域推荐只读评审类，默认关） | 无 | 图/finding/fact/资产/公司只读、`expand_digest`、`knowledge_lookup`、`upsert_hypothesis`、`record_capability`、`add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、`steer_work`、`report_finding`、`add_task_scope`、`list_untested_assets`、优先级工具、`create_scan_job`/`get_scan_status`/`list_scan_results`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP |
-| `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
+| `planner` | 无（可按领域推荐只读评审类，默认关） | 无 | 图/finding/fact/资产/公司只读、`expand_digest`、`knowledge_lookup`、`upsert_hypothesis`、`record_capability`、`add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、`steer_work`、`report_finding`、`add_task_scope`、`list_untested_assets`、优先级工具、`create_scan_job`/`get_scan_status`/`list_scan_results`/`list_scan_profiles`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP |
+| `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`/`list_scan_profiles`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
 | `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`inspect_image`、`solve_captcha`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
 | `auto` | 无（代码硬排除） | 无（代码硬排除） | `list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`resume_task`（§3.5 补）、`get_task_graph`、`list_task_findings`、`add_task_hint`、`get/list/search_task_worker_trace(s)`、`get_task_node_detail`、资产 `list/insert/ingest/get_asset_context`、`list_companies`、`add_company_scope`、`set_goals`/`set_constraints`（显式 task_id）、`mcp_status`（脱敏）、`create/update_skill`、`create/update_custom_tool`、`create/update_mcp`（全部保留持久化审批） | `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`（无 task 上下文或语义不符）、`access_list`/`access_get`/`access_c2_list`（当前无 task 必失败）、`delete_assets_by_host`（已移出默认；管理员显式绑定后仍需 dry-run + 一次性 token + 强制 operator 审批 + 审计，§5.17 已修复） |
 | `pentest` | 无默认（**方案 B 已落地**；只读评审类可按需） | 无 | **方案 B（已落地 §5.11）**：chat-only 渗透助手——资产库读写 + 文件工具 + 可选 web_search/Skill/MCP；任务型执行引导操作员建任务（或让 Auto `spawn_task`）。方案 A（operator 批准 scope 的 task/sandbox 会话）留作中期可选升级 | `report_finding`、`list_findings`、凭据、`ask_operator`、A13、`api-recon`、默认 MCP 均已移出；`Bash`/`WebFetch` 仅在被注入时可用（required 的对话不注入） |
@@ -476,7 +476,7 @@ Disabled 徽标。
 | Skill 附属文件的沙箱可读 | 每轮运行把选中 Skill 的 `SKILL.md`/`scripts`/`references`/`wordlists` 快照到运行目录 `.skills/<name>/`，支持本地与远端 TaskFS（§5.19 已修复） | 通过 Skill meta-tool + 相对 `Base directory` 使用 | 文件只读、拒绝符号链接/超限附件；`Base directory` 对 Bash 与文件工具统一 |
 | 远程 MCP 的任务 egress 边界 | 已新增 `trusted_external` 显式分类并接入 Agent 装配；required 下未标记的远程 HTTP/SSE server fail-closed 不连接（§5.15 已修复） | `mcp_status`/UI 均展示信任级别 | 受信任外部服务仍不受 task egress 管控，这是 operator 显式接受的边界；不声称远程 server 由 task proxy 约束 |
 | Agent 配置 / prompt / trigger / 启停 | `/api/agents/*` 全套管理 API 在 `SystemAdmin` 权限下；`PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页可即时切换（§5.16 已修复） | 无 Agent 工具 | 默认**保持 operator-only**；会话、trigger、task role、goals、retester 均执行统一停用语义 |
-| 一次性扫描 vs 定时调度 | UI/API 有 scan schedule 的创建/暂停/恢复（`web/src/lib/api.ts:3840`–`:3846` 等） | 只有一次性 `create_scan_job`/`get_scan_status`/`list_scan_results`；描述明确“不能创建或修改 recurring schedule” | **刻意不开放**：定时调度由 operator 持有（`agent/scan_tools.go:135` 描述），不建议补 Agent 工具 |
+| 一次性扫描 vs 定时调度 | UI/API 有 scan schedule 的创建/暂停/恢复（`web/src/lib/api.ts:3840`–`:3846` 等） | 只有一次性 `create_scan_job`/`get_scan_status`/`list_scan_results` 与只读 `list_scan_profiles`；描述明确“不能创建或修改 recurring schedule” | **刻意不开放**：定时调度由 operator 持有（`agent/scan_tools.go:135` 描述），不建议补 Agent 工具 |
 | 任务归档/批量归档/恢复 | UI/API `POST /api/tasks/{id}/archive`、`/tasks/archive/batch`（`server/server.go:1058`–`:1059`；`web/src/lib/api.ts:844`–`:846`） | 无 | **刻意不开放**：破坏性、长耗时资源操作，保持 operator-only |
 | 拦截规则 / target pins / 审批 | `/api/tasks/{id}/intercept-rules`、target-pins/revoke 在 `ApproveTask` 权限下（`server/server.go:1044`–`:1050`） | 无（guardrail 规则明确不由 Agent 编辑，`intercept/persistence.go` 注释） | **刻意不开放**：审批与护栏边界，补工具会破坏护栏（见 `docs/ai-guardrails.zh-CN.md`） |
 | Finding / issue 导出与报告生成任务 | `export-jobs` 路由完整（`server/server.go:1408`–`:1417`），含新增的 `POST /api/export-jobs/finding-issues`（`:1410`、`server/finding_issue_export_jobs.go`） | 无 | **刻意不开放**：导出由操作员触发（数据外带面）；不补 |

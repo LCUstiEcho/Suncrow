@@ -215,3 +215,41 @@ func TestDecorateToolInjectsDefaults(t *testing.T) {
 		t.Errorf("limit = %v, want 9 (no override)", seen["limit"])
 	}
 }
+
+// list_scan_profiles is the discovery half of the one-shot scan tools: only the
+// agents that can create a scan job get it by default, and it is a read-only
+// panel-configuration read (no task context needed).
+func TestListScanProfilesToolBindings(t *testing.T) {
+	ts := NewToolSet(nil, "")
+	if !toolNameSet(ts.PlannerTools())["list_scan_profiles"] ||
+		!toolNameSet(ts.MainAgentTools())["list_scan_profiles"] {
+		t.Fatal("planner and mainagent must default-bind list_scan_profiles")
+	}
+	for _, tc := range []struct {
+		role  string
+		tools []actool.CoreTool
+	}{
+		{"worker", ts.WorkerTools()},
+	} {
+		if toolNameSet(tc.tools)["list_scan_profiles"] {
+			t.Errorf("%s must not default-bind list_scan_profiles", tc.role)
+		}
+	}
+	var agents []string
+	for _, s := range BuiltinToolSeeds() {
+		if s.Key == "list_scan_profiles" {
+			agents = s.Agents
+			break
+		}
+	}
+	bound := map[string]bool{}
+	for _, a := range agents {
+		bound[a] = true
+	}
+	if len(agents) != 2 || !bound["mainagent"] || !bound["planner"] {
+		t.Fatalf("list_scan_profiles seed agents = %v, want [mainagent planner]", agents)
+	}
+	if sc, ok := BuiltinToolScope("list_scan_profiles"); !ok || sc.Scope != ToolScopeChatCapable {
+		t.Fatalf("list_scan_profiles scope = %+v (classified=%v), want chat-capable", sc, ok)
+	}
+}

@@ -135,3 +135,114 @@ WHERE exploration_id=$1 AND kind='fact' AND payload->>'scan_job_id'=$2`,
 		t.Fatalf("scan summary facts = %d, want 1", facts)
 	}
 }
+
+func TestListScanProfilesToolPG(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	store := d.Scans()
+	if err := store.EnsureBuiltinProfiles(); err != nil {
+		t.Fatal(err)
+	}
+	tsx := NewToolSet(d.Exploration(0), "planner")
+	tsx.SetAssetStore(d.Assets(), d.Companies())
+	tool := tsx.listScanProfilesTool()
+	call := func() []map[string]any {
+		t.Helper()
+		res, err := tool.Call(context.Background(), json.RawMessage(`{}`), nil)
+		if err != nil || res.IsError {
+			t.Fatalf("list_scan_profiles: %v %s", err, res.Flatten())
+		}
+		var out struct {
+			Count    int              `json:"count"`
+			Profiles []map[string]any `json:"profiles"`
+		}
+		if err := json.Unmarshal([]byte(res.Flatten()), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Count != len(out.Profiles) {
+			t.Fatalf("count=%d, len=%d", out.Count, len(out.Profiles))
+		}
+		return out.Profiles
+	}
+	profiles := call()
+	byName := map[string]map[string]any{}
+	for _, p := range profiles {
+		name, _ := p["name"].(string)
+		if name == "" {
+			t.Fatalf("profile without a name: %+v", p)
+		}
+		if _, dup := byName[name]; dup {
+			t.Fatalf("profile name %q listed more than once", name)
+		}
+		byName[name] = p
+		if id, _ := p["id"].(float64); id <= 0 {
+			t.Errorf("profile %q id = %v", name, p["id"])
+		}
+		if desc, _ := p["description"].(string); desc == "" {
+			t.Errorf("profile %q has no description", name)
+		}
+		if engines, _ := p["engines"].([]any); len(engines) == 0 {
+			t.Errorf("profile %q lists no engines", name)
+		}
+	}
+	for _, want := range []string{"web-baseline", "web-full", "web-api", "port-nse"} {
+		if _, ok := byName[want]; !ok {
+			t.Fatalf("built-in profile %q not listed", want)
+		}
+	}
+	if base := byName["web-baseline"]; base["default"] != true {
+		t.Errorf("web-baseline default = %v, want true", base["default"])
+	}
+
+	// Profiles are versioned rows: only the latest ENABLED version per name is
+	// listed, and a profile with every version disabled is hidden entirely.
+	all, err := store.ListScanProfiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def json.RawMessage
+	for _, p := range all {
+		if p.Name == "web-baseline" {
+			def = p.Definition
+			break
+		}
+	}
+	if len(def) == 0 {
+		t.Fatal("web-baseline definition not found")
+	}
+	suffix := time.Now().UnixNano()
+	versioned := fmt.Sprintf("agent-list-versioned-%d", suffix)
+	disabledName := fmt.Sprintf("agent-list-disabled-%d", suffix)
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM scan_profiles WHERE name IN ($1, $2)`, versioned, disabledName)
+	})
+	for i, enabled := range []bool{true, true, false} {
+		if _, err := store.CreateScanProfile(db.CreateScanProfileReq{
+			Name: versioned, Description: fmt.Sprintf("v%d", i+1), Definition: def, Enabled: enabled,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.CreateScanProfile(db.CreateScanProfileReq{
+		Name: disabledName, Description: "disabled only", Definition: def, Enabled: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hits, gotVersion := 0, 0.0
+	disabledListed := false
+	for _, p := range call() {
+		if p["name"] == versioned {
+			hits++
+			gotVersion, _ = p["version"].(float64)
+		}
+		if p["name"] == disabledName {
+			disabledListed = true
+		}
+	}
+	if hits != 1 || gotVersion != 2 {
+		t.Fatalf("versioned profile hits=%d version=%v, want 1 hit at version 2", hits, gotVersion)
+	}
+	if disabledListed {
+		t.Fatal("fully disabled profile must not be listed")
+	}
+}
