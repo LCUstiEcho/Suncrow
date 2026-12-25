@@ -1076,8 +1076,8 @@ func (s *Server) reseedMainAgentPrompt() {
 // reseedAutoPrompt refreshes the Auto agent prompt to the hardened orchestration
 // default on existing DBs (once per flag; old versions remain in prompt history).
 func (s *Server) reseedAutoPrompt() {
-	// v2: delete_assets_by_host is no longer an Auto default tool (§5.17).
-	const flag = "auto_prompt_orchestrator_v2"
+	// v3: creating a Skill/MCP does not authorize it for any agent (§5.18).
+	const flag = "auto_prompt_orchestrator_v3"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}

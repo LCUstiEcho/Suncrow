@@ -188,7 +188,8 @@ func (s *Server) toolCreateSkill() actool.CoreTool {
 				_ = os.RemoveAll(path)
 				return actool.Errorf(safeFSErr(err)), nil
 			}
-			return actool.Text("skill created: " + a.Name), nil
+			return actool.Text("skill created, not assigned: " + a.Name +
+				". No agent can invoke it until an operator enables this skill for a specific agent in the Agents editor."), nil
 		})
 }
 
@@ -659,7 +660,7 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text(fmt.Sprintf("mcp created: id=%d name=%s", id, m.Name)), nil
+			return actool.Text(fmt.Sprintf("mcp created, not assigned: id=%d name=%s. No agent can see or invoke its tools until an operator enables this MCP server for a specific agent in the Agents editor.", id, m.Name)), nil
 		})
 }
 

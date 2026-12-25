@@ -47,6 +47,9 @@
 > `references/`、`wordlists/` 快照到该轮工作目录的 `.skills/<name>/`（远端任务经 TaskFS 写入），文件只读，
 > 拒绝符号链接与超限附件；Skill 的 `Base directory` 改为与 Bash/文件工具共用的相对路径 `.skills/<name>`，
 > 转换失败时 fail-closed 不暴露不可用 Skill。worker/planner prompt 的 `/app/skills/...` 硬编码已移除。
+> 同轮继续落地 §5.18 / §7-14：`create_skill` 与 `create_mcp` 的成功回执统一明确写出 “created, not assigned”，
+> Auto prompt（一次性迁移 `auto_prompt_orchestrator_v3`）要求如实报告“创建成功但尚未授权”，并提示 operator
+> 到 Agents 编辑页显式启用；不引入隐式绑定。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -304,7 +307,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   与全部 `access_*` 不再默认绑定（§5.2、§5.7 已修复），旧库由 `seedAutoTaskToolUnbind` 一次性摘除。
   `delete_assets_by_host` 已移出 Auto 默认（§5.17 已修复，旧库由 `seedDestructorToolUnbind` 一次性摘除），
   仅管理员显式绑定时可用，且每次执行都走 dry-run + 一次性 token + 强制 operator 审批 + 审计；
-  `create_skill` / `create_mcp` 只创建资源，没有把新资源授权给 Agent 的工具（§5.18）。
+  `create_skill` / `create_mcp` 只创建资源，回执与 Auto prompt 均明确标注 “created, not assigned”（§5.18 已修复），
+  仍需 operator 在 Agents 编辑页显式授权；不存在隐式绑定。
 - **`pentest`**：**【已修复 §5.11】已定为 chat-only 的“渗透测试助手”（方案 B）**。DB 默认绑定只剩 chat
   可用的资产库工具
   `list_assets`、`get_asset_context`、`insert_assets`、`ingest_asset_observations`、`list_companies`
@@ -922,7 +926,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       allow 规则仍弹审批、批准放行/拒绝拦截、dry-run 不触发审批）、`server/delete_assets_by_host_test.go`
       （伪造 token、dry-run、跨 host token、confirm 删除与审计、token 复用、范围变化拒绝）、
       `server/destructor_unbind_test.go`（默认不绑定、旧库一次性摘除、手动重绑保留）。
-18. **Auto 能创建 Skill/MCP，却不能完成 Agent 授权，平台“管理”能力是半闭合的。**
+18. **【已修复】Auto 能创建 Skill/MCP，却不能完成 Agent 授权，平台“管理”能力是半闭合的。**
     `platformTools()` 只有 `create_skill` / `update_skill_file` 与 `create_mcp` / `update_mcp`
     （`server/platform_tools.go:19`），没有 Skill/MCP 的 visibility/bind 工具；`create_skill` 只写目录，
     `create_mcp` 保存 server 后甚至明确提示“its tools must be authorized per agent visibility after
@@ -932,6 +936,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     边界，创建结果必须明确返回“created, not assigned”，文档和 Agent prompt 也不应暗示创建即安装完成；
     若希望 Auto 完成闭环，应提供受持久化审批保护的显式绑定工具，并校验 Agent/工具存在且遵循 §5.4 的
     最小授权。两种方案都要补“未授权不发生隐式绑定”的测试。
+    已采用“明确人工授权边界”方案：`create_skill`/`create_mcp` 成功回执改为
+    `created, not assigned: ...`，写明在 operator 于 Agents 编辑页启用前没有任何 Agent 能调用/看到它；
+    Auto prompt 同步要求不得把创建成功说成已安装或可用，旧库由
+    `reseedAutoPrompt` 的 `auto_prompt_orchestrator_v3` 一次性更新。授权仍只走现有管理 API/UI，创建路径不写
+    `agent_visibility`，因此不存在隐式绑定。`server/platform_tools_test.go` 与
+    `server/platform_partial_update_test.go` 断言两类回执均包含 “created, not assigned”。
 19. **【已修复】Skill 的附属文件（脚本、references、wordlist）没有进入沙箱执行面。**
     `Skill` meta-tool 只把 SKILL.md 正文注入上下文，并把面板进程上的技能目录作为 `Base directory` 告诉
     模型（Norma `skill/skill.go` 的 `Tool()` 与 `llm/SkillInvocationMessage`）；正文里的
@@ -1470,8 +1480,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `scripts/`、`references/`、`wordlists/` 快照到本轮工作目录 `.skills/<name>/`（本地落盘、远端经 TaskFS），
     文件只读并拒绝符号链接/超限附件；`Base directory` 与 `${SKILL_DIR}` 改为 Bash/文件工具共用的相对路径，
     prompt 的 `/app/skills/...` 硬编码已移除；`server/skill_stage_test.go` 覆盖本地、retester、远端与逃逸拒绝（§5.19）。
-14. **P2：闭合 Skill/MCP 的创建与授权链路。** 要么明确“创建后仍需人工授权”并在工具结果/prompt 中提示，
-    要么提供受持久化审批保护的显式绑定工具；不能让 Auto 创建成功后误以为 Agent 已可用（§5.18）。
+14. **【已落地】P2：闭合 Skill/MCP 的创建与授权链路。** 采用明确人工授权边界：`create_skill` /
+    `create_mcp` 回执统一写 “created, not assigned”，Auto prompt 要求如实报告并提示 operator 在 Agents
+    编辑页显式启用；创建路径不写 `agent_visibility`，无隐式绑定；旧库 prompt 由
+    `auto_prompt_orchestrator_v3` 一次性迁移（§5.18）。
 15. **【已落地·最小改动】P2：把工作流专用 Agent 从聊天选择器移除。** 聊天页选择器排除 `reporter`/
     `retester`，`POST /api/conversations` 用 `chatSelectableAgent` 拒绝非对话角色（含 `goals`/`planner`/
     `mainagent`/`worker`）并提示正确入口；Agents 管理页继续保留编辑能力（§5.10）。仍待做：`chat_selectable`
@@ -1663,6 +1675,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 - **Skill/MCP 授权闭环：** 若人工授权是产品边界，创建工具必须明确返回“created, not assigned”，在人工
   绑定前对任何 Agent 都不可见；若提供 Agent 绑定工具，它必须经过持久化审批、校验 Agent 与资源存在，并
   遵守 MCP 工具级最小权限。两条路径都不能隐式绑定给调用方。
+  （§5.18 已落地：选择人工授权边界，两类创建回执与 Auto prompt 均明确 “created, not assigned”，无隐式绑定。）
 - **Skill 附属文件：** `SUNCROW_SANDBOX=required` 下，worker/retester 加载带脚本或 references 的 Skill 后，
   能看到并在运行目录内只读访问该 Skill 的附属文件，`scripts/...` 示例命令可实际执行；不能访问其它 Skill
   以外的面板文件。`Skill` 消息中的 Base directory 必须是沙箱内路径；`/app/skills/...` 之类的面板路径不能

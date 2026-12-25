@@ -23,6 +23,9 @@ func TestSkillTools(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("create_skill: err=%v result=%+v", err, res)
 	}
+	if got := res.Flatten(); !strings.Contains(got, "created, not assigned") {
+		t.Fatalf("create_skill must disclose that the skill is not assigned: %q", got)
+	}
 	md, err := os.ReadFile(filepath.Join(dir, "my-skill", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("SKILL.md not written: %v", err)

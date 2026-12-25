@@ -166,4 +166,11 @@ func TestUpdateMCPKeepsOmittedFields(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("create without transport must fail: %s %v", res.Flatten(), err)
 	}
+	res, err = create.Call(context.Background(), json.RawMessage(`{"name":"unassigned","transport":"http","url":"https://mcp.example.test"}`), nil)
+	if err != nil || res.IsError {
+		t.Fatalf("create_mcp: %s %v", res.Flatten(), err)
+	}
+	if got := res.Flatten(); !strings.Contains(got, "created, not assigned") {
+		t.Fatalf("create_mcp must disclose that the server is not assigned: %q", got)
+	}
 }
