@@ -725,6 +725,12 @@ export default function SystemSettingsPage() {
                       <br />
                       {rich(
                         t(
+                          "web_search is a harness-level tool: it calls the search backend directly from the panel, is <b>not</b> governed by the task sandbox or task egress scope, and SUNCROW_SANDBOX=required does <b>not</b> disable it. Turn the master switch off here to remove all outbound web search.",
+                        ),
+                      )}
+                      <br />
+                      {rich(
+                        t(
                           "Sources: <b>DuckDuckGo (ddgs)</b> (no key needed), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key) or <b>DeepSeek</b> (reuses the current LLM config). When the master switch is off, the per-agent web search switches are unavailable.",
                         ),
                       )}

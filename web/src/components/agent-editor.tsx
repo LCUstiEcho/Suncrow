@@ -566,6 +566,12 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                             "Once enabled for this Agent (click Save above to apply), web_search can search the internet",
                           )
                         : t("Enable web search in System settings and configure a backend before enabling it here")}
+                      {detail?.sandbox_required
+                        ? " " +
+                          t(
+                            "web_search is a harness-level tool outside the task sandbox: it is not limited by the task egress scope, and SUNCROW_SANDBOX=required does not disable it.",
+                          )
+                        : ""}
                     </span>
                   </div>
                 </div>

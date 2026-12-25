@@ -509,6 +509,9 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
   也不由 Agent 工具绑定控制。它**不受 `SUNCROW_SANDBOX`/`SandboxEgressPolicy` 管控**：代码里没有
   `SandboxRequired()` 分支，`WebSearchProxy` 是独立配置（`agent/chat.go:226`、`:291`），required 下只要
   全局与 Agent 开关都打开仍可用（默认关闭）。见 `server/server.go:699`–`:709`、`server/manager.go:783`。
+  **策略（§7-16 已落地）：** 保持“默认关闭、全局与逐 Agent 显式开启后才可用”，`required` 下不禁用；`System settings`
+  的 Web search 卡片与 Agent 编辑页的 Web search 开关在 `sandbox_required` 时如实写明它是 harness 级工具、
+  不受任务沙箱/egress 范围管控、`SUNCROW_SANDBOX=required` 不会禁用它；要彻底去掉出网搜索只能关掉这里的开关。
 - File 工具限制在运行目录（普通 chat 为 `sessions/<sessionID>/`，retester 为 sandbox 的
   `tasks/retest-<convID>/`）。`Bash` 在 `SUNCROW_SANDBOX=required` 下只走 `suncrow-runner`，且必须
   携带 `SandboxRunInfo`；普通 chat 没有上下文时会直接失败而不是回退本地（`agent/sandbox.go:194`）。
@@ -1529,9 +1532,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `retester`，`POST /api/conversations` 用 `chatSelectableAgent` 拒绝非对话角色（含 `goals`/`planner`/
     `mainagent`/`worker`）并提示正确入口；Agents 管理页继续保留编辑能力（§5.10）。已落地：`chat_selectable`
     字段（迁移 0175）与 Agents 编辑页“手动对话”开关，自建 Agent 可显式设为仅工作流；聊天页按该字段过滤。
-16. **P2：明确 `web_search` 在 required 下的策略。** 它是 harness 级工具、不受 sandbox egress 管控；
-    需由产品决定 required 下是否允许开启，并在设置页/工具页如实标注，不能让运维误以为“required=无任何
-    出网”（§4.1、§4.4）。
+16. **【已落地】P2：明确 `web_search` 在 required 下的策略。** 策略定为“默认关闭、全局与逐 Agent 显式开启后
+    可用，`required` 下不禁用”；System settings 的 Web search 卡片与 Agent 编辑页（`sandbox_required` 时）如实
+    标注它是 harness 级工具、不受任务沙箱/egress 范围管控，避免运维误以为“required=无任何出网”（§4.1、§4.4）。
 17. **【已落地】P2：MCP 工具级白名单与目录一致性。** `mcp_tool_name` 已接入运行时过滤、管理 API 与
     Agent 编辑页；空值行保持 server 级授权，非空只注入所选工具，批量切换不扩权；`scopesentry` Skill
     补齐 `mcps: ScopeSentry`，相关陈旧说明已同步（§5.4）。
@@ -1700,8 +1703,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   到对应工作流）；`POST /api/conversations` 拒绝为二者创建普通会话时返回可读原因；`reporter` 的
   `report_finding` 触发器与 `retester` 的 finding 复测入口仍能正常创建并运行会话；Agents 管理页仍可
   编辑它们。
-- **web_search 边界：** 文档/工具页明确 `web_search` 是 harness 级开关、不受 sandbox egress 管控；
-  required 下开关打开时的行为符合产品策略（允许或明确禁用），并有对应断言或说明。
+- **web_search 边界（§7-16 已落地）：** 文档/设置页/Agent 编辑页明确 `web_search` 是 harness 级开关、不受
+  sandbox egress 管控；`required` 下的策略是允许（显式开启才可用），页面文案与代码行为一致。
 - **默认绑定叠加：** 为 `orchestrationTools()` 新增工具时，能用一条测试断言其最终 `agents` 绑定与产品意图
   一致，不会因 `seedOrchestrationTools`/`seedAutoDefaultBindings` 的叠加被意外绑给 `auto`。
 - **goals 治理（§5.3 已落地）：** goals 走 DB 工具治理——禁用、描述/schema 覆盖和绑定结果在 goals 运行中
