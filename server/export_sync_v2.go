@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,7 +10,7 @@ import (
 
 func writeExportResult(w http.ResponseWriter, data []byte, filename, contentType string, meta exportBuildMeta) {
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	setExportContentDisposition(w, filename)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	if meta.FieldSchema != "" {
 		w.Header().Set("X-Suncrow-Field-Schema", meta.FieldSchema)

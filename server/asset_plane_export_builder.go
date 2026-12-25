@@ -30,7 +30,12 @@ func planeExportScopeName(scope db.AssetOwnerScope) string {
 }
 
 func planeExportFilename(plane string, scope db.AssetOwnerScope, kind, ext string, now time.Time) string {
-	name := "suncrow-" + plane + "-assets-" + planeExportScopeName(scope)
+	name := "suncrow-" + plane + "-assets-"
+	if companyName := exportFilenameSegment(scope.CompanyName); companyName != "" {
+		name += companyName
+	} else {
+		name += planeExportScopeName(scope)
+	}
 	if kind != "" {
 		name += "-" + kind
 	}
@@ -239,34 +244,64 @@ func (s *Server) buildAssetPlaneExport(
 	case "xlsx":
 		f := excelize.NewFile()
 		defer f.Close()
-		headerStyle, _ := f.NewStyle(&excelize.Style{
-			Font: &excelize.Font{Bold: true, Color: "FFFFFF", Size: 10},
-			Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"1F2937"}},
-		})
-		_ = f.SetSheetName("Sheet1", "Summary")
-		summary, _ := f.NewStreamWriter("Summary")
-		_ = summary.SetRow("A1", []any{"Suncrow asset export"})
-		_ = summary.SetRow("A2", []any{"Field schema", assetExportFieldSchema})
-		summaryRow := 4
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{"Asset type", "Sheet", "Assets"})
-		summaryRow++
-		columns := planeExportColumns()
-		header := make([]any, len(columns))
-		for i, column := range columns {
-			header[i] = excelize.Cell{Value: column.Name, StyleID: headerStyle}
+		theme, err := newAssetWorkbookTheme(f)
+		if err != nil {
+			return nil, "", "", meta, err
 		}
+		_ = f.SetSheetName("Sheet1", "Summary")
+		if err := finishAssetWorkbookSheet(f, "Summary", "", ""); err != nil {
+			return nil, "", "", meta, err
+		}
+		summary, _ := f.NewStreamWriter("Summary")
+		summaryRows := make([]assetWorkbookCountRow, 0, len(kinds))
+		for _, currentKind := range kinds {
+			summaryRows = append(summaryRows, assetWorkbookCountRow{
+				Plane: filter.Plane, Kind: currentKind, Sheet: currentKind, Count: totals[currentKind],
+			})
+		}
+		metaRows := []assetWorkbookMetaItem{
+			{Label: "Plane", Value: filter.Plane},
+		}
+		if filter.Owner.CompanyName != "" {
+			metaRows = append(metaRows, assetWorkbookMetaItem{Label: "Company", Value: filter.Owner.CompanyName})
+		}
+		metaRows = append(metaRows,
+			assetWorkbookMetaItem{Label: "Owner scope", Value: planeExportScopeName(filter.Owner)},
+			assetWorkbookMetaItem{Label: "Field schema", Value: assetExportFieldSchema},
+			assetWorkbookMetaItem{Label: "Exported at", Value: now.Format(time.RFC3339)},
+			assetWorkbookMetaItem{Label: "Total assets", Value: grandTotal},
+		)
+		if err := writeAssetWorkbookSummary(
+			summary,
+			theme,
+			"Suncrow Asset Export",
+			filter.Plane+" assets · "+now.Format("2006-01-02 15:04 UTC"),
+			metaRows,
+			summaryRows,
+			grandTotal,
+		); err != nil {
+			return nil, "", "", meta, err
+		}
+		if err := summary.Flush(); err != nil {
+			return nil, "", "", meta, err
+		}
+		columns := planeExportColumns()
 		written := 0
 		for _, currentKind := range kinds {
-			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{currentKind, currentKind, totals[currentKind]})
-			summaryRow++
 			if _, err := f.NewSheet(currentKind); err != nil {
+				return nil, "", "", meta, err
+			}
+			if err := finishAssetWorkbookSheet(f, currentKind, filter.Plane, currentKind); err != nil {
 				return nil, "", "", meta, err
 			}
 			sw, err := f.NewStreamWriter(currentKind)
 			if err != nil {
 				return nil, "", "", meta, err
 			}
-			if err := sw.SetRow("A1", header); err != nil {
+			if err := prepareAssetWorkbookDetailSheet(sw, columns); err != nil {
+				return nil, "", "", meta, err
+			}
+			if err := writeAssetWorkbookHeader(sw, columns, theme); err != nil {
 				return nil, "", "", meta, err
 			}
 			current := filter
@@ -276,6 +311,7 @@ func (s *Server) buildAssetPlaneExport(
 				return nil, "", "", meta, err
 			}
 			rowNumber := 2
+			rowIndex := 0
 			for written < assetExportXLSXMaxRows {
 				page, err := exp.NextPage()
 				if err != nil {
@@ -299,11 +335,12 @@ func (s *Server) buildAssetPlaneExport(
 						_ = exp.Close()
 						return nil, "", "", meta, err
 					}
-					if err := sw.SetRow(fmt.Sprintf("A%d", rowNumber), row); err != nil {
+					if err := writeAssetWorkbookDataRow(sw, rowNumber, row, theme, rowIndex); err != nil {
 						_ = exp.Close()
 						return nil, "", "", meta, err
 					}
 					rowNumber++
+					rowIndex++
 					written++
 				}
 				if err := progress(written, grandTotal); err != nil {
@@ -312,7 +349,6 @@ func (s *Server) buildAssetPlaneExport(
 				}
 			}
 			_ = exp.Close()
-			_ = sw.SetPanes(&excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"})
 			if err := sw.Flush(); err != nil {
 				return nil, "", "", meta, err
 			}
@@ -322,9 +358,6 @@ func (s *Server) buildAssetPlaneExport(
 				end = 1
 			}
 			_ = f.AutoFilter(currentKind, fmt.Sprintf("A1:%s%d", lastCol, end), nil)
-		}
-		if err := summary.Flush(); err != nil {
-			return nil, "", "", meta, err
 		}
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {

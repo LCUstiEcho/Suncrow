@@ -382,6 +382,9 @@ func TestAssetPlaneListTagAndExportHTTP(t *testing.T) {
 	if allSheetsRec.Code != http.StatusOK {
 		t.Fatalf("multi-sheet xlsx export status=%d body=%s", allSheetsRec.Code, allSheetsRec.Body.String())
 	}
+	if cd := allSheetsRec.Header().Get("Content-Disposition"); !strings.Contains(cd, marker) || !strings.Contains(cd, ".xlsx") {
+		t.Fatalf("multi-sheet xlsx content-disposition = %q, want company %q", cd, marker)
+	}
 	workbook, err := excelize.OpenReader(bytes.NewReader(allSheetsRec.Body.Bytes()))
 	if err != nil {
 		t.Fatalf("open multi-sheet xlsx: %v", err)
@@ -390,6 +393,10 @@ func TestAssetPlaneListTagAndExportHTTP(t *testing.T) {
 	sheetNames := workbook.GetSheetList()
 	if !slices.Contains(sheetNames, "Summary") {
 		t.Fatalf("xlsx sheets missing Summary: %v", sheetNames)
+	}
+	width, err := workbook.GetColWidth("host", "C")
+	if err != nil || width < 30 {
+		t.Fatalf("host column C width = %v, err = %v", width, err)
 	}
 	for _, kind := range db.AssetPlaneKinds(db.AssetPlaneIntranet) {
 		if !slices.Contains(sheetNames, kind) {

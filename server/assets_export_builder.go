@@ -27,8 +27,16 @@ func assetExportScopeName(aq assetListQuery) string {
 	return "all"
 }
 
-func assetExportFilename(aq assetListQuery, typ, ext string, now time.Time) string {
-	name := "suncrow-assets-" + assetExportScopeName(aq)
+func assetExportFilename(aq assetListQuery, companyName, typ, ext string, now time.Time) string {
+	name := "suncrow-assets"
+	switch {
+	case aq.companyID > 0:
+		name += "-" + exportCompanyLabel(aq.companyID, companyName)
+	case aq.unassigned:
+		name += "-unassigned"
+	default:
+		name += "-all"
+	}
 	if typ != "" {
 		name += "-" + typ
 	}
@@ -39,14 +47,6 @@ func externalCSVHeader() []string {
 	out := make([]string, len(externalAssetExportColumnsV2))
 	for i, column := range externalAssetExportColumnsV2 {
 		out[i] = column.Name
-	}
-	return out
-}
-
-func externalXLSXHeader(styleID int) []any {
-	out := make([]any, len(externalAssetExportColumnsV2))
-	for i, column := range externalAssetExportColumnsV2 {
-		out[i] = excelize.Cell{Value: column.Name, StyleID: styleID}
 	}
 	return out
 }
@@ -119,6 +119,21 @@ func (s *Server) buildAssetsExport(
 		progress = noopExportProgress
 	}
 	now := time.Now().UTC()
+	companyName := ""
+	if aq.companyID > 0 {
+		companies := s.companyStore()
+		if companies == nil {
+			return nil, "", "", meta, fmt.Errorf("database unavailable")
+		}
+		company, err := companies.GetCompany(aq.companyID)
+		if err != nil {
+			return nil, "", "", meta, err
+		}
+		if company == nil {
+			return nil, "", "", meta, fmt.Errorf("company not found")
+		}
+		companyName = company.Name
+	}
 	meta.FieldSchema = assetExportFieldSchema
 	switch format {
 	case "csv":
@@ -136,7 +151,7 @@ func (s *Server) buildAssetsExport(
 			}
 			meta.TotalCount, meta.ExportedCount = total, written
 			meta.Truncated = total > written
-			return buf.Bytes(), assetExportFilename(aq, aq.typ, "csv", now), "text/csv; charset=utf-8", meta, nil
+			return buf.Bytes(), assetExportFilename(aq, companyName, aq.typ, "csv", now), "text/csv; charset=utf-8", meta, nil
 		}
 		sheets, err := selectedAssetXLSXSheets(typesRaw)
 		if err != nil {
@@ -183,7 +198,7 @@ func (s *Server) buildAssetsExport(
 		}
 		meta.ExportedCount = writtenAll
 		meta.Truncated = meta.TotalCount > writtenAll
-		return buf.Bytes(), assetExportFilename(aq, "", "zip", now), "application/zip", meta, nil
+		return buf.Bytes(), assetExportFilename(aq, companyName, "", "zip", now), "application/zip", meta, nil
 	case "json":
 		if aq.typ == "" && aq.companyID == 0 && !aq.unassigned && aq.quality == "" && aq.dsl == "" && aq.taskID == 0 {
 			aq.typ = "root_domain"
@@ -234,20 +249,9 @@ func (s *Server) buildAssetsExport(
 		_ = buf.WriteByte(']')
 		meta.TotalCount, meta.ExportedCount = total, written
 		meta.Truncated = total > written
-		return buf.Bytes(), assetExportFilename(aq, aq.typ, "json", now), "application/json; charset=utf-8", meta, nil
+		return buf.Bytes(), assetExportFilename(aq, companyName, aq.typ, "json", now), "application/json; charset=utf-8", meta, nil
 	case "xlsx":
 		var sheets []assetXLSXSheet
-		companyName := ""
-		if aq.companyID > 0 {
-			company, err := s.companyStore().GetCompany(aq.companyID)
-			if err != nil {
-				return nil, "", "", meta, err
-			}
-			if company == nil {
-				return nil, "", "", meta, fmt.Errorf("company not found")
-			}
-			companyName = company.Name
-		}
 		switch {
 		case aq.typ != "":
 			sheets = []assetXLSXSheet{{Type: aq.typ, Sheet: assetXLSXSheetName(aq.typ)}}
@@ -261,29 +265,57 @@ func (s *Server) buildAssetsExport(
 		}
 		f := excelize.NewFile()
 		defer f.Close()
-		headerStyle, _ := f.NewStyle(&excelize.Style{
-			Font: &excelize.Font{Bold: true, Color: "FFFFFF", Size: 10},
-			Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"1F2937"}},
-		})
-		labelStyle, _ := f.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
-		_ = f.SetSheetName("Sheet1", "Summary")
-		summary, _ := f.NewStreamWriter("Summary")
-		_ = summary.SetRow("A1", []any{"Suncrow asset export"})
-		summaryRow := 2
-		if aq.companyID > 0 {
-			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Company", StyleID: labelStyle}, companyName})
-			summaryRow++
+		theme, err := newAssetWorkbookTheme(f)
+		if err != nil {
+			return nil, "", "", meta, err
 		}
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Field schema", StyleID: labelStyle}, assetExportFieldSchema})
-		summaryRow++
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{excelize.Cell{Value: "Scope", StyleID: labelStyle}, assetExportScopeName(aq)})
-		summaryRow += 2
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
-			excelize.Cell{Value: "Asset type", StyleID: headerStyle},
-			excelize.Cell{Value: "Sheet", StyleID: headerStyle},
-			excelize.Cell{Value: "Assets", StyleID: headerStyle},
-		})
-		summaryRow++
+		_ = f.SetSheetName("Sheet1", "Summary")
+		if err := finishAssetWorkbookSheet(f, "Summary", "", ""); err != nil {
+			return nil, "", "", meta, err
+		}
+		summary, _ := f.NewStreamWriter("Summary")
+		summaryRows := make([]assetWorkbookCountRow, 0, len(sheets))
+		grandTotal := 0
+		for _, sheet := range sheets {
+			query := aq
+			query.typ = sheet.Type
+			_, total, err := queryAssetList(as, query, 1, 0)
+			if err != nil {
+				return nil, "", "", meta, err
+			}
+			grandTotal += total
+			summaryRows = append(summaryRows, assetWorkbookCountRow{
+				Plane: "external", Kind: sheet.Type, Sheet: sheet.Sheet, Count: total,
+			})
+		}
+		meta.TotalCount = grandTotal
+		metaRows := make([]assetWorkbookMetaItem, 0, 6)
+		if aq.companyID > 0 {
+			metaRows = append(metaRows,
+				assetWorkbookMetaItem{Label: "Company", Value: companyName},
+				assetWorkbookMetaItem{Label: "Company ID", Value: aq.companyID},
+			)
+		}
+		metaRows = append(metaRows,
+			assetWorkbookMetaItem{Label: "Field schema", Value: assetExportFieldSchema},
+			assetWorkbookMetaItem{Label: "Scope", Value: assetExportScopeName(aq)},
+			assetWorkbookMetaItem{Label: "Exported at", Value: now.Format(time.RFC3339)},
+			assetWorkbookMetaItem{Label: "Total assets", Value: grandTotal},
+		)
+		if err := writeAssetWorkbookSummary(
+			summary,
+			theme,
+			"Suncrow Asset Export",
+			"External assets · "+now.Format("2006-01-02 15:04 UTC"),
+			metaRows,
+			summaryRows,
+			grandTotal,
+		); err != nil {
+			return nil, "", "", meta, err
+		}
+		if err := summary.Flush(); err != nil {
+			return nil, "", "", meta, err
+		}
 		written := 0
 		for _, sheet := range sheets {
 			query := aq
@@ -292,20 +324,25 @@ func (s *Server) buildAssetsExport(
 			if err != nil {
 				return nil, "", "", meta, err
 			}
-			meta.TotalCount += total
-			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{sheet.Type, sheet.Sheet, total})
-			summaryRow++
 			if _, err := f.NewSheet(sheet.Sheet); err != nil {
+				return nil, "", "", meta, err
+			}
+			if err := finishAssetWorkbookSheet(f, sheet.Sheet, "external", sheet.Type); err != nil {
 				return nil, "", "", meta, err
 			}
 			sw, err := f.NewStreamWriter(sheet.Sheet)
 			if err != nil {
 				return nil, "", "", meta, err
 			}
-			if err := sw.SetRow("A1", externalXLSXHeader(headerStyle)); err != nil {
+			columns := externalAssetExportColumnsV2
+			if err := prepareAssetWorkbookDetailSheet(sw, columns); err != nil {
+				return nil, "", "", meta, err
+			}
+			if err := writeAssetWorkbookHeader(sw, columns, theme); err != nil {
 				return nil, "", "", meta, err
 			}
 			rowNumber := 2
+			rowIndex := 0
 			for offset := 0; written < assetExportXLSXMaxRows; offset += assetExportPageSize {
 				if len(page) == 0 {
 					break
@@ -321,10 +358,15 @@ func (s *Server) buildAssetsExport(
 					if err != nil {
 						return nil, "", "", meta, err
 					}
-					if err := sw.SetRow(fmt.Sprintf("A%d", rowNumber), externalXLSXRow(record)); err != nil {
+					row := externalXLSXRow(record)
+					if err := validateXLSXRow(row); err != nil {
+						return nil, "", "", meta, err
+					}
+					if err := writeAssetWorkbookDataRow(sw, rowNumber, row, theme, rowIndex); err != nil {
 						return nil, "", "", meta, err
 					}
 					rowNumber++
+					rowIndex++
 					written++
 				}
 				if written >= assetExportXLSXMaxRows || offset+assetExportPageSize >= total {
@@ -338,27 +380,23 @@ func (s *Server) buildAssetsExport(
 					return nil, "", "", meta, err
 				}
 			}
-			_ = sw.SetPanes(&excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"})
 			if err := sw.Flush(); err != nil {
 				return nil, "", "", meta, err
 			}
-			lastCol, _ := excelize.ColumnNumberToName(len(externalAssetExportColumnsV2))
+			lastCol, _ := excelize.ColumnNumberToName(len(columns))
 			end := rowNumber - 1
 			if end < 1 {
 				end = 1
 			}
 			_ = f.AutoFilter(sheet.Sheet, fmt.Sprintf("A1:%s%d", lastCol, end), nil)
 		}
-		if err := summary.Flush(); err != nil {
-			return nil, "", "", meta, err
-		}
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {
 			return nil, "", "", meta, err
 		}
 		meta.ExportedCount = written
-		meta.Truncated = meta.TotalCount > written
-		return buf.Bytes(), assetExportFilename(aq, aq.typ, "xlsx", now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", meta, nil
+		meta.Truncated = grandTotal > written
+		return buf.Bytes(), assetExportFilename(aq, companyName, aq.typ, "xlsx", now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", meta, nil
 	default:
 		return nil, "", "", meta, fmt.Errorf("unsupported export format %q", format)
 	}

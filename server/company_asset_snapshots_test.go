@@ -173,7 +173,7 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" {
 		t.Fatalf("xlsx content-type = %q", ct)
 	}
-	filenamePrefix := fmt.Sprintf("suncrow-company-%d-assets-", companyID)
+	filenamePrefix := fmt.Sprintf("suncrow-company-%s-assets-", marker)
 	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, filenamePrefix) || !strings.Contains(cd, ".xlsx") {
 		t.Fatalf("xlsx content-disposition = %q, want %s<stamp>.xlsx", cd, filenamePrefix)
 	}
@@ -193,6 +193,45 @@ VALUES ('subdomain', $1, $1, $2)`, "export."+marker+".test", companyID); err != 
 	}
 	if strings.Join(sheets, ",") != strings.Join(wantSheets, ",") {
 		t.Fatalf("xlsx sheets = %v, want %v", sheets, wantSheets)
+	}
+	width, err := book.GetColWidth("external_subdomain", "D")
+	if err != nil || width < 30 {
+		t.Fatalf("external_subdomain column D width = %v, err = %v", width, err)
+	}
+	titleHeight, err := book.GetRowHeight("Summary", 1)
+	if err != nil || titleHeight < 30 {
+		t.Fatalf("summary title row height = %v, err = %v", titleHeight, err)
+	}
+	merges, err := book.GetMergeCells("Summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	titleMerged := false
+	for _, merge := range merges {
+		if len(merge) > 0 && merge[0] == "A1:D1" {
+			titleMerged = true
+			break
+		}
+	}
+	if !titleMerged {
+		t.Fatalf("summary title merge missing: %v", merges)
+	}
+	externalProps, err := book.GetSheetProps("external_subdomain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intranetProps, err := book.GetSheetProps("intranet_host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if externalProps.TabColorRGB == nil || intranetProps.TabColorRGB == nil ||
+		*externalProps.TabColorRGB == "" || *intranetProps.TabColorRGB == "" ||
+		*externalProps.TabColorRGB == *intranetProps.TabColorRGB {
+		t.Fatalf("sheet tab colors = external %v, intranet %v", externalProps.TabColorRGB, intranetProps.TabColorRGB)
+	}
+	view, err := book.GetSheetView("external_subdomain", 0)
+	if err != nil || view.ShowGridLines == nil || *view.ShowGridLines {
+		t.Fatalf("detail sheet view = %+v, err = %v", view, err)
 	}
 	rows, err := book.GetRows("external_subdomain")
 	if err != nil {

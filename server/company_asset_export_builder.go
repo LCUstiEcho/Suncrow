@@ -8,15 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/LCUstiEcho/suncrow/db"
 	"github.com/xuri/excelize/v2"
 )
 
-func companyAssetsExportFilenameV2(companyID int64, ext string, now time.Time) string {
-	return "suncrow-company-" + strconv.FormatInt(companyID, 10) + "-assets-" +
+func companyAssetsExportFilenameV2(companyID int64, companyName, ext string, now time.Time) string {
+	return "suncrow-company-" + exportCompanyLabel(companyID, companyName) + "-assets-" +
 		now.UTC().Format("20060102-150405") + "." + ext
 }
 
@@ -174,7 +173,7 @@ func (s *Server) buildCompanyAssetsExport(
 		}
 		meta.ExportedCount = writtenAll
 		meta.Truncated = grandTotal > writtenAll
-		return buf.Bytes(), companyAssetsExportFilenameV2(companyID, "zip", now), "application/zip", meta, nil
+		return buf.Bytes(), companyAssetsExportFilenameV2(companyID, company.Name, "zip", now), "application/zip", meta, nil
 	case "json":
 		written := 0
 		planePayloads := map[string]json.RawMessage{}
@@ -299,42 +298,59 @@ func (s *Server) buildCompanyAssetsExport(
 		}
 		meta.ExportedCount = written
 		meta.Truncated = grandTotal > written
-		return output, companyAssetsExportFilenameV2(companyID, "json", now), "application/json; charset=utf-8", meta, nil
+		return output, companyAssetsExportFilenameV2(companyID, company.Name, "json", now), "application/json; charset=utf-8", meta, nil
 	case "xlsx":
 		f := excelize.NewFile()
 		defer f.Close()
-		headerStyle, _ := f.NewStyle(&excelize.Style{
-			Font: &excelize.Font{Bold: true, Color: "FFFFFF", Size: 10},
-			Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"1F2937"}},
-		})
-		labelStyle, _ := f.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
-		_ = f.SetSheetName("Sheet1", "Summary")
-		summary, _ := f.NewStreamWriter("Summary")
-		_ = summary.SetRow("A1", []any{"Suncrow company asset export"})
-		_ = summary.SetRow("A2", []any{excelize.Cell{Value: "Company", StyleID: labelStyle}, company.Name})
-		_ = summary.SetRow("A3", []any{excelize.Cell{Value: "Field schema", StyleID: labelStyle}, assetExportFieldSchema})
-		_ = summary.SetRow("A4", []any{excelize.Cell{Value: "Total assets", StyleID: labelStyle}, grandTotal})
-		summaryRow := 6
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
-			excelize.Cell{Value: "Plane", StyleID: headerStyle},
-			excelize.Cell{Value: "Asset type", StyleID: headerStyle},
-			excelize.Cell{Value: "Sheet", StyleID: headerStyle},
-			excelize.Cell{Value: "Assets", StyleID: headerStyle},
-		})
-		summaryRow++
-		written := 0
-		limit := assetExportXLSXMaxRows
-		planeColumns := planeExportColumns()
-		planeHeader := make([]any, len(planeColumns))
-		for i, column := range planeColumns {
-			planeHeader[i] = excelize.Cell{Value: column.Name, StyleID: headerStyle}
+		theme, err := newAssetWorkbookTheme(f)
+		if err != nil {
+			return nil, "", "", meta, err
 		}
+		_ = f.SetSheetName("Sheet1", "Summary")
+		if err := finishAssetWorkbookSheet(f, "Summary", "", ""); err != nil {
+			return nil, "", "", meta, err
+		}
+		summary, _ := f.NewStreamWriter("Summary")
+		limit := assetExportXLSXMaxRows
+		summaryRows := make([]assetWorkbookCountRow, 0, len(companyExportSheetLayout))
 		for _, spec := range companyExportSheetLayout {
-			_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow), []any{
-				spec.Plane, spec.Kind, spec.Sheet, sheetTotals[spec.Sheet],
+			summaryRows = append(summaryRows, assetWorkbookCountRow{
+				Plane: spec.Plane, Kind: spec.Kind, Sheet: spec.Sheet, Count: sheetTotals[spec.Sheet],
 			})
-			summaryRow++
+		}
+		exportStatus := "Complete"
+		if grandTotal > limit {
+			exportStatus = fmt.Sprintf("Truncated at %d assets", limit)
+		}
+		metaRows := []assetWorkbookMetaItem{
+			{Label: "Company", Value: company.Name},
+			{Label: "Company ID", Value: companyID},
+			{Label: "Field schema", Value: assetExportFieldSchema},
+			{Label: "Exported at", Value: now.Format(time.RFC3339)},
+			{Label: "Total assets", Value: grandTotal},
+			{Label: "Status", Value: exportStatus},
+		}
+		if err := writeAssetWorkbookSummary(
+			summary,
+			theme,
+			"Suncrow Company Asset Export",
+			company.Name+" · "+now.Format("2006-01-02 15:04 UTC"),
+			metaRows,
+			summaryRows,
+			grandTotal,
+		); err != nil {
+			return nil, "", "", meta, err
+		}
+		if err := summary.Flush(); err != nil {
+			return nil, "", "", meta, err
+		}
+		written := 0
+		planeColumns := planeExportColumns()
+		for _, spec := range companyExportSheetLayout {
 			if _, err := f.NewSheet(spec.Sheet); err != nil {
+				return nil, "", "", meta, err
+			}
+			if err := finishAssetWorkbookSheet(f, spec.Sheet, spec.Plane, spec.Kind); err != nil {
 				return nil, "", "", meta, err
 			}
 			sw, err := f.NewStreamWriter(spec.Sheet)
@@ -343,9 +359,13 @@ func (s *Server) buildCompanyAssetsExport(
 			}
 			sheetWritten := 0
 			rowNumber := 2
+			rowIndex := 0
 			var lastColName string
 			if spec.Plane == db.AssetPlaneExternal {
-				if err := sw.SetRow("A1", externalXLSXHeader(headerStyle)); err != nil {
+				if err := prepareAssetWorkbookDetailSheet(sw, externalAssetExportColumnsV2); err != nil {
+					return nil, "", "", meta, err
+				}
+				if err := writeAssetWorkbookHeader(sw, externalAssetExportColumnsV2, theme); err != nil {
 					return nil, "", "", meta, err
 				}
 				query := assetListQuery{companyID: companyID, typ: spec.Kind, sort: db.DefaultAssetSort()}
@@ -372,10 +392,11 @@ func (s *Server) buildCompanyAssetsExport(
 						if err := validateXLSXRow(row); err != nil {
 							return nil, "", "", meta, err
 						}
-						if err := sw.SetRow(fmt.Sprintf("A%d", rowNumber), row); err != nil {
+						if err := writeAssetWorkbookDataRow(sw, rowNumber, row, theme, rowIndex); err != nil {
 							return nil, "", "", meta, err
 						}
 						rowNumber++
+						rowIndex++
 						written++
 						sheetWritten++
 					}
@@ -392,7 +413,10 @@ func (s *Server) buildCompanyAssetsExport(
 				}
 				lastColName, _ = excelize.ColumnNumberToName(len(externalAssetExportColumnsV2))
 			} else {
-				if err := sw.SetRow("A1", planeHeader); err != nil {
+				if err := prepareAssetWorkbookDetailSheet(sw, planeColumns); err != nil {
+					return nil, "", "", meta, err
+				}
+				if err := writeAssetWorkbookHeader(sw, planeColumns, theme); err != nil {
 					return nil, "", "", meta, err
 				}
 				if hasScope {
@@ -424,11 +448,12 @@ func (s *Server) buildCompanyAssetsExport(
 								_ = exp.Close()
 								return nil, "", "", meta, err
 							}
-							if err := sw.SetRow(fmt.Sprintf("A%d", rowNumber), row); err != nil {
+							if err := writeAssetWorkbookDataRow(sw, rowNumber, row, theme, rowIndex); err != nil {
 								_ = exp.Close()
 								return nil, "", "", meta, err
 							}
 							rowNumber++
+							rowIndex++
 							written++
 							sheetWritten++
 						}
@@ -442,7 +467,6 @@ func (s *Server) buildCompanyAssetsExport(
 				lastColName, _ = excelize.ColumnNumberToName(len(planeColumns))
 			}
 			meta.Planes[spec.Plane] += sheetWritten
-			_ = sw.SetPanes(&excelize.Panes{Freeze: true, YSplit: 1, TopLeftCell: "A2", ActivePane: "bottomLeft"})
 			if err := sw.Flush(); err != nil {
 				return nil, "", "", meta, err
 			}
@@ -452,19 +476,13 @@ func (s *Server) buildCompanyAssetsExport(
 			}
 			_ = f.AutoFilter(spec.Sheet, fmt.Sprintf("A1:%s%d", lastColName, end), nil)
 		}
-		_ = summary.SetRow(fmt.Sprintf("A%d", summaryRow+1), []any{
-			excelize.Cell{Value: "Total", StyleID: labelStyle}, "", "", grandTotal,
-		})
-		if err := summary.Flush(); err != nil {
-			return nil, "", "", meta, err
-		}
 		var buf bytes.Buffer
 		if err := f.Write(&buf); err != nil {
 			return nil, "", "", meta, err
 		}
 		meta.ExportedCount = written
 		meta.Truncated = grandTotal > written
-		return buf.Bytes(), companyAssetsExportFilenameV2(companyID, "xlsx", now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", meta, nil
+		return buf.Bytes(), companyAssetsExportFilenameV2(companyID, company.Name, "xlsx", now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", meta, nil
 	default:
 		return nil, "", "", meta, fmt.Errorf("unsupported export format %q", format)
 	}

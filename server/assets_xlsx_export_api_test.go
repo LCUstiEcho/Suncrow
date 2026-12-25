@@ -52,6 +52,10 @@ VALUES ('service', $1, $1, $2, 'http', 200, $3, 'explicit')`,
 	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "spreadsheetml.sheet") {
 		t.Fatalf("xlsx content type = %q", ct)
 	}
+	companyName := fmt.Sprintf("xlsx-export-%d", suffix)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "suncrow-assets-"+companyName+"-") {
+		t.Fatalf("xlsx content-disposition = %q", cd)
+	}
 	if !strings.HasPrefix(rec.Body.String(), "PK") {
 		t.Fatalf("xlsx body does not look like a zip archive")
 	}
@@ -77,6 +81,10 @@ VALUES ('service', $1, $1, $2, 'http', 200, $3, 'explicit')`,
 	}
 	if len(rows) < 2 || !rowsContain(rows, serviceDomain) {
 		t.Fatalf("services sheet missing fixture: %v", rows)
+	}
+	width, err := f.GetColWidth("Services", "D")
+	if err != nil || width < 30 {
+		t.Fatalf("Services column D width = %v, err = %v", width, err)
 	}
 	summary, err := f.GetRows("Summary")
 	if err != nil {

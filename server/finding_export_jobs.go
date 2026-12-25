@@ -246,7 +246,7 @@ func (s *Server) downloadExportJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", job.ContentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, job.Filename))
+	setExportContentDisposition(w, job.Filename)
 	w.Header().Set("Content-Length", strconv.Itoa(len(job.Result)))
 	var meta struct {
 		FieldSchema string `json:"field_schema"`

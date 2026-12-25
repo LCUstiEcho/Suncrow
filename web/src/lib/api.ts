@@ -402,6 +402,21 @@ function auditFilterQuery(filter: AdminAuditFilter | AdminAuthAuditFilter): stri
   return suffix ? `?${suffix}` : "";
 }
 
+function filenameFromContentDisposition(disposition: string): string | null {
+  const encoded = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(disposition)?.[1]?.trim().replace(/^"|"$/g, "");
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // Fall back to the ASCII filename parameter when the header is malformed.
+    }
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(disposition)?.[1];
+  if (quoted) return quoted;
+  const plain = /filename\s*=\s*([^;]+)/i.exec(disposition)?.[1]?.trim().replace(/^"|"$/g, "");
+  return plain || null;
+}
+
 async function downloadAuditExport(
   path: string,
   filter: AdminAuditFilter | AdminAuthAuditFilter,
@@ -421,8 +436,7 @@ async function downloadAuditExport(
   }
   const blob = await r.blob();
   const disposition = r.headers.get("Content-Disposition") ?? "";
-  const match = disposition.match(/filename="?([^"]+)"?/);
-  const filename = match?.[1] ?? fallbackName;
+  const filename = filenameFromContentDisposition(disposition) ?? fallbackName;
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = objectUrl;
@@ -1332,10 +1346,9 @@ export const api = {
     const r = await apiFetch(`/asset-planes/${plane}/items/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";
-    const match = /filename="([^"]+)"/.exec(disposition);
     return {
       blob: await r.blob(),
-      filename: match?.[1] ?? `suncrow-${plane}-assets.${params.format}`,
+      filename: filenameFromContentDisposition(disposition) ?? `suncrow-${plane}-assets.${params.format}`,
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
@@ -1715,10 +1728,9 @@ export const api = {
     const r = await apiFetch(`/assets/export?${q.toString()}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";
-    const match = /filename="([^"]+)"/.exec(disposition);
     return {
       blob: await r.blob(),
-      filename: match?.[1] ?? `suncrow-assets.${params.format}`,
+      filename: filenameFromContentDisposition(disposition) ?? `suncrow-assets.${params.format}`,
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
@@ -1874,10 +1886,10 @@ export const api = {
     const r = await apiFetch(`/companies/${id}/assets/export?format=${format}`);
     if (!r.ok) throw new Error(await errorMessage(r, t("Failed to export assets")));
     const disposition = r.headers.get("Content-Disposition") ?? "";
-    const match = /filename="([^"]+)"/.exec(disposition);
     return {
       blob: await r.blob(),
-      filename: match?.[1] ?? `company-${id}-assets.${format === "csv" ? "zip" : "xlsx"}`,
+      filename:
+        filenameFromContentDisposition(disposition) ?? `company-${id}-assets.${format === "csv" ? "zip" : "xlsx"}`,
       truncated: r.headers.get("X-Suncrow-Truncated") === "1",
     };
   },
@@ -2090,8 +2102,7 @@ export const api = {
     const blob = await r.blob();
     // Prefer the backend's Content-Disposition for the filename; fall back to a default name.
     const disp = r.headers.get("Content-Disposition") ?? "";
-    const m = disp.match(/filename="?([^"]+)"?/);
-    const filename = m?.[1] ?? `findings-export`;
+    const filename = filenameFromContentDisposition(disp) ?? `findings-export`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -2194,8 +2205,7 @@ export const api = {
     if (!response.ok) throw new Error(await errorMessage(response, t("Export download failed")));
     const blob = await response.blob();
     const disposition = response.headers.get("Content-Disposition") ?? "";
-    const match = /filename="?([^"]+)"?/.exec(disposition);
-    const filename = match?.[1] ?? "findings-export";
+    const filename = filenameFromContentDisposition(disposition) ?? "findings-export";
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
