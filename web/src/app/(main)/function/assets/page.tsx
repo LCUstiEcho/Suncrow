@@ -100,6 +100,7 @@ import { useClientPagination } from "@/hooks/use-client-pagination";
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { serviceFingerprintItems } from "@/lib/asset-fingerprints";
 import { useAssetFavicon } from "@/lib/asset-icons";
 import { formatShortDateTime } from "@/lib/format";
 import { httpHref } from "@/lib/http-href";
@@ -2574,19 +2575,12 @@ export default function AssetsPage() {
                   </TableCell>
                   <TableCell>
                     <span className="block space-y-1">
-                      <CappedBadges
-                        items={[asset.web_server ?? "", ...(asset.technologies ?? [])].filter(Boolean)}
-                        max={2}
-                        label={t("Fingerprint")}
-                      />
-                      <span className="flex min-w-0 gap-1.5 text-[10px] text-muted-foreground">
-                        {asset.cdn_name && <span className="truncate">{asset.cdn_name}</span>}
-                        {asset.jarm && (
-                          <span className="truncate font-mono" title={asset.jarm}>
-                            JARM {asset.jarm.slice(0, 8)}
-                          </span>
-                        )}
-                      </span>
+                      <CappedBadges items={serviceFingerprintItems(asset, t("CDN"))} max={2} label={t("Fingerprint")} />
+                      {asset.jarm && (
+                        <span className="block truncate font-mono text-[10px] text-muted-foreground" title={asset.jarm}>
+                          JARM {asset.jarm.slice(0, 8)}
+                        </span>
+                      )}
                     </span>
                   </TableCell>
                   <TableCell>
@@ -2887,17 +2881,7 @@ function serviceRowParts(asset: Asset): { title: string; subtitle: string } {
   return { title, subtitle };
 }
 
-function CappedBadges({
-  items,
-  max,
-  mono,
-  label,
-}: {
-  items: string[];
-  max: number;
-  mono?: boolean;
-  label?: string;
-}) {
+function CappedBadges({ items, max, mono, label }: { items: string[]; max: number; mono?: boolean; label?: string }) {
   const clean = items.filter(Boolean);
   if (clean.length === 0) return <span className="text-muted-foreground text-xs">—</span>;
   const shown = clean.slice(0, max);
