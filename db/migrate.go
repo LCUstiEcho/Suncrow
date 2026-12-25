@@ -217,6 +217,16 @@ func applyMigration(ctx context.Context, conn *sql.Conn, m migration) error {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	// trg_suncrow_data_version is a DEFERRABLE constraint trigger (0173), so a
+	// migration that updates a versioned table and then ALTERs it in the same
+	// file (0090 updates tasks before altering it) would abort with "cannot
+	// ALTER TABLE ... because it has pending trigger events". Force deferred
+	// constraints to fire at end of statement for the migration transaction:
+	// migrations run one at a time under the schema advisory lock, so the
+	// commit-time deferral buys nothing here.
+	if _, err := tx.ExecContext(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
+		return fmt.Errorf("set constraints immediate: %w", err)
+	}
 	// No args: pgx sends it over the simple protocol, which allows several statements.
 	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
 		return err

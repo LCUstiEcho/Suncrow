@@ -377,7 +377,7 @@ RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, descripti
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
 		return nil, err
 	}
-	if err := insertTaskCompanies(tx, t.ID, opts.CompanyIDs, !opts.CompanyScopeByAgent, opts.CompanyScopeCallerID); err != nil {
+	if err := insertTaskCompanies(tx, t.ID, opts.CompanyIDs, !opts.CompanyScopeByAgent, opts.CompanyScopeCallerID, taskMode); err != nil {
 		return nil, err
 	}
 	if err := insertTaskLLMProfiles(tx, t.ID, opts.LLMProfileIDs); err != nil {
@@ -411,7 +411,7 @@ func (d *DB) TaskCreatedByUserID(ctx context.Context, taskID int64) (int64, erro
 	return id.Int64, nil
 }
 
-func insertTaskCompanies(tx *sql.Tx, taskID int64, companyIDs []int64, approvedByOperator bool, callerTaskID int64) error {
+func insertTaskCompanies(tx *sql.Tx, taskID int64, companyIDs []int64, approvedByOperator bool, callerTaskID int64, taskMode string) error {
 	if len(companyIDs) == 0 {
 		return nil
 	}
@@ -476,19 +476,26 @@ SELECT count(*) FROM inserted`, taskID, companyIDs, src, approvedByOperator, gra
 		return fmt.Errorf("%w: one or more companies do not exist", ErrTaskCompanyNotFound)
 	}
 
-	// Updating task_ids fires sync_task_asset_links, which first creates generic
-	// source rows. The provenance upsert must therefore run afterwards so the
-	// company name and creation-time reason remain visible to operators.
-	if _, err := tx.Exec(`
+	// A risk-verification task is scoped by its verification requests (one
+	// asset and a few CVEs), never by the company's whole inventory. Fanning
+	// every company asset into task_ids on each ~30s verification dispatch
+	// rewrote the 1000+ entry task_ids array and its GIN index on every asset,
+	// held those rows for seconds and deadlocked unrelated writers. The
+	// task_scope link above still records the owning company.
+	if taskMode != TaskModeRiskVerify {
+		// Updating task_ids fires sync_task_asset_links, which first creates generic
+		// source rows. The provenance upsert must therefore run afterwards so the
+		// company name and creation-time reason remain visible to operators.
+		if _, err := tx.Exec(`
 UPDATE assets
 SET task_ids=CASE
     WHEN $1=ANY(task_ids) THEN task_ids
     ELSE array_append(task_ids, $1)
 END
 WHERE company_id=ANY($2::bigint[])`, taskID, companyIDs); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`
+			return err
+		}
+		if _, err := tx.Exec(`
 INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
 SELECT $1, asset.id, $3, 'associated with company at task creation: ' || company.name
 FROM assets asset
@@ -499,7 +506,8 @@ ON CONFLICT (task_id, asset_id) DO UPDATE
 SET source=EXCLUDED.source,
     source_summary=EXCLUDED.source_summary,
     source_node_id=NULL`, taskID, companyIDs, taskCompanyAssetSource); err != nil {
-		return err
+			return err
+		}
 	}
 	if len(grantIDs) > 0 {
 		// Freeze the company inventory this operator decision covers: the
