@@ -182,6 +182,12 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	// be skipped by an allow rule, a binding or the target-only guard.
 	destruct := g.interceptor != nil && intercept.IsDestructorMutation(ev.ToolName, ev.Input)
 	innerDestruct := g.interceptor != nil && wrapped && intercept.IsDestructorMutation(innerTool, innerInput)
+	// Global company scope writes (add_company_scope from a task-level agent)
+	// only gate their confirming call; the dry-run without a confirm_token is
+	// read-only. Auto never passes a token, so its platform management is not
+	// affected. The built-in approval is non-delegable (see §5.27).
+	scopeWrite := g.interceptor != nil && intercept.IsCompanyScopeWrite(ev.ToolName, ev.Input)
+	innerScopeWrite := g.interceptor != nil && wrapped && intercept.IsCompanyScopeWrite(innerTool, innerInput)
 	var d ruleDecision
 	if g.targetOnly && g.interceptor != nil && g.interceptor.HasRuleSource() {
 		// The planner runs Bash and file tools too (#124, F11). It gets the
@@ -212,7 +218,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 			}
 		}
 	}
-	if !rules && !innerRules && !gated && !persist && !innerPersist && !destruct && !innerDestruct && !d.ok {
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !destruct && !innerDestruct && !scopeWrite && !innerScopeWrite && !d.ok {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -227,6 +233,10 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		dec, ok := g.interceptor.MatchDestructor(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
 	}
+	if innerScopeWrite {
+		dec, ok := g.interceptor.MatchCompanyScopeWrite(innerTool, innerInput)
+		d.consider(dec, innerTool, innerInput, ok)
+	}
 	if innerRules {
 		dec, ok := g.interceptor.Match(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
@@ -237,6 +247,10 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	}
 	if destruct {
 		dec, ok := g.interceptor.MatchDestructor(ev.ToolName, ev.Input)
+		d.consider(dec, ev.ToolName, ev.Input, ok)
+	}
+	if scopeWrite {
+		dec, ok := g.interceptor.MatchCompanyScopeWrite(ev.ToolName, ev.Input)
 		d.consider(dec, ev.ToolName, ev.Input, ok)
 	}
 	if rules {

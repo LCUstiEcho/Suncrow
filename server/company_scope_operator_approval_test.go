@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,8 +69,8 @@ func (f *companyEgressFixture) operatorAddScope(companyID int64, scope []map[str
 	}
 }
 
-// agentTool runs one agent tool by name, the way the planner or a worker does.
-func (f *companyEgressFixture) agentTool(role, name string, taskID int64, input any) string {
+// runAgentTool invokes one agent tool instance with a marshalled input.
+func (f *companyEgressFixture) runAgentTool(role, name string, taskID int64, raw []byte) string {
 	f.t.Helper()
 	ts := agent.NewToolSet(nil, role)
 	ts.SetAssetStore(f.as, f.pg.Companies())
@@ -80,12 +81,12 @@ func (f *companyEgressFixture) agentTool(role, name string, taskID int64, input 
 	// so the task-level role sets no longer carry it; exercise the handlers via the
 	// union, which holds the same per-tool instances.
 	tools := ts.AllDomainTools()
-	raw, _ := json.Marshal(input)
 	for _, tool := range tools {
 		if tool.Name() != name {
 			continue
 		}
-		res, err := tool.Call(context.Background(), raw, nil)
+		ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{AgentKey: role, TaskID: taskID})
+		res, err := tool.Call(ctx, raw, nil)
 		if err != nil {
 			f.t.Fatalf("%s: %v", name, err)
 		}
@@ -93,6 +94,28 @@ func (f *companyEgressFixture) agentTool(role, name string, taskID int64, input 
 	}
 	f.t.Fatalf("%s tool not found for role %s", name, role)
 	return ""
+}
+
+// agentTool runs one agent tool by name, the way the planner or a worker does.
+// A task-level add_company_scope call is two-step (§5.27): the first call is a
+// read-only dry-run, so the helper repeats it with the returned confirm_token.
+func (f *companyEgressFixture) agentTool(role, name string, taskID int64, input any) string {
+	f.t.Helper()
+	raw, _ := json.Marshal(input)
+	out := f.runAgentTool(role, name, taskID, raw)
+	if name == "add_company_scope" && role != "auto" {
+		var preview map[string]any
+		if json.Unmarshal([]byte(out), &preview) == nil {
+			if tok, _ := preview["confirm_token"].(string); tok != "" {
+				var in map[string]any
+				_ = json.Unmarshal(raw, &in)
+				in["confirm_token"] = tok
+				next, _ := json.Marshal(in)
+				return f.runAgentTool(role, name, taskID, next)
+			}
+		}
+	}
+	return out
 }
 
 func (f *companyEgressFixture) operatorApproveCompany(taskID, companyID int64) {
@@ -307,4 +330,53 @@ func TestOperatorCompanyRevocationDropsEgress(t *testing.T) {
 	if len(frozen) != 0 || len(proxy) != 0 {
 		t.Fatalf("revoked company grant still grants egress: frozen=%v proxy=%v", frozen, proxy)
 	}
+}
+
+// (f) A task-level add_company_scope call is two-step: the first call is a
+// read-only dry-run, a fabricated confirm_token writes nothing, and auto keeps
+// applying directly.
+func TestAgentCompanyScopeDryRunAndAutoDirect(t *testing.T) {
+	f := newCompanyEgressFixture(t)
+	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
+	name := "DryRunCo-" + sfx
+	domain := "dryrun-" + sfx + ".test"
+	raw, _ := json.Marshal(map[string]any{"company": name, "scope": domain, "reason": "whois"})
+
+	out := f.runAgentTool("planner", "add_company_scope", 0, raw)
+	var pv struct {
+		DryRun       bool   `json:"dry_run"`
+		ConfirmToken string `json:"confirm_token"`
+		WillAdd      int    `json:"will_add"`
+		EgressImpact string `json:"egress_impact"`
+	}
+	if err := json.Unmarshal([]byte(out), &pv); err != nil || !pv.DryRun || pv.ConfirmToken == "" || pv.WillAdd != 1 {
+		t.Fatalf("planner dry-run wrong: err=%v out=%s", err, out)
+	}
+	if !strings.Contains(pv.EgressImpact, "none") {
+		t.Fatalf("dry-run must state the egress impact is none: %s", out)
+	}
+	if c, err := f.pg.Companies().GetCompanyByName(name); err != nil || c != nil {
+		t.Fatalf("dry-run created company %q: c=%v err=%v", name, c, err)
+	}
+
+	bogus, _ := json.Marshal(map[string]any{"company": name, "scope": domain, "reason": "whois", "confirm_token": "bogus-token"})
+	if out := f.runAgentTool("planner", "add_company_scope", 0, bogus); !strings.Contains(out, "confirm_token") {
+		t.Fatalf("fabricated confirm_token was not refused: %s", out)
+	}
+	if c, err := f.pg.Companies().GetCompanyByName(name); err != nil || c != nil {
+		t.Fatalf("fabricated confirm_token wrote company %q: c=%v err=%v", name, c, err)
+	}
+
+	out = f.runAgentTool("auto", "add_company_scope", 0, raw)
+	var applied struct {
+		CompanyID int64 `json:"company_id"`
+		Added     int   `json:"added"`
+	}
+	if err := json.Unmarshal([]byte(out), &applied); err != nil || applied.CompanyID <= 0 || applied.Added != 1 {
+		t.Fatalf("auto direct apply failed: err=%v out=%s", err, out)
+	}
+	t.Cleanup(func() {
+		_, _ = f.pg.Exec(`DELETE FROM audit_events WHERE company_id=$1`, applied.CompanyID)
+		_ = f.pg.Companies().DeleteCompany(applied.CompanyID)
+	})
 }

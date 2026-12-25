@@ -8,10 +8,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/LCUstiEcho/suncrow/assetplane"
 	"github.com/LCUstiEcho/suncrow/db"
+	"github.com/LCUstiEcho/suncrow/intercept"
 )
 
 // assetInterceptCandidates extracts the domain/IP/URL candidate strings of an
@@ -576,14 +578,17 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			"Company names are unique: if the company doesn't exist it is created; if it exists it is reused (the scope is just merged in).\n"+
 			"scope is one entry per line; the system auto-recognizes: root domain / URL / single IP / CIDR range / ICP registration / company keyword.\n"+
 			"Always give reason explaining the attribution basis (whois/certificates/ASN etc.).\n"+
-			"Guardrails: bare TLDs and overly wide ranges are rejected (IPv4 prefixes must be /16-/32, IPv6 prefixes /32-/128); invalid lines are skipped and reported in errors.",
+			"Guardrails: bare TLDs and overly wide ranges are rejected (IPv4 prefixes must be /16-/32, IPv6 prefixes /32-/128); invalid lines are skipped and reported in errors.\n"+
+			"Global write: the company list and every task share this data. The platform manager (auto) applies the change directly. Any other agent must use two steps: first call without confirm_token is a read-only dry-run that reports the impact and returns a short-lived confirm_token; the second call with the same arguments plus that confirm_token waits for operator approval before writing.\n"+
+			"Rules written by an agent are always stored unapproved (approved_by_operator=false): they never enter task_scope_egress and do not change asset attribution until an operator approves them in the Companies page.",
 		obj(map[string]any{
-			"company": str("company name (created if absent, reused if present; names are unique)"),
-			"scope":   str("asset scope, one entry per line: domain / URL / IP / CIDR / ICP registration / company keyword"),
-			"reason":  str("attribution basis (evidence/source); required"),
-			"logo":    str("company logo URL (optional; only effective when creating a new company)"),
+			"company":       str("company name (created if absent, reused if present; names are unique)"),
+			"scope":         str("asset scope, one entry per line: domain / URL / IP / CIDR / ICP registration / company keyword"),
+			"reason":        str("attribution basis (evidence/source); required"),
+			"logo":          str("company logo URL (optional; only effective when creating a new company)"),
+			"confirm_token": str("Optional. Auto applies directly without it. Any other agent: omit for a read-only dry-run, then pass the token returned by the dry-run to apply the exact previewed change (that call waits for operator approval). Never invent or reuse a token."),
 		}, "company", "scope"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if err := t.refuseInTriage("add_company_scope"); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -591,33 +596,127 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 				return actool.Errorf("add_company_scope is not enabled: CompanyStore is not initialized"), nil
 			}
 			var a struct {
-				Company string `json:"company"`
-				Scope   string `json:"scope"`
-				Reason  string `json:"reason"`
-				Logo    string `json:"logo"`
+				Company      string `json:"company"`
+				Scope        string `json:"scope"`
+				Reason       string `json:"reason"`
+				Logo         string `json:"logo"`
+				ConfirmToken string `json:"confirm_token"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			if strings.TrimSpace(a.Company) == "" {
+			company := strings.TrimSpace(a.Company)
+			if company == "" {
 				return actool.Errorf("company must not be empty"), nil
 			}
-			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo)
-			if err != nil {
-				return actool.Errorf("failed to create/get company: " + err.Error()), nil
-			}
+			ri := RunInfoFrom(ctx)
+			token := strings.TrimSpace(a.ConfirmToken)
 			lines := splitLines(a.Scope)
-			// Agent-written rules attribute assets but are never copied into a
-			// task's sandbox egress by an operator company approval.
-			added, skipped, invalid, errMsgs := t.cs.AddScope(companyID, lines, a.Reason, false)
-			out := map[string]any{
-				"company_id": companyID,
-				"added":      added,
-				"skipped":    skipped,
-				"invalid":    invalid,
+			// Auto is the platform manager: its company management keeps working
+			// in one step. Every other agent must dry-run and then confirm under
+			// operator approval (§5.27).
+			if ri.AgentKey == "auto" && token == "" {
+				companyID, _, err := t.cs.UpsertCompany(company, a.Logo)
+				if err != nil {
+					return actool.Errorf("failed to create/get company: " + err.Error()), nil
+				}
+				// Agent-written rules are stored unapproved: they never enter a
+				// task's sandbox egress or scope-derived attribution.
+				added, skipped, invalid, errMsgs := t.cs.AddScope(companyID, lines, a.Reason, false)
+				out := map[string]any{
+					"company_id": companyID,
+					"added":      added,
+					"skipped":    skipped,
+					"invalid":    invalid,
+				}
+				if len(errMsgs) > 0 {
+					out["errors"] = errMsgs
+				}
+				return jsonResult(out)
 			}
-			if len(errMsgs) > 0 {
-				out["errors"] = errMsgs
+			inputs := make([]db.ScopeInput, 0, len(lines))
+			for _, line := range lines {
+				inputs = append(inputs, db.ScopeInput{Value: line})
+			}
+			actor := companyScopeActorKey(ctx)
+			if token == "" {
+				pv, err := t.cs.PreviewScopeWrite(company, a.Logo, inputs)
+				if err != nil {
+					return actool.Errorf("dry-run failed: " + err.Error()), nil
+				}
+				out := map[string]any{
+					"dry_run":                 true,
+					"company":                 pv.CompanyName,
+					"company_exists":          pv.CompanyExists,
+					"company_will_be_created": pv.CompanyWillBeCreated,
+					"name_will_change":        pv.NameWillChange,
+					"logo_will_change":        pv.LogoWillChange,
+					"rules":                   pv.Rules,
+					"will_add":                pv.WillAdd,
+					"will_skip":               pv.WillSkip,
+					"invalid":                 pv.Invalid,
+					"existing_rules":          pv.ExistingRules,
+					"assets_in_company":       pv.AssetsInCompany,
+					"approved_by_operator":    false,
+					"egress_impact":           "none: rules are stored unapproved (approved_by_operator=false) and never enter task_scope_egress or scope-derived asset attribution until an operator approves them",
+					"confirm_token":           issueCompanyScopeConfirm(actor, companyScopeBindingDigest(pv.Digest, a.Reason)),
+					"expires_in_seconds":      int(companyScopeConfirmTTL / time.Second),
+					"next":                    "No changes were made. To apply this exact change, call add_company_scope again with the same company, scope, reason, logo and this confirm_token. That call waits for operator approval.",
+				}
+				if pv.CompanyID > 0 {
+					out["company_id"] = pv.CompanyID
+				}
+				if pv.PreviousName != "" && pv.NameWillChange {
+					out["previous_name"] = pv.PreviousName
+				}
+				if len(pv.ValidationErrors) > 0 {
+					out["errors"] = pv.ValidationErrors
+				}
+				return jsonResult(out)
+			}
+			rec, ok := takeCompanyScopeConfirm(token, actor)
+			if !ok {
+				return actool.Errorf("invalid or expired confirm_token for this run: nothing was changed. Run the dry-run again (call add_company_scope without confirm_token) and confirm the new impact."), nil
+			}
+			pv, err := t.cs.PreviewScopeWrite(company, a.Logo, inputs)
+			if err != nil {
+				return actool.Errorf("confirm precheck failed: " + err.Error()), nil
+			}
+			if companyScopeBindingDigest(pv.Digest, a.Reason) != rec.digest {
+				return actool.Errorf("the company or its scope changed since the dry-run: nothing was changed. Run the dry-run again and confirm the new impact."), nil
+			}
+			actorID := ri.AgentKey
+			if actorID == "" {
+				actorID = t.worker
+			}
+			if actorID == "" {
+				actorID = "agent"
+			}
+			res, err := t.cs.ApplyAgentScopeProposal(company, a.Logo, inputs, a.Reason, db.CompanyScopeWriteAudit{
+				ActorType:      "agent",
+				ActorID:        actorID,
+				TaskID:         ri.TaskID,
+				ConversationID: intercept.ConvIDFromContext(ctx),
+			})
+			if err != nil {
+				return actool.Errorf("failed to apply company scope: " + err.Error()), nil
+			}
+			out := map[string]any{
+				"company_id":           res.CompanyID,
+				"company":              company,
+				"company_created":      res.CompanyCreated,
+				"added":                res.Added,
+				"skipped":              res.Skipped,
+				"invalid":              res.Invalid,
+				"approved_by_operator": false,
+				"audit":                "recorded",
+				"egress_impact":        "none",
+			}
+			if res.Renamed {
+				out["renamed"] = true
+			}
+			if len(res.Errors) > 0 {
+				out["errors"] = res.Errors
 			}
 			return jsonResult(out)
 		},

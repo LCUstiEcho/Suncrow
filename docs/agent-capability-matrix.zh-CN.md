@@ -170,12 +170,12 @@
   启动期 task-less 全局实例（worker 绑 `add_task_scope` 报无任务上下文，`set_goals`/`set_constraints`
   是可写任意 `task_id` 的委托包装）。现在任务运行从 `WithRunToolSet` 挂载的 per-task ToolSet 取这些
   域工具，作用于当前任务；`domainReg` 只留给 task-less 运行（Auto/手工 chat/自建 Agent）；缺 ToolSet 的
-  任务运行 fail-closed 不回退。`add_company_scope` 的显式重新绑定审批仍待办（§5.27）。
-- **【部分已修复】`add_company_scope` 默认绑定给任务级 planner/mainagent，但 handler 是全局公司 scope 写入。**
-  它按公司名创建/合并公司并触发全局资产重归因，没有 taskID/task scope 校验、没有 operator 审批，只在
-  triage 中拒绝。已把默认绑定收敛为仅 `auto`（新库 seed + 旧库一次性解绑迁移）；显式重新绑定任务级
-  Agent 时的审批/dry-run 仍未做（§5.27）。这是“默认权限面”问题，和 §5.26（额外绑定注入 task-less
-  实例，已修复）不同。
+  任务运行 fail-closed 不回退。`add_company_scope` 的显式重新绑定审批/dry-run/审计已落地（§5.27）。
+- **【已修复 §5.27】`add_company_scope` 默认绑定给任务级 planner/mainagent，但 handler 是全局公司 scope 写入。**
+  它按公司名创建/合并公司并把规则写入全局 `company_scope`，原实现没有 operator 审批，只在 triage 中拒绝。
+  已把默认绑定收敛为仅 `auto`（新库 seed + 旧库一次性解绑迁移）；显式重新绑定任务级 Agent 时改为
+  dry-run 影响面 + `confirm_token` + 代码内置不可委派的 operator 审批 + `audit_events` 审计，规则仍写入
+  `approved_by_operator=false`，不改变 `task_scope_egress`，也不会改变 scope 派生资产归因（§5.27）。
 - 逐 Agent 的 Skill/MCP/工具权限是否合理、目标默认分配见 §3.4；后端/UI 已有但 Agent 工具层缺失的能力、
   以及刻意保留给 operator 的能力见 §3.5。
 - `set_finding_severity` 已落地：standalone finding ID + 必填 `expected_severity` CAS + 必填 `reason`，
@@ -394,8 +394,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | Agent | 评估结论 | 主要依据 |
 |---|---|---|
 | `goals` | 权限面最窄且符合职责，已接入统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；已走 `AugmentTools/ToolResolve` + 代码 allowlist，tools 表的禁用/解绑/schema 覆盖对 goals 生效，`add_task_scope` 已入 catalog 默认集（§5.3 已修复） |
-| `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
-| `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
+| `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留，显式重绑走 dry-run+审批+审计（§5.27 已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
+| `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留，显式重绑走 dry-run+审批+审计（§5.27 已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 可见面已收紧（§5.20）；traffic 归属（§5.8）；Skill 附件已按运行目录快照（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 平台管理员/全局编排，默认集不含破坏性工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 已移出默认绑定，仅管理员显式绑定后可用，且每次执行强制 dry-run 一次性 token + operator 审批 + 审计（§5.17 已修复）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
 | `pentest` | 已收敛为 chat-only 渗透助手（方案 B） | 任务型默认绑定已移除（§5.2）、prompt 改为 chat 专用并只引用真实可得的工具、`api-recon` 移出默认可见性（§5.11 已修复）；required 下无 Bash/WebFetch（§5.9）；`run_seconds=0` 为交互式对话本意（§5.12） |
@@ -444,7 +444,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   继续走目标门禁/代理；工具级白名单已落地（§5.4 已修复），管理页可查看并限制实际暴露的工具。
 
 **迁移顺序。** 先修运行上下文和失败面（§5.9、§5.11、§5.19、§5.25、§5.13、§5.8），再移除默认集中的
-死绑定与越界写入（§5.2 已落地；§5.24、§5.27、§5.17 待办），最后补工具缺口（§3.5）和按角色的
+死绑定与越界写入（§5.2、§5.24、§5.17、§5.27 已落地），最后补工具缺口（§3.5）和按角色的
 Skill/MCP 推荐包；
 否则“改了默认分配”也可能只是把不可用工具换成另一个不可用工具。工具页已补代码级“作用域元数据”
 （`chat-capable` / `task-run` / `global-admin` / `destructive`，§5.2 已落地）：卡片与编辑页展示徽标，
@@ -1256,7 +1256,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       - 测试：`server/tool_resolve_task_scope_test.go` 的 `TestToolResolveTaskRunUsesPerTaskToolSet`
         （任务运行绑定 `add_task_scope` 写到当前任务、`set_goals` 带外任务 `task_id` 仍只写当前任务、
         `list_assets` 非 task-less 实例；task-less 运行仍走 registry 哨兵；缺 ToolSet 的任务运行不回退）。
-27. **【部分已修复】`add_company_scope` 是全局公司 scope 写入，却默认绑定给任务级 planner/mainagent。**
+27. **【已修复】`add_company_scope` 是全局公司 scope 写入，却默认绑定给任务级 planner/mainagent。**
     - 现状：`PlannerTools()` 与 `MainAgentTools()` 都包含 `add_company_scope`
       （`agent/tools.go:3203`、`agent/tools_insert.go:1061`），两者在任务运行中构造 ToolSet 时都注入了
       `CompanyStore`（`agent/planner.go:629`、`agent/mainagent.go:140`）。handler
@@ -1266,8 +1266,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       校验，仅 `refuseInTriage`。
     - 设计边界不等于无风险：`approved=false` 保证 agent 写入的规则不会被 operator 的 company approval
       复制进 task `task_scope_egress`，因此不扩大 sandbox egress（`server/company_scope_operator_approval_test.go:142`–`:176`、
-      `server/sandbox_company_egress_test.go`）。但它仍会改变全局公司 scope 与资产归因，影响其它任务与操作员
-      视图；`add_company_scope` 不在 `intercept.PersistenceTools` 中，不触发持久化审批。
+      `server/sandbox_company_egress_test.go`）。按最新代码复核，`recomputeAttributionTx` 只使用
+      `approved_by_operator=true` 的规则（`db/companies.go`，f57f6b17 起），因此未审批的 agent 规则也
+      不会改变 scope 派生资产归因；但调用仍会创建/改名公司并把未审批规则写入全局 `company_scope`，
+      影响其它任务与操作员视图；`add_company_scope` 不在 `intercept.PersistenceTools` 中，修复前不触发
+      任何审批。
     - 影响：planner/mainagent 在任务中会读取 worker 产出与目标侧证据（其中可能包含不可信内容），一次工具
       调用即可把任意域名/IP/CIDR/关键词写入某个公司（或创建新公司）并触发全局重归因；这不是任务内
       coverage 调整（`add_task_scope` 才是），而是平台级配置写入。Auto 拥有它属于平台管理职责，任务级
@@ -1286,8 +1289,24 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       不绑，`auto` 仍由 `seedAutoDefaultBindings` 绑定。`add_task_scope` 仍在 planner/mainagent 默认集中。
       测试：`agent/toolcatalog_test.go` 的 `TestAddCompanyScopeDefaultBinding`（三角色默认集不含、注册表保留、
       seed 只绑 `auto`）。
-    - 仍未做：显式重新绑定给任务级 Agent 时的 operator 审批 / dry-run 影响面 / 审计。当前显式绑定后
-      仍直接走 `approved=false` 的 `AddScope`（不扩大 `task_scope_egress`，但会立即改全局归因）。
+    - 已修复（显式重新绑定）：
+      - `agent/tools_insert.go`：非 `auto` 调用方改为两步。省略 `confirm_token` 时只调用
+        `db.CompanyStore.PreviewScopeWrite` 做只读 dry-run（公司是否存在/将创建、名称与 logo 是否变化、
+        将新增/跳过/无效规则数与校验错误、现有规则数、公司当前资产数、`egress_impact=none`），返回 10 分钟
+        有效、单次使用且绑定调用方 actor 与预览摘要的 `confirm_token`；带 token 的确认调用先重算预览，
+        摘要漂移或 token 无效则拒绝，通过后由 `db.CompanyStore.ApplyAgentScopeProposal` 在同一事务里
+        完成公司 upsert、`approved=false` 规则写入、`audit_events` 审计（`action=company.scope.agent_write`，
+        含 actor、task、conversation、reason、新增/跳过/无效计数与 `task_scope_egress_touched=false`），
+        审计写入失败则整体回滚。
+      - `intercept/company_scope_gate.go` + `guard/guard.go`：带 `confirm_token` 的 `add_company_scope`
+        调用由代码内置、不可委派的 operator 审批门控（`NonDelegable`、`Obligations=["company_scope"]`、
+        `risk=high`；allow 规则、重复批准、超时自动放行与 target-only guard 都不能跳过，仅更严格的
+        deny 规则可提前拦截）。`auto` 不传 token，仍一步直接管理公司，能力不回归。规则始终为
+        `approved_by_operator=false`，不写入 `task_scope_egress`。
+      - 测试：`intercept/company_scope_gate_test.go`、`guard/company_scope_gate_test.go`、
+        `db/company_scope_agent_test.go`（dry-run 只读与计数、未审批入库、审计行、审计失败整体回滚、
+        无 `task_scope_egress` 行）、`server/company_scope_operator_approval_test.go`（planner dry-run
+        不建公司、伪造 token 被拒、`auto` 直接生效、agent 规则不被 operator 再次批准提升进 egress）。
 28. **【已修复】Suggestion 去重身份与规则自动接受边界。**
     - 原问题：去重只按 `action + finding_id + input_digest + target_case_id`，摘要不含 `source`、
       `relation_kind`、`proposed_group_kind`、`proposed_severity`；规则自动接受也没有再校验 `sg.Source`，可能
@@ -1582,11 +1601,12 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     Auto 的显式全局编排能力（§5.26）。已落地：`WithRunToolSet`/`RunToolSetFrom` 挂载 per-task ToolSet，
     `ToolResolve` 在 `TaskID>0` 时从 `ts.AllDomainTools()` 取被绑定工具、无 ToolSet 时 fail-closed，
     `domainReg` 仅保留给 task-less 运行；测试 `server/tool_resolve_task_scope_test.go`。
-    （`add_company_scope` 显式重新绑定给任务级 Agent 的审批/dry-run/审计仍见 §5.27 遗留项。）
-27. **【部分已落地】P1：把 `add_company_scope` 移出任务级 Agent 默认集。** 已从 `PlannerTools()` /
+    （`add_company_scope` 显式重新绑定给任务级 Agent 的 dry-run/审批/审计已落地，见 §5.27。）
+27. **【已落地】P1：把 `add_company_scope` 移出任务级 Agent 默认集。** 已从 `PlannerTools()` /
     `MainAgentTools()` 移除，新库 seed 只绑 `auto`，旧库经 `seedCompanyScopeUnbindV2` 一次性摘除
-    planner/mainagent；`add_task_scope` 保留。**未落地：** 显式重新绑定给任务级 Agent 时的 operator
-    审批 / dry-run 影响面 / 审计（§5.27）。
+    planner/mainagent；`add_task_scope` 保留。显式重新绑定给任务级 Agent 时：只读 dry-run 返回影响面与
+    `confirm_token`，确认调用命中代码内置不可委派 operator 审批，写入与 `company.scope.agent_write`
+    审计同事务提交；规则保持 `approved=false`，不写 `task_scope_egress`；`auto` 仍一步直接管理（§5.27）。
 28. **【已落地】P1：修复 suggestion 去重身份与规则自动接受。** 去重摘要已纳入 `source`、`relation_kind`、
     `proposed_group_kind`、`proposed_severity`，自动接受前硬校验来源与基础关系类型，并补齐冲突测试（§5.28）。
 29. **【已落地】P2：给规则候选增加公平游标和组内完整遍历。** 基础规则与 composite 扫描都改为持久 keyset
@@ -1760,8 +1780,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   删除 reporter 后重建自定义触发器同样满足。
 - **公司 scope 写入边界：** 全新库的 planner/mainagent 默认工具集不含 `add_company_scope`；Auto 仍可
   执行平台级公司 scope 管理，agent 规则仍为 `approved=false`、不得进入 `task_scope_egress`；
-  `add_task_scope` 在 planner/mainagent 保留。（待补：给任务级 Agent 显式绑定时的 operator 审批 / 审计 /
-  影响面 dry-run。）
+  `add_task_scope` 在 planner/mainagent 保留。给任务级 Agent 显式绑定时，首次调用只返回 dry-run
+  影响面与 `confirm_token`（不写入），确认调用必须经代码内置不可委派 operator 审批并写
+  `company.scope.agent_write` 审计；伪造/过期 token 或预览后状态漂移一律拒绝。
 - **批量授权（Agent 编辑页）：** MCP/Skill 全选只发一次 `setAgentVisibility`；Tools 全选保留每个工具原有
   `agents`（不影响其它 Agent 绑定）、失败回滚并重读、保存期间禁止重复点击；`traffic_capture=false` 时不得
   全选被门控的 `traffic_search`/`traffic_get`；`enabled=false` 工具是否参与全选需按 §3.4 的最终产品决策

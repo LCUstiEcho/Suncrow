@@ -40,11 +40,12 @@ func TestStoreErrorFailsClosed(t *testing.T) {
 		}
 	}
 	for name, match := range map[string]func(string, []byte) (Decision, bool){
-		"Match":            ic.Match,
-		"MatchBlocking":    ic.MatchBlocking,
-		"MatchBuiltin":     ic.MatchBuiltin,
-		"MatchPersistence": ic.MatchPersistence,
-		"MatchDestructor":  ic.MatchDestructor,
+		"Match":                  ic.Match,
+		"MatchBlocking":          ic.MatchBlocking,
+		"MatchBuiltin":           ic.MatchBuiltin,
+		"MatchPersistence":       ic.MatchPersistence,
+		"MatchDestructor":        ic.MatchDestructor,
+		"MatchCompanyScopeWrite": ic.MatchCompanyScopeWrite,
 	} {
 		tool := "Bash"
 		if name == "MatchPersistence" {
@@ -53,6 +54,10 @@ func TestStoreErrorFailsClosed(t *testing.T) {
 		if name == "MatchDestructor" {
 			tool = "delete_assets_by_host"
 			input = []byte(`{"host":"example.com","confirm_token":"tok"}`)
+		}
+		if name == "MatchCompanyScopeWrite" {
+			tool = "add_company_scope"
+			input = []byte(`{"company":"Acme","scope":"acme.test","confirm_token":"tok"}`)
 		}
 		dec, ok := match(tool, input)
 		if !ok || dec.Action != "deny" || !strings.Contains(dec.Message, "could not be loaded") {
