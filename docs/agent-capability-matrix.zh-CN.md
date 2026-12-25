@@ -59,6 +59,11 @@
 > 共享 browser 的既有 target-gate/代理检查保留。
 > 同轮继续落地 §5.4 / §7-17：`agent_visibility.mcp_tool_name` 已进入运行时过滤。非空行只注入该 Agent 被选
 > 中的工具，`mcp_tool_name=''` 保持整台 server 授权；新增工具级白名单管理 API 与 Agent 编辑页复选区，
+> 同轮继续落地 §5.2 / §7-4 与 §7-15：系统工具目录新增代码级作用域元数据（`chat-capable` / `task-run` /
+> `global-admin` / `destructive`），`GET /api/tools` 返回并在 Tools 页与 Agent 编辑页标注；`task-run` 工具
+> 绑定到 chat Agent 时工具页给出明确告警，Agent 编辑页对 chat Agent 显示无任务上下文提示。Agent 新增
+> `chat_selectable` 字段与编辑页“手动对话”开关：自建 Agent 可设为仅工作流（聊天页选择器隐藏、
+> `POST /api/conversations` 拒绝手动会话），内置角色规则保持不变。
 > 并在批量可见性切换/停用再启用时保留限制，避免静默扩权。`scopesentry` Skill 补齐 `mcps: ScopeSentry`。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
@@ -396,7 +401,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `pentest` | 已收敛为 chat-only 渗透助手（方案 B） | 任务型默认绑定已移除（§5.2）、prompt 改为 chat 专用并只引用真实可得的工具、`api-recon` 移出默认可见性（§5.11 已修复）；required 下无 Bash/WebFetch（§5.9）；`run_seconds=0` 为交互式对话本意（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
 | `retester` | 分配最合理，最小且上下文自洽 | S + WebFetch 由 retest sandbox 支撑；仅 `get_finding_retest_context`/`record_finding_retest_result`；无默认 Skill/MCP；仅需堵住手工会话入口（§5.10）与 verdict 审计 |
-| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败或越界；工具作用域元数据/告警仍待办，§5.2）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 有沙箱运行上下文时已快照到运行目录（§5.19） |
+| 用户自建 chat Agent | 默认 S/WebFetch 依赖上下文，工具绑定无作用域提示 | required 下无 `SandboxRunInfo` 时 S/WebFetch 不可执行（§5.9）；仍可手动误绑任务型工具（必失败；工具作用域元数据与告警已落地，§5.2 已修复）；任务运行额外绑定 domain 工具已改用 per-task ToolSet（§5.26 已修复）；远程 MCP 不受 egress 约束（§5.15）；Skill 有沙箱运行上下文时已快照到运行目录（§5.19） |
 | triage 任务模式 | 最小 allowlist 设计正确，FC5 范围已统一 | 固定 17 个只读 + FC5，无 S/WebFetch/Skill/MCP/host；`list/get/review/suggestion` 共用同一“本任务 + 直接来源任务”范围谓词（§5.25 已修复） |
 
 **目标默认分配（建议）。** 不改变“默认保守、按需显式授权”的总原则，只收敛与运行上下文/职责不匹配的默认项。
@@ -441,10 +446,10 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 **迁移顺序。** 先修运行上下文和失败面（§5.9、§5.11、§5.19、§5.25、§5.13、§5.8），再移除默认集中的
 死绑定与越界写入（§5.2 已落地；§5.24、§5.27、§5.17 待办），最后补工具缺口（§3.5）和按角色的
 Skill/MCP 推荐包；
-否则“改了默认分配”也可能只是把不可用工具换成另一个不可用工具。工具页层面建议补“作用域元数据”
-（`chat-capable` / `task-run` / `global-admin` / `destructive`）并按组展示：`enabled=false` 的工具不建议
-进入“全选”的默认结果（当前全选只过滤 capture 门控的流量工具，仍会勾选 disabled 工具，形成重新启用后
-自动生效的潜伏绑定）。
+否则“改了默认分配”也可能只是把不可用工具换成另一个不可用工具。工具页已补代码级“作用域元数据”
+（`chat-capable` / `task-run` / `global-admin` / `destructive`，§5.2 已落地）：卡片与编辑页展示徽标，
+`task-run` 工具绑定到 chat Agent 时给出明确告警。仍待做：`enabled=false` 的工具仍会进入“全选”的默认结果
+（当前全选只过滤 capture 门控的流量工具，会勾选 disabled 工具，形成重新启用后自动生效的潜伏绑定）。
 
 ### 3.5 工具缺口评估：已实现 vs 未实现 / 刻意不开放
 
@@ -621,7 +626,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    `mcp_status`→auto/worker/pentest），首次 seed 与工具页“恢复默认”共用它；`seedTaskCredentialBindings`
    只绑 worker。旧库由 `seedAutoTaskToolUnbind`（flag `auto_task_tool_unbind_v1`）在
    `seedOrchestrationTools` 末尾一次性从 `auto`/`pentest` 摘除 `autoTaskOnlyTools`；之后用户主动重绑不会被
-   覆盖。**仍待办：** 工具作用域元数据、工具页阻止/告警、自建 chat Agent 的绑定提示。测试：
+   覆盖。**已落地（作用域元数据与告警，§5.2）：** `agent/tool_scope.go` 给出代码级作用域分类
+    （`chat-capable` / `task-run` / `global-admin`，另带 `destructive` 标记），`GET /api/tools` 为每个内置工具
+    附加 `scope`/`scope_note`/`destructive`；Tools 页卡片与编辑页展示徽标，`task-run` 工具绑定到 chat Agent
+    时显示“需要任务运行上下文、对话中调用会失败”的告警，Agent 编辑页对 chat Agent 显示同样的提示。
+    测试：`agent/tool_scope_test.go`（探索图封装工具必须分类为 task-run、auto/pentest 默认绑定不含 task-run）、
+    `server/tool_scope_api_test.go`。测试：
    `agent/toolcatalog_test.go` 的 `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
    `server/taskless_chat_default_bindings_test.go` 的 `TestAccessToolBindingsExcludeTasklessChat`、
    `TestAutoAndPentestTaskToolUnbindMigration`、`TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat`。
@@ -771,8 +781,10 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       `worker` 以及 `reporter`/`retester` 一律 400 并说明其工作流入口；用户自建 Agent 仍可建会话。聊天页
       `chat/page.tsx` 的 `chatAgents` 选择器同步排除 `reporter`/`retester`（Agents 管理页仍可编辑二者）。
       测试：`server/agent_chat_guard_test.go`（六类角色 400、`auto` 与自建 Agent 200）。
-      仍待做：用 `chat_selectable` 一类的数据字段替代代码里的 key 判断，让运维能为自建“仅触发器/仅工作流”
-      Agent 显式设成不可手聊（本项暂未改表结构）。
+      已落地：Agent 新增 `chat_selectable` 字段（迁移 `db/migrations/0175_agent_chat_selectable.sql`），
+      自建 Agent 可在 Agents 编辑页用“手动对话”开关设为仅工作流：`chatSelectableAgent` 拒绝其手动会话，
+      聊天页选择器按 `chat_selectable` 过滤（内置角色仍按 role 规则）；`PUT /api/agents/{key}/config` 支持
+      该字段（内置角色返回 400）。测试：`server/agent_chat_selectable_test.go`、`server/agent_chat_guard_test.go`。
 11. **【已修复 §5.11】`pentest` 的默认 prompt 按任务型 solo 流程编写，但 chat 工具面撑不起它。**
     `pentest` 是内置对话 Agent（`builtin=true`、`role=assistant`，聊天页可选，`db/db.go:341`），prompt
     来自 `pentestDefaultTmpl`（`agent/promptcatalog.go:40`）。该 prompt 明确要求使用
@@ -1472,7 +1484,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `seedAutoTaskToolUnbind` 一次性清理；`seedAutoDefaultBindings` 不再把 `autoTaskOnlyTools` 叠加给
    `auto`（§5.2、§5.7 已修复；`TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
    `TestAccessToolBindingsExcludeTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration` 覆盖）。
-   **仍待办：** 为任务型工具增加作用域元数据、工具页绑定阻止或告警、自建 chat Agent 的绑定提示。
+   **已落地（§5.2）：** 工具作用域元数据（`agent/tool_scope.go`）、`GET /api/tools` 的 `scope`/`scope_note`/`destructive`、
+   Tools 页与 Agent 编辑页的 `task-run` 绑定告警，以及自建 chat Agent 的上下文提示（见 §5.2 已落地说明与
+   `agent/tool_scope_test.go`、`server/tool_scope_api_test.go`）。
 5. **【已落地·方案 B】P1：对齐 `pentest` 的 prompt、默认绑定与运行上下文。** `pentestDefaultTmpl` 已重写为
    chat 专用（声明“对话不是任务运行”，只引用文件工具/`TodoWrite`/资产库/可选 `web_search`/Skill/MCP 与
    “仅注入时”的 `Bash`/`WebFetch`，任务型执行引导建任务或 Auto `spawn_task`），`agents.description`
@@ -1513,8 +1527,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `auto_prompt_orchestrator_v3` 一次性迁移（§5.18）。
 15. **【已落地·最小改动】P2：把工作流专用 Agent 从聊天选择器移除。** 聊天页选择器排除 `reporter`/
     `retester`，`POST /api/conversations` 用 `chatSelectableAgent` 拒绝非对话角色（含 `goals`/`planner`/
-    `mainagent`/`worker`）并提示正确入口；Agents 管理页继续保留编辑能力（§5.10）。仍待做：`chat_selectable`
-    这类数据字段（替代按 key 判断），让运维能自定义“仅工作流”的自建 Agent。
+    `mainagent`/`worker`）并提示正确入口；Agents 管理页继续保留编辑能力（§5.10）。已落地：`chat_selectable`
+    字段（迁移 0175）与 Agents 编辑页“手动对话”开关，自建 Agent 可显式设为仅工作流；聊天页按该字段过滤。
 16. **P2：明确 `web_search` 在 required 下的策略。** 它是 harness 级工具、不受 sandbox egress 管控；
     需由产品决定 required 下是否允许开启，并在设置页/工具页如实标注，不能让运维误以为“required=无任何
     出网”（§4.1、§4.4）。
@@ -1652,8 +1666,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   `get_finding_traffic`、`bind_finding_traffic`、`ask_operator` 与 access 工具；`pentest` 默认绑定不再包含
   chat 运行下必然报错的任务型工具（§5.2、§5.7 已落地：默认绑定 + 一次性清理迁移，
   `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、`TestAutoAndPentestTaskToolUnbindMigration`、
-  `TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat` 覆盖）。**仍待办：** 任务型工具被手动错误
-  绑定到无任务 Agent 时的阻止或明确告警（工具作用域元数据）。
+  `TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat` 覆盖）。**已落地：** 任务型工具被手动错误
+  绑定到无任务 Agent 时，Tools 页与 Agent 编辑页均给出明确告警（工具作用域元数据，§5.2）。
 - **`pentest` 可用性（§5.11 已落地·方案 B）：** `pentestDefaultTmpl` 已改为 chat 专用并只引用默认真实
   可得的工具（文件工具、`TodoWrite`、资产库 5 工具、可选 `web_search`/Skill/MCP 与“仅注入时”的
   `Bash`/`WebFetch`）；不再以“可完成 solo 渗透 / 产 finding”的入口自居，任务型执行引导建任务或 Auto

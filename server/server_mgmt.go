@@ -471,6 +471,7 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	// max_turns/run_seconds to 0.
 	var req struct {
 		Enabled          *bool `json:"enabled"`
+		ChatSelectable   *bool `json:"chat_selectable"`
 		MaxTurns         *int  `json:"max_turns"`
 		RunSeconds       *int  `json:"run_seconds"`
 		WebSearch        *bool `json:"web_search"`
@@ -489,6 +490,16 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	profileChanged := false
 	if req.Enabled != nil {
 		if err := pg.SetAgentEnabled(a.Key, *req.Enabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ChatSelectable != nil {
+		if a.Builtin {
+			writeErr(w, 400, "chat_selectable is only configurable for custom agents; built-in roles are fixed by code")
+			return
+		}
+		if err := pg.SetAgentChatSelectable(a.Key, *req.ChatSelectable); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -579,6 +590,9 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Enabled != nil {
 		resp["enabled"] = *req.Enabled
+	}
+	if req.ChatSelectable != nil {
+		resp["chat_selectable"] = *req.ChatSelectable
 	}
 	writeJSON(w, 200, resp)
 }
@@ -959,6 +973,18 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 	} else {
 		for _, tool := range ts {
 			tool.Calls = counts[tool.Key]
+		}
+	}
+	// Scope metadata is code-owned (agent.BuiltinToolScope), never stored in the
+	// tools table: the UI uses it to warn about task-run tools bound to taskless
+	// chat agents and to flag global-admin/destructive capabilities.
+	for _, tool := range ts {
+		if tool.System {
+			if sc, ok := agent.BuiltinToolScope(tool.Key); ok {
+				tool.Scope = sc.Scope
+				tool.ScopeNote = sc.Note
+				tool.Destructive = sc.Destructive
+			}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"tools": ts})

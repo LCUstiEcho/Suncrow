@@ -3103,6 +3103,7 @@ export const api = {
     key: string,
     patch: {
       enabled?: boolean;
+      chat_selectable?: boolean; // custom agents: workflow-only when false (hidden from the chat picker)
       llm_profile_id?: number | null; // number = bound; null = unbound (follow task/global); omitted = untouched
       max_turns?: number;
       run_seconds?: number;

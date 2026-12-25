@@ -43,6 +43,28 @@ const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
 // "the tool is installed but the agent cannot use it" should see that up front.
 const SCAN_NODE_TOOLS = new Set(["create_scan_job", "get_scan_status", "list_scan_results", "ingest_scan_output"]);
 
+// A taskless chat agent (built-in assistant, or a custom Agent that is
+// chat-selectable) cannot run a task-run tool: the handler needs a task run
+// context. The server sends `chat_selectable` on every Agent; the key fallback
+// keeps older payloads working.
+function isChatAgent(ag: Agent): boolean {
+  if (ag.chat_selectable !== undefined) return ag.chat_selectable;
+  return (!ag.builtin || ag.role === "assistant") && ag.key !== "reporter" && ag.key !== "retester";
+}
+
+function scopeBadge(tool: Tool): { label: string; title: string; danger?: boolean } | null {
+  if (tool.scope === "task-run") {
+    return { label: t("Task-run"), title: tool.scope_note || t("Requires a task run context") };
+  }
+  if (tool.scope === "global-admin") {
+    return { label: t("Global admin"), title: tool.scope_note || t("Changes panel-wide state") };
+  }
+  if (tool.destructive) {
+    return { label: t("Destructive"), title: t("Irreversible or destructive side effect"), danger: true };
+  }
+  return null;
+}
+
 function runtimeBadge(tool: Tool): { label: string; title: string } | null {
   if (SCAN_NODE_TOOLS.has(tool.key)) {
     return {
@@ -170,6 +192,8 @@ function ToolEditor({
 }) {
   // traffic tools can't be bound/enabled until the global traffic capture switch is on.
   const trafficGated = TRAFFIC_TOOL_KEYS.has(tool.key) && !captureOn;
+  const scope = scopeBadge(tool);
+  const chatBound = tool.scope === "task-run" ? agents.filter((ag) => bound.includes(ag.key) && isChatAgent(ag)) : [];
   const [state, dispatch] = React.useReducer(toolEditorReducer, tool, (initial) =>
     createToolEditorState(initial, toRows(initial.schema)),
   );
@@ -227,6 +251,25 @@ function ToolEditor({
             )}
           </div>
         )}
+        {scope && (
+          <div
+            className={
+              scope.danger
+                ? "border-destructive/40 bg-destructive/10 text-muted-foreground rounded-md border px-3 py-2 text-xs"
+                : "border-amber-500/40 bg-amber-500/10 text-muted-foreground rounded-md border px-3 py-2 text-xs"
+            }
+          >
+            <b>{scope.label}</b> — {scope.title}
+          </div>
+        )}
+        {chatBound.length > 0 && (
+          <div className="border-amber-500/40 bg-amber-500/10 text-muted-foreground rounded-md border px-3 py-2 text-xs">
+            {t(
+              "This tool requires a task run context. Bound to chat agents ({agents}), every call fails or returns nothing in manual chats.",
+              { agents: chatBound.map((a) => a.name).join(", ") },
+            )}
+          </div>
+        )}
         {/* binding + switch */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="grid gap-1.5">
@@ -244,6 +287,9 @@ function ToolEditor({
                   />
                   {ag.name}
                   <span className="text-muted-foreground font-mono text-xs">{ag.key}</span>
+                  {tool.scope === "task-run" && isChatAgent(ag) && (
+                    <span className="text-muted-foreground text-[10px]">({t("chat: no task context")})</span>
+                  )}
                 </div>
               ))}
               {agents.length === 0 && <span className="text-muted-foreground text-xs">{t("(no agents)")}</span>}
@@ -339,6 +385,7 @@ function ToolEditor({
 // ToolGridCard is one clickable tile in the catalog grid.
 function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
   const runtime = runtimeBadge(tool);
+  const scope = scopeBadge(tool);
   return (
     <button
       type="button"
@@ -369,6 +416,15 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
         {runtime && (
           <Badge variant="outline" className="px-1.5 py-0 text-[10px]" title={runtime.title}>
             {runtime.label}
+          </Badge>
+        )}
+        {scope && (
+          <Badge
+            variant="outline"
+            className={scope.danger ? "text-destructive px-1.5 py-0 text-[10px]" : "px-1.5 py-0 text-[10px]"}
+            title={scope.title}
+          >
+            {scope.label}
           </Badge>
         )}
         <Badge

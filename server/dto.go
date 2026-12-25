@@ -752,6 +752,9 @@ type AgentDTO struct {
 	TriggerRunMode     string `json:"trigger_run_mode"`
 	TriggerMergeMode   string `json:"trigger_merge_mode"`
 	TriggerMaxParallel int    `json:"trigger_max_parallel"`
+	// ChatSelectable is the effective rule (built-in role plus the stored
+	// chat_selectable switch): whether a manual conversation may use this Agent.
+	ChatSelectable bool `json:"chat_selectable"`
 	// binding counts (populated only by the list endpoint) — shown on agent cards.
 	McpCount   int `json:"mcp_count"`
 	SkillCount int `json:"skill_count"`
@@ -775,6 +778,7 @@ func agentDTO(a *db.Agent) AgentDTO {
 		TriggerRunMode:     a.TriggerRunMode,
 		TriggerMergeMode:   a.TriggerMergeMode,
 		TriggerMaxParallel: a.TriggerMaxParallel,
+		ChatSelectable:     chatSelectableAgent(a),
 	}
 }
 

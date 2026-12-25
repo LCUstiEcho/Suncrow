@@ -72,6 +72,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [preview, setPreview] = React.useState("");
   const [enabled, setEnabled] = React.useState(true);
   const [enabledSaving, setEnabledSaving] = React.useState(false);
+  const [chatSelectable, setChatSelectable] = React.useState(true);
+  const [chatSelectableSaving, setChatSelectableSaving] = React.useState(false);
   const [maxTurns, setMaxTurns] = React.useState("0");
   const [runSecs, setRunSecs] = React.useState("600");
   // "" = follow (unbound); otherwise a profile id string
@@ -129,6 +131,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         setMcpToolWhitelists(whitelists);
         setSkillVisible(d.visibility?.skill ?? []);
         setEnabled(d.agent?.enabled !== false);
+        setChatSelectable(d.agent?.chat_selectable !== false);
         setMaxTurns(String(d.agent?.max_turns ?? 0));
         setRunSecs(String(d.agent?.run_seconds ?? 600));
         setLlmProfileId(d.agent?.llm_profile_id != null ? String(d.agent.llm_profile_id) : "");
@@ -258,6 +261,26 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     } finally {
       setEnabledSaving(false);
+    }
+  }
+  async function applyChatSelectable(next: boolean) {
+    if (chatSelectableSaving) return;
+    const previous = chatSelectable;
+    setChatSelectableSaving(true);
+    setChatSelectable(next);
+    try {
+      await api.saveAgentConfig(agentKey, { chat_selectable: next });
+      toast.success(
+        next
+          ? t("Agent can be used for manual conversations")
+          : t("Agent is workflow-only: hidden from the chat picker and manual conversations are refused"),
+      );
+      reload();
+    } catch (e) {
+      setChatSelectable(previous);
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setChatSelectableSaving(false);
     }
   }
   // applyVis optimistically updates, persists, and toasts success/failure. On
@@ -436,6 +459,26 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               </span>
             </div>
           </div>
+          {isCustom && (
+            <div className="flex items-center gap-3 rounded-md border p-3">
+              <Switch
+                id="agent-chat-selectable"
+                checked={chatSelectable}
+                onCheckedChange={applyChatSelectable}
+                disabled={chatSelectableSaving}
+              />
+              <div className="grid gap-0.5">
+                <Label htmlFor="agent-chat-selectable" className="text-sm">
+                  {t("Manual chat")}
+                </Label>
+                <span className="text-muted-foreground text-xs">
+                  {t(
+                    "When off, this Agent is workflow-only: it stays editable and triggerable here, but it is hidden from the chat assistant picker and starting a manual conversation with it is refused.",
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
           {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
             <div className="grid gap-3 rounded-md border p-3">
               {showLLM && (
@@ -1032,6 +1075,13 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             </p>
           ) : null}
         </div>
+        {detail?.agent?.chat_selectable ? (
+          <p className="text-muted-foreground mb-3 text-[11px]">
+            {t(
+              "This Agent runs without a task context in manual chats: tools marked Task-run fail or return empty there. Bind them only when the Agent really runs inside a task.",
+            )}
+          </p>
+        ) : null}
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-muted-foreground text-xs">{t("Check the built-in tools bound to this Agent.")}</p>
           {eligibleTools.length > 0 && (
@@ -1064,6 +1114,21 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 {!tool.enabled && (
                   <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
                     {t("Disabled")}
+                  </Badge>
+                )}
+                {tool.scope === "task-run" && (
+                  <Badge variant="outline" className="px-1 py-0 text-[9px]" title={tool.scope_note}>
+                    {t("Task-run")}
+                  </Badge>
+                )}
+                {tool.scope === "global-admin" && (
+                  <Badge variant="outline" className="px-1 py-0 text-[9px]" title={tool.scope_note}>
+                    {t("Global admin")}
+                  </Badge>
+                )}
+                {tool.destructive && (
+                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
+                    {t("Destructive")}
                   </Badge>
                 )}
                 {gated ? (

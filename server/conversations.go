@@ -158,6 +158,9 @@ func chatSelectableAgent(a *db.Agent) bool {
 	if a == nil {
 		return false
 	}
+	if !a.ChatSelectable {
+		return false
+	}
 	if a.Builtin {
 		return a.Role == "assistant"
 	}

@@ -1279,7 +1279,12 @@ export default function ChatPage() {
   // workflow-only agents (started by their trigger / the finding retest panel) and
   // stay out of the manual chat selector too.
   const chatAgents = React.useMemo(
-    () => agents.filter((a) => (!a.builtin || a.role === "assistant") && a.key !== "reporter" && a.key !== "retester"),
+    () =>
+      agents.filter((a) =>
+        a.chat_selectable !== undefined
+          ? a.chat_selectable
+          : (!a.builtin || a.role === "assistant") && a.key !== "reporter" && a.key !== "retester",
+      ),
     [agents],
   );
   const agentFilterOptions = React.useMemo(() => {

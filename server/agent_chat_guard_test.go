@@ -54,4 +54,27 @@ func TestWorkflowOnlyAgentsCannotStartManualConversation(t *testing.T) {
 	if rec := post("custom_chat_guard"); rec.Code != http.StatusOK {
 		t.Fatalf("custom agent conversation rejected: %d body=%s", rec.Code, rec.Body.String())
 	}
+	// A custom Agent marked workflow-only is refused for manual conversations.
+	if err := m.pg.SetAgentChatSelectable("custom_chat_guard", false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post("custom_chat_guard"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("workflow-only custom agent conversation = %d body=%s, want 400", rec.Code, rec.Body.String())
+	}
+	a, err := m.pg.GetAgentByKey("custom_chat_guard")
+	if err != nil || a == nil {
+		t.Fatalf("reload custom agent: %v", err)
+	}
+	if a.ChatSelectable {
+		t.Fatal("chat_selectable=false was not persisted")
+	}
+	if dto := agentDTO(a); dto.ChatSelectable {
+		t.Fatal("DTO chat_selectable must mirror the manual-conversation guard")
+	}
+	if err := m.pg.SetAgentChatSelectable("custom_chat_guard", true); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post("custom_chat_guard"); rec.Code != http.StatusOK {
+		t.Fatalf("custom agent after re-enabling manual chat = %d body=%s", rec.Code, rec.Body.String())
+	}
 }

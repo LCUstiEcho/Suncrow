@@ -20,6 +20,10 @@ type Tool struct {
 	Exec        json.RawMessage `json:"exec"`     // custom tool execution spec (kind!=builtin)
 	Deferred    bool            `json:"deferred"` // deferred schema (via SearchExtraTools/ExecuteExtraTool)
 	Calls       int             `json:"calls"`    // runtime ledger aggregate; not stored in tools
+	// Code-owned scope metadata (see agent.BuiltinToolScope); not stored in tools.
+	Scope       string `json:"scope,omitempty"`
+	ScopeNote   string `json:"scope_note,omitempty"`
+	Destructive bool   `json:"destructive,omitempty"`
 }
 
 const toolCols = `key, system, description, schema, agents, enabled, kind, exec, deferred`

@@ -3397,6 +3397,7 @@ export interface Agent {
   role: string;
   builtin: boolean;
   enabled: boolean;
+  chat_selectable?: boolean; // effective rule: may this Agent be used for manual conversations
   llm_profile_id?: number | null; // bound LLM profile; null/absent = follow task/session/global
   max_turns?: number; // 0 = unlimited
   run_seconds?: number; // worker per-run wall-clock cap (seconds); 0 = unlimited
@@ -3526,6 +3527,10 @@ export interface Tool {
   exec?: Record<string, any>; // custom tool execution spec (kind!=builtin)
   deferred?: boolean; // schema deferred (SearchExtraTools/ExecuteExtraTool)
   calls?: number; // persistent runtime invocation count (older APIs may omit it)
+  // Code-owned scope metadata (read-only): where a binding can work and whether it is high risk.
+  scope?: "chat-capable" | "task-run" | "global-admin";
+  scope_note?: string;
+  destructive?: boolean;
 }
 
 // Runtime environment behind the tool catalog: what the panel image ships and
