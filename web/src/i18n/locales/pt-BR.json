@@ -6921,5 +6921,8 @@
   "Node name must be 1-120 characters.": "O nome do nó deve ter de 1 a 120 caracteres.",
   "Node renamed": "Nó renomeado",
   "Failed to rename node: {error}": "Falha ao renomear o nó: {error}",
-  "Save name": "Salvar nome"
+  "Save name": "Salvar nome",
+  "Task sandbox context": "Contexto de sandbox de tarefa",
+  "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Só é executado quando o chamador tem um contexto de sandbox de tarefa; conversas avulsas o omitem com SUNCROW_SANDBOX=required.",
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Capacidades base (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, além do acesso a Skills) são injetadas pelo código por Agent e não são linhas desta tabela; vincular, desvincular e ativar/desativar aqui aplicam-se apenas aos itens listados."
 }

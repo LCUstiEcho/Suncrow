@@ -754,9 +754,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     - 测试：`agent/chat_sandbox_tools_test.go`（required 无上下文不含 `Bash`/`WebFetch`、retest 上下文
       保留、沙箱关闭保留）与 `server/customtool_sandbox_context_filter_test.go`（`hostTools` 的可调用与
       deferred 两处过滤，沙箱关闭 / 任务上下文不受影响）；`go test ./agent` 全量与 server 相关用例通过。
-    - 仍待做：工具页仍未把“代码固定基础能力 / 需任务 sandbox 上下文”如实标注（§7 第 2 项）；若产品要
-      保留 `pentest` 单 Agent 渗透对话，仍需按上文第 2 条给它绑定独立的 operator 批准 scope 的 sandbox
-      会话；自定义工具在 required 下的拒绝提示文案是否也统一成“不可重试”的措辞可随后补。
+    - 已修复（工具页如实标注）：`web/src/app/(main)/system/tools/page.tsx` 在 System tools 页说明
+      “代码固定基础能力（Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch + Skill
+      访问）由代码按 Agent 注入、不是本表工具行”；`command`/`script`/`http` 自定义工具卡片显示
+      “需任务沙箱上下文”徽标，tooltip 说明 `SUNCROW_SANDBOX=required` 下独立对话不会注入，5 个
+      locale 同步。若产品要保留 `pentest` 单 Agent 渗透对话，仍需按上文第 2 条给它绑定独立的 operator
+      批准 scope 的 sandbox 会话（产品决策，不阻塞当前落地）。
 10. **工作流专用 Agent 混进了聊天页的 Agent 选择器。**
     `reporter`（Report writer）和 `retester`（Vulnerability Retest）是启动时自动创建的 `builtin=false`
     Agent（`server/orchestration.go:1073`、`server/finding_retests.go:222`），但它们不是普通对话助手：
@@ -865,8 +868,8 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       `set_goals`、`set_constraints`（后两者对 Auto 的全局委托语义不变）。测试：
       `server/orchestration_scope_test.go`（reporter 可读来源任务、越界拒绝、手工会话拒绝、Auto 仍可全局读）；
       `finding_workflow_test.go`、`orchestrator_tools_test.go` 的既有调用改为显式 auto/reporter 运行上下文。
-    - 仍待做：把“跨任意任务读取”做成可显式授予的自定义全局能力（当前固定只给 `auto`）；worker/planner 若被
-      额外绑定这些工具，目前只能读本任务。
+    - 可选后续增强（非阻塞、本轮不实施）：把“跨任意任务读取”做成可显式授予的自定义全局能力；当前固定
+      只给 `auto`，worker/planner 若被额外绑定这些工具只能读本任务（保持最小权限与 fail-closed）。
 14. **【已修复】平台配置更新工具把“未提供字段”当成清空或默认值。**
     - `update_custom_tool` 的 schema 把 `description`、`schema`、`agents`、`deferred`、`enabled`
       都描述为可选，缺失时 `enabled` 还默认成 `true`（`server/platform_tools.go:185`、`:198`），但
@@ -1510,7 +1513,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `hostTools(ctx)` 按 `SandboxRunInfo` 决定是否注入 Bash/WebFetch 与 command/script/http 自定义工具
    （含 deferred 广告），并在 prompt 说明无沙箱执行上下文；fail-closed 未放宽（§5.9）。中期方案（为
    `pentest` 提供独立 sandbox 会话）仍需产品决策，尚未实施。
-4. **【部分已落地】P1：处理无任务上下文的死绑定。** 已落地：`auto`/`pentest` 的默认绑定去掉任务型工具
+4. **【已落地】P1：处理无任务上下文的死绑定。** 已落地：`auto`/`pentest` 的默认绑定去掉任务型工具
    （`report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`、`ask_operator`、
    凭据工具、全部 `access_*`），`accessToolBindings`/`ask_operator`/凭据只默认绑任务角色，旧库由
    `seedAutoTaskToolUnbind` 一次性清理；`seedAutoDefaultBindings` 不再把 `autoTaskOnlyTools` 叠加给
@@ -1529,7 +1532,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
    `findingCallerTaskIDs` 并 fail-closed：手工 chat 一律拒绝，所属任务/触发来源可读写，继承只读（§5.8）。
 7. **【已落地】P1：隔离 reporter 的任务读取范围。** `delegateToTask` 按 server-owned 的
    `RunInfo.AgentKey` / `RunInfo.TaskID` / `SourceTasks` 收窄：`auto` 保留全局编排，其它调用方只能访问
-   自己的任务或触发来源任务，手工会话拒绝（§5.13）。仍待做：可显式授予的自定义全局能力。
+   自己的任务或触发来源任务，手工会话拒绝（§5.13）。可显式授予的自定义全局读取能力列为可选后续增强，
+   不在本轮范围，当前保持 fail-closed 最小权限。
 8. **【已落地】P1：统一 goals 的工具治理路径。** `goals` 现在经 `AugmentTools/ToolResolve` 解析三件工具
    （`set_goals`/`set_constraints`/`add_task_scope`）：DB 禁用、解绑、描述/schema 覆盖真实生效，
    Skill/MCP/host 增强与 Tool RAG 对它跳过，后置代码 allowlist 兜底；`add_task_scope` 进 catalog 默认集并

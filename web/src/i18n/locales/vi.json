@@ -6921,5 +6921,8 @@
   "Node name must be 1-120 characters.": "Tên nút phải từ 1 đến 120 ký tự.",
   "Node renamed": "Đã đổi tên nút",
   "Failed to rename node: {error}": "Không thể đổi tên nút: {error}",
-  "Save name": "Lưu tên"
+  "Save name": "Lưu tên",
+  "Task sandbox context": "Ngữ cảnh sandbox tác vụ",
+  "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Chỉ chạy khi bên gọi có ngữ cảnh sandbox tác vụ; hội thoại độc lập sẽ bỏ qua công cụ này khi SUNCROW_SANDBOX=required.",
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Các năng lực cơ bản (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, cùng quyền truy cập Skill) được mã chèn theo từng Agent và không phải dòng trong bảng này; thao tác liên kết, bỏ liên kết và bật/tắt tại đây chỉ áp dụng cho các công cụ được liệt kê."
 }

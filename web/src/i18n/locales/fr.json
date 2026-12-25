@@ -6921,5 +6921,8 @@
   "Node name must be 1-120 characters.": "Le nom du nœud doit contenir entre 1 et 120 caractères.",
   "Node renamed": "Nœud renommé",
   "Failed to rename node: {error}": "Échec du renommage du nœud : {error}",
-  "Save name": "Enregistrer le nom"
+  "Save name": "Enregistrer le nom",
+  "Task sandbox context": "Contexte sandbox de tâche",
+  "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Ne s'exécute que lorsque l'appelant dispose d'un contexte sandbox de tâche ; les discussions autonomes l'omettent avec SUNCROW_SANDBOX=required.",
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Les capacités de base (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, ainsi que l'accès aux Skills) sont injectées par le code pour chaque Agent et ne figurent pas dans ce tableau ; les actions de liaison, déliaison et activation/désactivation ici ne s'appliquent qu'aux outils listés."
 }

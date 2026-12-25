@@ -6921,5 +6921,8 @@
   "Node name must be 1-120 characters.": "节点名称长度需为 1-120 个字符。",
   "Node renamed": "节点已重命名",
   "Failed to rename node: {error}": "重命名节点失败：{error}",
-  "Save name": "保存名称"
+  "Save name": "保存名称",
+  "Task sandbox context": "需任务沙箱上下文",
+  "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "仅当调用方具备任务沙箱上下文时才可运行；SUNCROW_SANDBOX=required 下独立对话不会注入。",
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "基础能力（Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch 及 Skill 访问）由代码按 Agent 注入，不是本表中的工具行；在此绑定、解绑或启停只作用于下列工具。"
 }

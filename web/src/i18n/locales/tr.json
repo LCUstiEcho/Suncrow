@@ -6921,5 +6921,8 @@
   "Node name must be 1-120 characters.": "Düğüm adı 1-120 karakter olmalıdır.",
   "Node renamed": "Düğüm yeniden adlandırıldı",
   "Failed to rename node: {error}": "Düğüm yeniden adlandırılamadı: {error}",
-  "Save name": "Adı kaydet"
+  "Save name": "Adı kaydet",
+  "Task sandbox context": "Görev sandbox bağlamı",
+  "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Yalnızca çağıranın görev sandbox bağlamı olduğunda çalışır; SUNCROW_SANDBOX=required altında bağımsız sohbetler bunu eklemez.",
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Temel yetenekler (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch ve Skill erişimi) kod tarafından her Agent için enjekte edilir ve bu tabloda satır olarak yer almaz; buradaki bağlama, kaldırma ve etkinleştirme/devre dışı bırakma yalnızca listelenen araçlara uygulanır."
 }

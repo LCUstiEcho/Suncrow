@@ -66,6 +66,14 @@ function scopeBadge(tool: Tool): { label: string; title: string; danger?: boolea
 }
 
 function runtimeBadge(tool: Tool): { label: string; title: string } | null {
+  if (!tool.system && (tool.kind === "command" || tool.kind === "script" || tool.kind === "http")) {
+    return {
+      label: t("Task sandbox context"),
+      title: t(
+        "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.",
+      ),
+    };
+  }
   if (SCAN_NODE_TOOLS.has(tool.key)) {
     return {
       label: t("Scan node"),
@@ -536,6 +544,11 @@ export default function ToolsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
+              <p className="text-muted-foreground mb-3 rounded-md border px-3 py-2 text-xs">
+                {t(
+                  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.",
+                )}
+              </p>
               {systemTools.length === 0 ? (
                 <p className="text-muted-foreground py-6 text-center text-sm">
                   {query.trim()
