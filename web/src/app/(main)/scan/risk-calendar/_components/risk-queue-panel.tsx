@@ -1382,14 +1382,17 @@ export function RiskQueuePanel({ companyId }: { companyId?: number | null }) {
             </SelectContent>
           </Select>
           <Select value={strength} onValueChange={setStrength}>
-            <SelectTrigger className="h-8 w-36 text-xs">
+            <SelectTrigger
+              className="h-8 w-36 text-xs"
+              title={strength === "reliable" ? t("Excludes legacy product-name fallback matches") : undefined}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="reliable">{t("Priority queue (excludes weak fallback)")}</SelectItem>
+              <SelectItem value="reliable">{t("Priority queue")}</SelectItem>
               <SelectItem value="strong">{t("Exact version only")}</SelectItem>
               <SelectItem value="medium">{t("Evidence to verify")}</SelectItem>
-              <SelectItem value="weak">{t("Product-name fallback only")}</SelectItem>
+              <SelectItem value="weak">{t("Weak fallback only")}</SelectItem>
               <SelectItem value="all">{t("All matches")}</SelectItem>
             </SelectContent>
           </Select>
