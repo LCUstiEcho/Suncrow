@@ -89,6 +89,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -2452,10 +2453,11 @@ export default function AssetsPage() {
                     )}
                     max={3}
                     mono
+                    label={t("Open ports")}
                   />
                 </TableCell>
                 <TableCell>
-                  <CappedBadges items={asset.bound_domains ?? []} max={2} mono />
+                  <CappedBadges items={asset.bound_domains ?? []} max={2} mono label={t("Bound domains")} />
                 </TableCell>
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
@@ -2575,6 +2577,7 @@ export default function AssetsPage() {
                       <CappedBadges
                         items={[asset.web_server ?? "", ...(asset.technologies ?? [])].filter(Boolean)}
                         max={2}
+                        label={t("Fingerprint")}
                       />
                       <span className="flex min-w-0 gap-1.5 text-[10px] text-muted-foreground">
                         {asset.cdn_name && <span className="truncate">{asset.cdn_name}</span>}
@@ -2616,7 +2619,7 @@ export default function AssetsPage() {
                   <AssetPriorityCell asset={asset} />
                 </TableCell>
                 <TableCell>
-                  <CappedBadges items={paramsLabel(asset)} max={2} mono />
+                  <CappedBadges items={paramsLabel(asset)} max={2} mono label={t("Params")} />
                 </TableCell>
                 <TableCell>
                   <CompanyCell name={companyName(asset.company_id)} />
@@ -2884,25 +2887,73 @@ function serviceRowParts(asset: Asset): { title: string; subtitle: string } {
   return { title, subtitle };
 }
 
-function CappedBadges({ items, max, mono }: { items: string[]; max: number; mono?: boolean }) {
+function CappedBadges({
+  items,
+  max,
+  mono,
+  label,
+}: {
+  items: string[];
+  max: number;
+  mono?: boolean;
+  label?: string;
+}) {
   const clean = items.filter(Boolean);
   if (clean.length === 0) return <span className="text-muted-foreground text-xs">—</span>;
+  const shown = clean.slice(0, max);
+  const hidden = clean.slice(max);
   return (
     <span className="flex min-w-0 flex-wrap gap-1">
-      {clean.slice(0, max).map((item, index) => (
+      {shown.map((item, index) => (
         <Badge
           key={`${item}-${index}`}
           variant="outline"
-          className={cn("max-w-36 truncate text-[10px]", mono && "font-mono")}
+          className={cn("max-w-44 justify-start text-[10px]", mono && "font-mono")}
           title={item}
         >
-          {item}
+          <span className="min-w-0 truncate">{item}</span>
         </Badge>
       ))}
-      {clean.length > max && (
-        <Badge variant="secondary" className="text-[10px] tabular-nums">
-          +{clean.length - max}
-        </Badge>
+      {hidden.length > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex h-5 shrink-0 items-center justify-center rounded-4xl border border-transparent bg-secondary px-2 text-[10px] font-medium text-secondary-foreground tabular-nums transition-colors hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              title={t("{count} more", { count: hidden.length })}
+              aria-label={`${label ?? t("Show more")} · ${t("{count} more", { count: hidden.length })}`}
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              +{hidden.length}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            sideOffset={6}
+            className="w-80 max-w-[min(22rem,calc(100vw-2rem))] gap-2 p-3"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b pb-2">
+              <span className="min-w-0 truncate font-medium text-xs">{label ?? t("Show more")}</span>
+              <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">+{hidden.length}</span>
+            </div>
+            <div className="scrollbar-soft max-h-64 space-y-1 overflow-y-auto pr-1">
+              {hidden.map((item, index) => (
+                <div
+                  key={`${item}-${index}`}
+                  className={cn(
+                    "break-words rounded-md border border-border/70 bg-muted/25 px-2 py-1.5 text-[11px] leading-relaxed",
+                    mono && "font-mono",
+                  )}
+                >
+                  {item}
+                </div>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
       )}
     </span>
   );
