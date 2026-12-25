@@ -40,6 +40,9 @@
 > 同轮还落地 §5.11 / §7-5：`pentest` 定为 chat-only 渗透测试助手（prompt 重写为 chat 专用并只用真实
 > 可得的工具，`agents.description` 同步，旧库由 `reseedPentestPrompt` 一次性迁移，`api-recon` 移出其
 > 默认 Skill 可见性）；任务型执行统一引导到任务或 Auto `spawn_task`。
+> 同轮还落地 §5.3 / §7-8：`goals` 改走 `AugmentTools/ToolResolve` + 代码 allowlist（DB 禁用/解绑/描述与
+> schema 覆盖生效，Skill/MCP/host 增强与 Tool RAG 跳过），`add_task_scope` 进 catalog 默认集并有旧库
+> 一次性补绑 `seedGoalsAddTaskScopeBinding`，`set_goals` 不可用时在调用模型前 fail-fast。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -194,7 +197,7 @@
 
 | Agent / 形态 | 运行方式 | 默认 Skill | 默认 MCP | 说明 |
 |---|---|---|---|---|
-| `goals` | 任务初始化时一次性目标拆解 | 无 | 无 | 不经过 `AugmentTools/ToolResolve`，配置的 Skill/MCP 也不会加载 |
+| `goals` | 任务初始化时一次性目标拆解 | 无 | 无 | 走 `AugmentTools/ToolResolve`（§5.3 已修复）+ 代码 allowlist；加载 Skill/MCP 的增强被跳过 |
 | `planner` | 每轮任务规划 | 无 | 无 | Skill/MCP 可由 UI 追加授权 |
 | `mainagent` | 人机界面与任务编排 | 无 | 无 | 无 SDK 文件、Shell 和 WebFetch 工具 |
 | `worker` | 领取并执行单个 intent | `api-recon` | 无 | Skill/MCP 可按需追加 |
@@ -250,8 +253,13 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 ### 3.3 默认有效工具
 
 - **`goals`**：`set_goals`、`set_constraints`；有真实资产库和 task_id 时额外得到 `add_task_scope`。
-  没有 S、`WebFetch`、interactive shell、Skill 或 MCP。工具直接在 `agent/goals.go:186` 构造，
-  catalog 中也没把 `add_task_scope` 声明为 goals 的默认工具。
+  没有 S、`WebFetch`、interactive shell、Skill 或 MCP。**自 §5.3 起**三个工具都经
+  `AugmentTools/ToolResolve` 解析（`RunInfo{TaskID, AgentKey:"goals"}` + per-task ToolSet）：tools 表的
+  `enabled`、是否绑定 `goals`、描述/schema 覆盖全部生效；`add_task_scope` 已进入 `BuiltinToolSeeds`
+  的 goals 默认集（旧库由 `seedGoalsAddTaskScopeBinding` 一次性补绑）。`AugmentTools` 对 goals 跳过
+  Skill/MCP/host 增强与 Tool RAG；其后再用代码 allowlist 仅保留这三个工具。若 `set_goals` 被禁用/解绑，
+  运行在调用模型前直接返回 `ErrGoalDecompositionSetGoalsUnavailable`；`add_task_scope` 缺失时不再注入
+  “register the test asset scope” 提示尾。
 - **`planner`**：默认是 S、`WebFetch`、PlannerTools 和 `get_finding_traffic`；capture 开启时再增加 TA7。
   `get_finding_traffic` 读取已绑定证据，不依赖 capture。PlannerTools 含 `graph_overview`、`lease_status`、`wait_for_lease`、
   `list_findings`、`list_facts`、`node_detail`、`knowledge_lookup`、`expand_digest`、`get_worker_output`、
@@ -363,7 +371,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 
 | Agent | 评估结论 | 主要依据 |
 |---|---|---|
-| `goals` | 权限面最窄且符合职责；但绕过统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；但目录/解绑/禁用对 goals 不生效，catalog 未声明 `add_task_scope`（§5.3） |
+| `goals` | 权限面最窄且符合职责，已接入统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；已走 `AugmentTools/ToolResolve` + 代码 allowlist，tools 表的禁用/解绑/schema 覆盖对 goals 生效，`add_task_scope` 已入 catalog 默认集（§5.3 已修复） |
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留（§5.27 部分已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
 | `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息/附件需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 泄露全局 MCP（§5.20）；traffic 归属（§5.8）；Skill 附件不可达（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
@@ -378,7 +386,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 
 | Agent | 默认 Skill | 默认 MCP | 建议默认工具（目标态） | 明确移出默认 / 显式 opt-in |
 |---|---|---|---|---|
-| `goals` | 无 | 无 | `set_goals`、`set_constraints`、`add_task_scope`（本任务） | 其它全部；标记为代码固定/不可配置，或接入统一装配 |
+| `goals` | 无 | 无 | `set_goals`、`set_constraints`、`add_task_scope`（本任务，**已接入统一装配+allowlist**） | 其它全部（Skill/MCP/host 增强对 goals 跳过，多余绑定被 allowlist 丢弃） |
 | `planner` | 无（可按领域推荐只读评审类，默认关） | 无 | 图/finding/fact/资产/公司只读、`expand_digest`、`knowledge_lookup`、`upsert_hypothesis`、`record_capability`、`add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、`steer_work`、`report_finding`、`add_task_scope`、`list_untested_assets`、优先级工具、`create_scan_job`/`get_scan_status`/`list_scan_results`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP |
 | `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
 | `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
@@ -601,10 +609,22 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    `agent/toolcatalog_test.go` 的 `TestTaskOnlyToolsNotDefaultBoundToTasklessChat`、
    `server/taskless_chat_default_bindings_test.go` 的 `TestAccessToolBindingsExcludeTasklessChat`、
    `TestAutoAndPentestTaskToolUnbindMigration`、`TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat`。
-3. **`goals` 绕过统一工具治理。**
+3. **【已修复 §5.3】`goals` 绕过统一工具治理。**
    `goals` 直接构造固定工具并启动 session，不经过 `AugmentTools/ToolResolve`；它实际还硬编码了 catalog
    未声明为 goals 默认工具的 `add_task_scope`。因此 UI 解绑、禁用和 schema 覆盖对 goals 不生效。建议让
    goals 走统一装配并保留代码 allowlist，或明确标记为不可配置角色。
+   - **已落地：** `agent/goals.go` 的 `DecomposeGoalsWithProvider` 先构造 base
+     （`set_goals`、`set_constraints`，有资产库与 task_id 时加 `add_task_scope`），带上
+     `RunInfo{TaskID, ExplorationID, AgentKey:"goals"}` 与 `WithRunToolSet(ctx, tsx)` 调
+     `AugmentTools(gctx, "goals", base)`，再按 `goalDecomposerTools` allowlist 过滤。
+     `agent/assembly.go` 对 `agentKey=="goals"` 跳过 Skill/MCP/host 增强与 Tool RAG（仍走 `ToolResolve`）；
+     `agent/toolcatalog.go` 的 `builtinToolsByAgent()["goals"]` 增加 `add_task_scope`（旧库由
+     `server/orchestration.go` 的 `seedGoalsAddTaskScopeBinding`，flag `goals_add_task_scope_binding_v1`
+     一次性补绑）。`set_goals` 被治理掉时在调用模型前返回 `ErrGoalDecompositionSetGoalsUnavailable`；
+     `goalsScopeTail` 仅在 `add_task_scope` 仍在解析结果里时追加。测试：
+     `agent/goals_governance_test.go`（resolver 收到 agentKey=goals、描述覆盖到达模型请求、去掉
+     `set_goals` 立刻报错且不调模型、scope 提示尾跟随解析结果、allowlist 过滤）与
+     `server/goals_tool_binding_test.go`（三工具绑定含 goals + 旧库迁移补绑）。
 4. **MCP 缺少工具级最小权限。**
    一个可见 MCP server 会把全部工具注入，`mcp_tool_name` 字段目前没有落到查询和过滤层。对大型或混合
    用途 MCP，建议补工具级 allowlist，并在 Agent 页面展示实际暴露的工具数。
@@ -1415,7 +1435,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 7. **【已落地】P1：隔离 reporter 的任务读取范围。** `delegateToTask` 按 server-owned 的
    `RunInfo.AgentKey` / `RunInfo.TaskID` / `SourceTasks` 收窄：`auto` 保留全局编排，其它调用方只能访问
    自己的任务或触发来源任务，手工会话拒绝（§5.13）。仍待做：可显式授予的自定义全局能力。
-8. **P1：统一 goals 的工具治理路径。** 让 DB 禁用、schema 覆盖和代码固定工具的行为一致。
+8. **【已落地】P1：统一 goals 的工具治理路径。** `goals` 现在经 `AugmentTools/ToolResolve` 解析三件工具
+   （`set_goals`/`set_constraints`/`add_task_scope`）：DB 禁用、解绑、描述/schema 覆盖真实生效，
+   Skill/MCP/host 增强与 Tool RAG 对它跳过，后置代码 allowlist 兜底；`add_task_scope` 进 catalog 默认集并
+   有旧库一次性补绑；`set_goals` 不可用时在调用模型前给出可操作错误（§5.3）。
 9. **【已落地】P1：统一 Finding ID 语义。** 新工具只接受 standalone ID；`update_finding_report` 增加显式
    `finding_node_id`，`finding_id` 作为同一 node id 的 legacy alias 保留，二者冲突拒绝，成功回执同时给出
    两类 ID（§5.6 已修复；`TestUpdateFindingReportNodeIDParamMigration`、
@@ -1610,8 +1633,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   required 下开关打开时的行为符合产品策略（允许或明确禁用），并有对应断言或说明。
 - **默认绑定叠加：** 为 `orchestrationTools()` 新增工具时，能用一条测试断言其最终 `agents` 绑定与产品意图
   一致，不会因 `seedOrchestrationTools`/`seedAutoDefaultBindings` 的叠加被意外绑给 `auto`。
-- **goals 治理：** 如果声明沿用 DB 工具治理，则禁用、描述/schema 覆盖和绑定结果必须在 goals 运行中真实生效；
-  如果声明为代码固定角色，则工具页不得暗示这些配置会影响 goals。
+- **goals 治理（§5.3 已落地）：** goals 走 DB 工具治理——禁用、描述/schema 覆盖和绑定结果在 goals 运行中
+  真实生效（`TestGoalsRunHonoursToolResolve`）；Skill/MCP/host 增强与 Tool RAG 对 goals 跳过；
+  `goals_add_task_scope_binding_v1` 保证旧库 `add_task_scope` 绑定到 goals；`set_goals` 被禁用/解绑时
+  运行直接报 `ErrGoalDecompositionSetGoalsUnavailable`，不调模型。
 - **MCP 最小权限：** 若实现 `mcp_tool_name` 过滤，非空选择只暴露指定工具，空值行保持 server 级授权语义；
   若暂不实现，文档和 UI 必须明确“一台 server 全量暴露”。
 - **MCP 状态可见性：** `worker`、`pentest` 调用 `mcp_status` 时只能看到自己可见（含可见 Skill 门控）的

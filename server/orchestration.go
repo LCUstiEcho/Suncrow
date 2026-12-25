@@ -847,6 +847,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.upgradeReporterPromptLanguage() // reporter report language follows the operator (output language rule) (one-time)
 	s.reseedPentestPrompt()           // pentest prompt rewritten for the chat-only runtime (one-time, §5.11)
+	s.seedGoalsAddTaskScopeBinding()  // goals now resolves its tools via the tools table → add_task_scope must be bound (one-time, §5.3)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
 	s.seedFindingVerificationSchema()      // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
@@ -1502,6 +1503,23 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 // they had been added to WorkerTools(), so any DB that ran that migration lost them.
 // Fresh DBs already have them via WorkerTools() and this is a harmless no-op there.
 // One-shot + flag-guarded so a user who later deliberately unbinds them isn't overridden.
+// seedGoalsAddTaskScopeBinding adds add_task_scope to the goals agent's default
+// bindings ONCE on existing DBs. SeedTool is first-insert-only, so the new
+// catalog default (BuiltinToolSeeds now lists goals for add_task_scope) never
+// reaches an already-seeded row; without this, the goals run — which goes
+// through ToolResolve since §5.3 — would lose the scope tool on old DBs.
+func (s *Server) seedGoalsAddTaskScopeBinding() {
+	const flag = "goals_add_task_scope_binding_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("goals", []string{"add_task_scope"}); err != nil {
+		log.Printf("[goals] add_task_scope default binding failed: %v", err)
+		return // flag not set; retried on next startup
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
 // seedTaskCredentialBindings binds the task-credential tools onto worker ONCE
 // (guarded by a settings flag), so existing DBs seeded before #3 still get them -
 // fresh DBs already have them via WorkerTools(). Pentest is a task-less chat and no

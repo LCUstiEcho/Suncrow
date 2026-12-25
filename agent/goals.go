@@ -108,6 +108,41 @@ var ErrGoalDecompositionEmptyInput = errors.New("goal decomposition requires a n
 // structured tool-call contract failure (ErrGoalDecompositionContract).
 var ErrGoalDecompositionNoProvider = errors.New("goal decomposition failed: no LLM provider configured")
 
+// ErrGoalDecompositionSetGoalsUnavailable reports that set_goals is disabled or
+// no longer bound to the goals agent in the tools table. The goals run goes
+// through ToolResolve now (§5.3), so a governed-off set_goals is honoured with
+// an actionable error instead of a silent tool-call retry loop.
+var ErrGoalDecompositionSetGoalsUnavailable = errors.New("goal decomposition requires the set_goals tool: enable it and keep it bound to the goals agent on the Tools page")
+
+// goalDecomposerTools is the code-owned allowlist for the goals run: the tools
+// table decides whether each of them is enabled and bound to "goals" and may
+// override its description/schema, but nothing outside this list is ever
+// injected into the decomposer.
+var goalDecomposerTools = map[string]bool{
+	"set_goals":       true,
+	"set_constraints": true,
+	"add_task_scope":  true,
+}
+
+func filterGoalsTools(tools []actool.CoreTool) []actool.CoreTool {
+	out := make([]actool.CoreTool, 0, len(tools))
+	for _, t := range tools {
+		if goalDecomposerTools[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func goalsToolPresent(tools []actool.CoreTool, name string) bool {
+	for _, t := range tools {
+		if t.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // goalsStrictRetryPrompt is sent once when the initial goal decomposition run
 // finishes without persisting any non-empty goal via a structured set_goals
 // tool call (e.g. the model emitted set_goals in plain text instead).
@@ -180,15 +215,37 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// would inject the description twice. System prompt stays pure static instructions.
 	sys := renderSystem("goals", goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
 	sys += goalsQualityTail
-	// set_constraints is always available (it does not depend on the asset store): the body
-	// already contains the "extract operation constraints before decomposing goals" step
-	// (wording editable on the agent edit page); here we only need to wire the tool.
-	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}
+	// Base tools: set_goals + set_constraints always exist in code (both use the
+	// task's store only), add_task_scope only when we have a real asset store and
+	// a task to write to.
+	base := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}
 	// Wire add_task_scope only when we have a real asset store + task to write to.
-	// The scope-extraction tail is appended in lockstep so the prompt never asks for
-	// a tool that isn't present.
 	if as != nil && taskID > 0 {
-		tools = append(tools, tsx.addTaskScope())
+		base = append(base, tsx.addTaskScope())
+	}
+	// Route goals through the shared assembly so the tools table stays
+	// authoritative for these tools: a disabled row or a row that no longer
+	// binds "goals" takes effect here, and description/schema overrides apply
+	// (§5.3). AugmentTools adds no Skill/MCP/host tools for goals; the allowlist
+	// below drops anything else ToolResolve might inject from extra bindings.
+	ri := RunInfoFrom(ctx)
+	ri.TaskID = taskID
+	if ri.ExplorationID == 0 {
+		ri.ExplorationID = explorationID(ts)
+	}
+	ri.AgentKey = "goals"
+	gctx := WithRunToolSet(WithRunInfo(ctx, ri), tsx)
+	tools, def, cleanup := AugmentTools(gctx, "goals", base)
+	defer cleanup()
+	tools = filterGoalsTools(tools)
+	if !goalsToolPresent(tools, "set_goals") {
+		// set_goals is the only way the decomposer persists anything: fail fast
+		// with an actionable error instead of letting the model spin.
+		return nil, ErrGoalDecompositionSetGoalsUnavailable
+	}
+	if goalsToolPresent(tools, "add_task_scope") {
+		// The scope-extraction tail is appended in lockstep: the prompt never asks
+		// for a tool that isn't actually in this run's tool list.
 		sys += goalsScopeTail
 	}
 	userMsg := "Task goal:\n" + trimmedGoal
@@ -203,10 +260,11 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 			emit(r)
 		}
 	}
+	system, boundary := deferredSystem(sys, def)
 	session := newSession(agentcore.Options{
 		Provider:               prov,
-		SystemPrompt:           []string{sys},
-		DynamicBoundary:        1, // the whole static system prompt gets a cache breakpoint across the turns
+		SystemPrompt:           system,
+		DynamicBoundary:        boundary,
 		Tools:                  tools,
 		PermissionMode:         acperm.ModeBypass,
 		DisableBackgroundTasks: true,

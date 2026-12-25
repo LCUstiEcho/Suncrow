@@ -51,11 +51,13 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		"mainagent": ts.MainAgentTools(),
 		"planner":   ts.PlannerTools(),
 		"worker":    ts.WorkerTools(),
-		// goals (the goal decomposer) binds set_goals + set_constraints by default: it
-		// uses them to write the decomposed goals and extracted operation constraints
-		// into the store. Shares the same managed tools with mainagent; the web UI can
-		// edit description/schema and check them per agent.
-		"goals": {ts.setGoals(), ts.setConstraints()},
+		// goals (the goal decomposer) binds set_goals + set_constraints + add_task_scope
+		// by default: it writes the decomposed goals, the extracted operation
+		// constraints and the explicit test asset scope into the task. Shares the same
+		// managed tools with mainagent; the web UI can edit description/schema and
+		// check them per agent, and §5.3 routes the goals run through ToolResolve so
+		// those settings actually apply.
+		"goals": {ts.setGoals(), ts.setConstraints(), ts.addTaskScope()},
 		// auto binds the orchestration/goal/constraint + asset tools by default;
 		// other domain tools can be checked on demand in the UI. Task-context-only
 		// tools (report_finding, the access_* plane) are NOT default-bound: Auto runs

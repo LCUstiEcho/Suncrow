@@ -67,10 +67,16 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out     = base
 	)
 	triage := RunInfoFrom(ctx).TaskMode == db.TaskModeTriage
+	// goals is a one-shot, code-allowlisted decomposer: its tools come only from
+	// its per-task ToolSet and the tools table, never from Skill/MCP/host
+	// augmentation (even if visibility rows exist for it) and never from Tool
+	// RAG pruning (§5.3). It still goes through ToolResolve below, so the tools
+	// table remains authoritative for enabled/binding/description/schema.
+	codeOnly := triage || agentKey == "goals"
 	// Copy each hook once under its lock, then call it outside the lock.
 	// Triage runs skip the skill/MCP/host augmentation entirely: they must not
 	// reach any extra tool source (and must not spawn MCP subprocesses).
-	if augment := ToolAugment(); augment != nil && !triage {
+	if augment := ToolAugment(); augment != nil && !codeOnly {
 		var extra []actool.CoreTool
 		var cl func()
 		extra, def, cl = augment(ctx, agentKey)
@@ -101,7 +107,7 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out = dropCoverageOnlyTools(out)
 	}
 	// Tool RAG (off by default): lexical projection of the bound list; only removes.
-	if !triage {
+	if !codeOnly {
 		out = applyToolRAG(ctx, agentKey, out, def.Deferred, bm25Score)
 	}
 	if triage {
