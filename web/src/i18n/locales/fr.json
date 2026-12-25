@@ -3353,6 +3353,7 @@
   "Failed to load scan nodes: {error}": "Échec du chargement des nœuds de scan : {error}",
   "Scan nodes": "Nœuds de scan",
   "Config & monitoring": "Configuration et surveillance",
+  "Collection center": "Centre de collecte",
   "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.": "Le nœud local intégré est prêt sans enrôlement. Les nœuds distants récupèrent le travail avec un jeton éphémère à usage unique et ne reçoivent jamais les identifiants de la base de données.",
   "Deploy remote node": "Déployer un nœud distant",
   "local": "local",

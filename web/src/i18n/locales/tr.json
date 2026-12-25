@@ -3353,6 +3353,7 @@
   "Failed to load scan nodes: {error}": "Tarama düğümleri yüklenemedi: {error}",
   "Scan nodes": "Tarama düğümleri",
   "Config & monitoring": "Yapılandırma ve izleme",
+  "Collection center": "Toplama merkezi",
   "The built-in local node is ready without enrollment. Remote nodes pull work with a short-lived, single-use token and never receive database credentials.": "Yerleşik yerel düğüm kayıt olmadan hazırdır. Uzak düğümler kısa ömürlü, tek kullanımlık bir jetonla iş çeker ve veritabanı kimlik bilgilerini asla almaz.",
   "Deploy remote node": "Uzak düğüm dağıt",
   "local": "yerel",
