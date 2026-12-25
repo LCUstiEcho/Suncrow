@@ -109,12 +109,110 @@ function priorityScoreClass(band: string): string {
   }
 }
 
+// The backend stores the English selection reason text in score reasons. Map
+// known reasons explicitly so every one is translated in the active locale;
+// unknown future reasons fall back to the original text.
+const PRIORITY_SELECTION_REASON_LABELS = {
+  "Technical profile has missing fields; gather low-impact fingerprints before targeted validation.":
+    "Technical profile has missing fields; gather low-impact fingerprints before targeted validation.",
+  "An active server-verified finding is linked to this asset; review its evidence before repeating discovery scans.":
+    "An active server-verified finding is linked to this asset; review its evidence before repeating discovery scans.",
+  "Current exposure and concrete matched threat intelligence support a preliminary priority score. External CVE intelligence is not proof of exploitability.":
+    "Current exposure and concrete matched threat intelligence support a preliminary priority score. External CVE intelligence is not proof of exploitability.",
+  "Current weakness evidence and exposure support a preliminary priority score.":
+    "Current weakness evidence and exposure support a preliminary priority score.",
+  "Profile fields are populated, but risk evidence coverage is insufficient for a numeric priority score.":
+    "Profile fields are populated, but risk evidence coverage is insufficient for a numeric priority score.",
+  "A web endpoint has a direct HTTP observation; no current weakness candidate is precisely linked to its URL.":
+    "A web endpoint has a direct HTTP observation; no current weakness candidate is precisely linked to its URL.",
+  "A current direct HTTP observation and URL-matched scanner candidate support this preliminary priority score.":
+    "A current direct HTTP observation and URL-matched scanner candidate support this preliminary priority score.",
+  "The endpoint lacks a current exposure or weakness combination required by the legacy scoring gate.":
+    "The endpoint lacks a current exposure or weakness combination required by the legacy scoring gate.",
+  "The port-level observation is stale; refresh service data before targeted validation.":
+    "The port-level observation is stale; refresh service data before targeted validation.",
+  "The latest port-level observation does not report an open service.":
+    "The latest port-level observation does not report an open service.",
+  "Current service exposure and entry-matched weakness or product/version threat intelligence support this preliminary priority score. External CVE intelligence is not proof of exploitability.":
+    "Current service exposure and entry-matched weakness or product/version threat intelligence support this preliminary priority score. External CVE intelligence is not proof of exploitability.",
+  "A directly observed open network service is available; entry-specific weakness evidence is not linked yet.":
+    "A directly observed open network service is available; entry-specific weakness evidence is not linked yet.",
+  "The port-level observation is stale; its inspection value reflects the need to refresh the service profile.":
+    "The port-level observation is stale; its inspection value reflects the need to refresh the service profile.",
+  "The latest observation does not report an open service; it remains a low-conviction inspection candidate.":
+    "The latest observation does not report an open service; it remains a low-conviction inspection candidate.",
+  "An active server-verified finding is linked to this entry; review its evidence before repeating discovery scans.":
+    "An active server-verified finding is linked to this entry; review its evidence before repeating discovery scans.",
+  "The entry has no usable host, URL, or host:port locator, so it cannot be prioritized for inspection yet.":
+    "The entry has no usable host, URL, or host:port locator, so it cannot be prioritized for inspection yet.",
+  "Current entry-matched risk evidence supports this priority. External CVE intelligence is a supporting signal, not proof of exploitability.":
+    "Current entry-matched risk evidence supports this priority. External CVE intelligence is a supporting signal, not proof of exploitability.",
+  "Current weakness evidence linked to this entry supports this priority.":
+    "Current weakness evidence linked to this entry supports this priority.",
+  "No current weakness evidence is linked yet; missing profile fields and inspection value make this a useful low-impact check target.":
+    "No current weakness evidence is linked yet; missing profile fields and inspection value make this a useful low-impact check target.",
+  "No current weakness evidence is linked yet; the entry remains inspectable and may yield new information from a low-impact check.":
+    "No current weakness evidence is linked yet; the entry remains inspectable and may yield new information from a low-impact check.",
+  "The entry cannot be addressed with a concrete locator.": "The entry cannot be addressed with a concrete locator.",
+} as const;
+
+const PRIORITY_IMPACT_SUFFIX = / Operator-rated business impact is (\d+)\/5\.?$/;
+const PRIORITY_COOLDOWN_SUFFIX = / Recent ([A-Za-z0-9_-]+) produced no new information; cooldown until (\S+)\.?$/;
+
+function priorityCooldownActionLabel(action: string): string {
+  switch (action) {
+    case "refresh_http_observation":
+      return t("HTTP observation refresh");
+    case "refresh_service_fingerprint":
+      return t("Service fingerprint refresh");
+    case "review_profile_gaps":
+      return t("Profile gap review");
+    default:
+      return action;
+  }
+}
+
+function translatePrioritySelectionReason(reason: string): string {
+  let base = reason.trim();
+  const sentences: string[] = [];
+  const cooldown = PRIORITY_COOLDOWN_SUFFIX.exec(base);
+  if (cooldown) {
+    base = base.slice(0, cooldown.index).trimEnd();
+  }
+  const impact = PRIORITY_IMPACT_SUFFIX.exec(base);
+  if (impact) {
+    base = base.slice(0, impact.index).trimEnd();
+  }
+  const baseLabel =
+    base in PRIORITY_SELECTION_REASON_LABELS
+      ? PRIORITY_SELECTION_REASON_LABELS[base as keyof typeof PRIORITY_SELECTION_REASON_LABELS]
+      : null;
+  if (baseLabel) {
+    sentences.push(t(baseLabel));
+  } else if (base) {
+    sentences.push(base);
+  }
+  if (impact) {
+    sentences.push(t("Operator-rated business impact is {rating}/5.", { rating: impact[1] }));
+  }
+  if (cooldown) {
+    sentences.push(
+      t("Recent {action} produced no new information; cooldown until {until}.", {
+        action: priorityCooldownActionLabel(cooldown[1]),
+        until: cooldown[2],
+      }),
+    );
+  }
+  return sentences.join(" ");
+}
+
 function reasonText(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((row) => {
     if (!row || typeof row !== "object") return [];
     const reason = (row as Record<string, unknown>).selection_reason;
-    return typeof reason === "string" && reason ? [reason] : [];
+    if (typeof reason !== "string" || !reason) return [];
+    return [translatePrioritySelectionReason(reason)];
   });
 }
 
