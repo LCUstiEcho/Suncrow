@@ -55,6 +55,7 @@ import type {
   VerificationStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/auth-provider";
 import { notifyExportJobsChanged } from "@/providers/export-jobs-provider";
 
 import { FINDING_STATUSES, UNASSIGNED_TASK, VERIFICATION_META, VERIFICATION_STATUSES } from "./findings-table";
@@ -95,6 +96,8 @@ const BATCH_ACTION_KEYS: Record<"recompute" | "regenerate" | "dissolve", string>
 };
 
 export function IssuesView({ company }: { company?: string }) {
+  const { can } = useAuth();
+  const canOperate = can("operate");
   const [state, setState] = React.useState<"active" | "dissolved" | "all">("active");
   const [severity, setSeverity] = React.useState<"all" | Severity>("all");
   const [groupKind, setGroupKind] = React.useState<"all" | (typeof ISSUE_GROUP_KINDS)[number]>("all");
@@ -268,22 +271,43 @@ export function IssuesView({ company }: { company?: string }) {
     reloadKey,
   ]);
 
+  const detailRequest = React.useRef(0);
+  const fetchDetail = React.useCallback((id: number) => {
+    const request = ++detailRequest.current;
+    setDetailLoading(id);
+    api
+      .getFindingCase(String(id))
+      .then((c) => {
+        if (request !== detailRequest.current) return;
+        setDetails((prev) => ({ ...prev, [id]: c }));
+      })
+      .catch((e) => {
+        if (request === detailRequest.current) toast.error(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (request === detailRequest.current) setDetailLoading(null);
+      });
+  }, []);
+
   const toggleExpand = (id: number) => {
     if (expanded === id) {
+      detailRequest.current++;
+      setDetailLoading(null);
       setOpenParam("");
       return;
     }
     setOpenParam(String(id));
     if (details[id]) return;
-    setDetailLoading(id);
-    api
-      .getFindingCase(String(id))
-      .then((c) => setDetails((prev) => ({ ...prev, [id]: c })))
-      .catch((e) => toast.error(e instanceof Error ? e.message : String(e)))
-      .finally(() => setDetailLoading((cur) => (cur === id ? null : cur)));
+    fetchDetail(id);
   };
 
-  const refresh = () => setReloadKey((k) => k + 1);
+  // Cached case details can go stale after any mutation (suggestions, reconcile, severity,
+  // batch actions): drop them and reload the currently expanded issue in place.
+  const refresh = React.useCallback(() => {
+    setDetails({});
+    if (expanded !== null) fetchDetail(expanded);
+    setReloadKey((k) => k + 1);
+  }, [expanded, fetchDetail]);
 
   const filterQueryString = () => {
     const qs = new URLSearchParams();
@@ -367,14 +391,32 @@ export function IssuesView({ company }: { company?: string }) {
     try {
       const res = await api.batchFindingCaseAction({ action, case_ids: selectedIds, reason });
       const actionLabel = t(BATCH_ACTION_KEYS[action]);
-      toast.success(
-        t("Batch {action}: {succeeded} succeeded, {failed} failed", {
-          action: actionLabel,
-          succeeded: res.succeeded,
-          failed: res.failed,
-        }),
-      );
-      setSelectedIds([]);
+      if (res.failed === 0) {
+        toast.success(
+          t("Batch {action}: {succeeded} succeeded, {failed} failed", {
+            action: actionLabel,
+            succeeded: res.succeeded,
+            failed: res.failed,
+          }),
+        );
+        setSelectedIds([]);
+      } else {
+        const failedIds = new Set((res.errors ?? []).map((item) => item.case_id));
+        // Keep only the failed cases selected so the user can retry them directly.
+        setSelectedIds((prev) => (failedIds.size > 0 ? prev.filter((id) => failedIds.has(id)) : prev));
+        const detail = (res.errors ?? [])
+          .slice(0, 3)
+          .map((item) => `#${item.case_id}: ${item.error}`)
+          .join("; ");
+        toast.warning(
+          t("Batch {action}: {succeeded} succeeded, {failed} failed. Failed issues stay selected.", {
+            action: actionLabel,
+            succeeded: res.succeeded,
+            failed: res.failed,
+          }),
+          detail ? { description: detail } : undefined,
+        );
+      }
       setBatchDissolveOpen(false);
       setBatchReason("");
       refresh();
@@ -493,35 +535,38 @@ export function IssuesView({ company }: { company?: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 md:gap-6">
       {stats && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard
-            label={t("Issues")}
-            value={stats.issue_count}
-            tone="primary"
-            icon={<LayersIcon className="size-4" aria-hidden="true" />}
-            compact
-          />
-          <StatCard
-            label={t("Grouped issues")}
-            value={stats.grouped_issue_count}
-            tone="sky"
-            icon={<GitMergeIcon className="size-4" aria-hidden="true" />}
-            compact
-          />
-          <StatCard
-            label={t("Standalone findings")}
-            value={stats.standalone_issue_count}
-            tone="amber"
-            icon={<FileTextIcon className="size-4" aria-hidden="true" />}
-            compact
-          />
-          <StatCard
-            label={t("Observations")}
-            value={stats.observation_count}
-            tone="muted"
-            icon={<ScanEyeIcon className="size-4" aria-hidden="true" />}
-            compact
-          />
+        <div className="flex flex-col gap-1.5">
+          <span className="text-muted-foreground text-xs">{t("Issue summary counts include active issues only.")}</span>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatCard
+              label={t("Active issues")}
+              value={stats.issue_count}
+              tone="primary"
+              icon={<LayersIcon className="size-4" aria-hidden="true" />}
+              compact
+            />
+            <StatCard
+              label={t("Grouped issues")}
+              value={stats.grouped_issue_count}
+              tone="sky"
+              icon={<GitMergeIcon className="size-4" aria-hidden="true" />}
+              compact
+            />
+            <StatCard
+              label={t("Standalone findings")}
+              value={stats.standalone_issue_count}
+              tone="amber"
+              icon={<FileTextIcon className="size-4" aria-hidden="true" />}
+              compact
+            />
+            <StatCard
+              label={t("Observations")}
+              value={stats.observation_count}
+              tone="muted"
+              icon={<ScanEyeIcon className="size-4" aria-hidden="true" />}
+              compact
+            />
+          </div>
         </div>
       )}
 
@@ -786,7 +831,7 @@ export function IssuesView({ company }: { company?: string }) {
             : null}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {selectedIds.length > 0 && (
+          {canOperate && selectedIds.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1">
               <span className="text-muted-foreground text-xs">
                 {t("{count} selected", { count: selectedIds.length })}
@@ -832,44 +877,55 @@ export function IssuesView({ company }: { company?: string }) {
               </Button>
             </div>
           )}
-          <Button
-            size="sm"
-            variant={ruleAutoAccept ? "secondary" : "outline"}
-            className="h-8 text-xs"
-            onClick={() => void toggleRuleAutoAccept(!ruleAutoAccept)}
-            disabled={ruleBusy}
-            title={t("Auto-accept base rule suggestions")}
-          >
-            {ruleAutoAccept ? t("Auto-accept base rule suggestions: on") : t("Auto-accept base rule suggestions: off")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 text-xs"
-            onClick={() => void runRuleScan()}
-            disabled={ruleBusy}
-          >
-            {t("Scan now")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-8 text-xs"
-            onClick={() => void runReconcile()}
-            disabled={reconcileBusy}
-            title={t("Reconcile issue caches and relations")}
-          >
-            {t("Reconcile")}
-          </Button>
+          {canOperate && (
+            <>
+              <Badge variant="outline" title={t("Applies to all companies, regardless of the current company filter")}>
+                {t("Global actions")}
+              </Badge>
+              <Button
+                size="sm"
+                variant={ruleAutoAccept ? "secondary" : "outline"}
+                className="h-8 text-xs"
+                onClick={() => void toggleRuleAutoAccept(!ruleAutoAccept)}
+                disabled={ruleBusy}
+                title={t("Auto-accept base rule suggestions")}
+              >
+                {ruleAutoAccept
+                  ? t("Auto-accept base rule suggestions: on")
+                  : t("Auto-accept base rule suggestions: off")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                onClick={() => void runRuleScan()}
+                disabled={ruleBusy}
+              >
+                {t("Scan now")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs"
+                onClick={() => void runReconcile()}
+                disabled={reconcileBusy}
+                title={t("Reconcile issue caches and relations")}
+              >
+                {t("Reconcile")}
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setExportOpen(true)}>
             {t("Export issues")}
           </Button>
           <Button size="sm" variant="outline" className="h-8 text-xs" onClick={refresh} disabled={loading}>
             <RefreshCwIcon className={cn(loading && "animate-spin")} /> {t("Refresh")}
           </Button>
-          <Button size="sm" className="h-8 text-xs" onClick={() => setCreateOpen(true)}>
-            <PlusIcon /> {t("New issue")}
-          </Button>
+          {canOperate && (
+            <Button size="sm" className="h-8 text-xs" onClick={() => setCreateOpen(true)}>
+              <PlusIcon /> {t("New issue")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -906,22 +962,26 @@ export function IssuesView({ company }: { company?: string }) {
                     : ""}
                   {s.rationale ? ` · ${s.rationale}` : ""}
                 </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={decidingId === s.id}
-                  onClick={() => void decideSuggestion(s.id, true)}
-                >
-                  {t("Accept suggestion")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={decidingId === s.id}
-                  onClick={() => void decideSuggestion(s.id, false)}
-                >
-                  {t("Reject suggestion")}
-                </Button>
+                {canOperate && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={decidingId === s.id}
+                      onClick={() => void decideSuggestion(s.id, true)}
+                    >
+                      {t("Accept suggestion")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={decidingId === s.id}
+                      onClick={() => void decideSuggestion(s.id, false)}
+                    >
+                      {t("Reject suggestion")}
+                    </Button>
+                  </>
+                )}
                 {suggestionChainSteps(s.chain).length > 0 && (
                   <div className="basis-full pl-0.5 text-[11px] text-muted-foreground">
                     {t("Chain")}:{" "}
@@ -967,11 +1027,13 @@ export function IssuesView({ company }: { company?: string }) {
                 return (
                   <div key={c.id}>
                     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-                      <Checkbox
-                        checked={selectedIds.includes(c.id)}
-                        onCheckedChange={(v) => toggleSelectIssue(c.id, v === true)}
-                        aria-label={t("Select issue")}
-                      />
+                      {canOperate && (
+                        <Checkbox
+                          checked={selectedIds.includes(c.id)}
+                          onCheckedChange={(v) => toggleSelectIssue(c.id, v === true)}
+                          aria-label={t("Select issue")}
+                        />
+                      )}
                       <Link
                         href={`/function/findings/issue?id=${c.id}`}
                         className="w-14 shrink-0 text-right font-mono text-muted-foreground text-xs tabular-nums hover:text-primary hover:underline"
@@ -983,38 +1045,32 @@ export function IssuesView({ company }: { company?: string }) {
                         type="button"
                         className="shrink-0 rounded-md transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:opacity-100"
                         onClick={() => openSeverityDialog(c)}
-                        disabled={c.state !== "active"}
+                        disabled={!canOperate || c.state !== "active"}
                         aria-label={t("Edit severity")}
-                        title={c.state === "active" ? t("Edit severity") : undefined}
+                        title={canOperate && c.state === "active" ? t("Edit severity") : undefined}
                       >
                         {severityBadge(c.severity)}
                       </button>
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         aria-expanded={open}
                         aria-label={t("Toggle issue members")}
                         onClick={() => toggleExpand(c.id)}
                       >
-                        <ChevronRightIcon
-                          className={cn(
-                            "size-4 shrink-0 text-muted-foreground transition-transform",
-                            open && "rotate-90",
-                          )}
-                        />
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <Link
-                            href={`/function/findings/issue?id=${c.id}`}
-                            className="truncate font-medium text-sm hover:underline"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {c.title || t("Issue #{id}", { id: c.id })}
-                          </Link>
-                          <span className="truncate text-muted-foreground text-xs">
-                            {c.relation_summary || c.root_cause || c.summary || t("Issue #{id}", { id: c.id })}
-                          </span>
-                        </div>
+                        <ChevronRightIcon className={cn("size-4 shrink-0 transition-transform", open && "rotate-90")} />
                       </button>
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <Link
+                          href={`/function/findings/issue?id=${c.id}`}
+                          className="truncate font-medium text-sm hover:underline"
+                        >
+                          {c.title || t("Issue #{id}", { id: c.id })}
+                        </Link>
+                        <span className="truncate text-muted-foreground text-xs">
+                          {c.relation_summary || c.root_cause || c.summary || t("Issue #{id}", { id: c.id })}
+                        </span>
+                      </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="secondary">{groupKindLabel(c.group_kind)}</Badge>
                         <Badge variant="outline">

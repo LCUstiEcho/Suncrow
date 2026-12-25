@@ -6967,5 +6967,18 @@
   "Save name": "Lưu tên",
   "Task sandbox context": "Ngữ cảnh sandbox tác vụ",
   "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Chỉ chạy khi bên gọi có ngữ cảnh sandbox tác vụ; hội thoại độc lập sẽ bỏ qua công cụ này khi SUNCROW_SANDBOX=required.",
-  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Các năng lực cơ bản (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, cùng quyền truy cập Skill) được mã chèn theo từng Agent và không phải dòng trong bảng này; thao tác liên kết, bỏ liên kết và bật/tắt tại đây chỉ áp dụng cho các công cụ được liệt kê."
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Các năng lực cơ bản (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, cùng quyền truy cập Skill) được mã chèn theo từng Agent và không phải dòng trong bảng này; thao tác liên kết, bỏ liên kết và bật/tắt tại đây chỉ áp dụng cho các công cụ được liệt kê.",
+  "Search evidence and reports": "Tìm cả trong bằng chứng và báo cáo",
+  "Failed to load findings.": "Không thể tải danh sách phát hiện.",
+  "Refresh failed; showing the last successful results.": "Làm mới thất bại; đang hiển thị kết quả thành công gần nhất.",
+  "Failed to refresh summary statistics.": "Không thể làm mới thống kê tổng hợp.",
+  "Failed to refresh task groups.": "Không thể làm mới nhóm nhiệm vụ.",
+  "Updated {updated} findings; {missing} missing and kept selected": "Đã cập nhật {updated} phát hiện; {missing} không tìm thấy và vẫn được chọn",
+  "Updated report stage of {updated} findings; {missing} missing and kept selected": "Đã cập nhật giai đoạn báo cáo cho {updated} phát hiện; {missing} không tìm thấy và vẫn được chọn",
+  "Toggle details": "Mở rộng hoặc thu gọn chi tiết",
+  "Active issues": "Vấn đề đang hoạt động",
+  "Issue summary counts include active issues only.": "Tóm tắt vấn đề chỉ tính các vấn đề đang hoạt động.",
+  "Global actions": "Thao tác toàn cục",
+  "Applies to all companies, regardless of the current company filter": "Áp dụng cho tất cả công ty, không phụ thuộc bộ lọc công ty hiện tại",
+  "Batch {action}: {succeeded} succeeded, {failed} failed. Failed issues stay selected.": "Hàng loạt {action}: {succeeded} thành công, {failed} thất bại. Các vấn đề thất bại vẫn được chọn."
 }

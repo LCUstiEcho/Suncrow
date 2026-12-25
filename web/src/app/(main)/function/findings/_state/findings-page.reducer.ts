@@ -100,6 +100,8 @@ export type FindingsFilters = {
   search: string;
   /** Trimmed, debounced search actually sent to the API. */
   query: string;
+  /** Also search evidence, reports and translated reports. Defaults to off. */
+  includeBody: boolean;
   /** Show duplicate observations (canonical findings stay visible either way). */
   showDuplicates: boolean;
 };
@@ -118,6 +120,9 @@ export type GroupedViewState = {
   groupTotal: number;
   /** Findings across all groups under the current filters (the group API's finding_total). */
   findingTotal: number;
+  loading: boolean;
+  loaded: boolean;
+  failed: boolean;
   expanded: Set<string>;
   findings: Record<string, GroupFindingsState>;
 };
@@ -125,6 +130,7 @@ export type GroupedViewState = {
 export type FindingStatsState = {
   data: FindingStats;
   loaded: boolean;
+  failed: boolean;
 };
 
 /** User-triggered requests: bulk status/report-stage update, export, deepen submit, inline save. */
@@ -162,6 +168,8 @@ export type FindingsPageState = {
   preferencesHydrated: boolean;
   filters: FindingsFilters;
   flat: ListState<Finding>;
+  /** True when the most recent flat-list request failed (first load or background refresh). */
+  flatError: boolean;
   /** The flat (and asset) view's pager; one-based pages. */
   pagination: Pagination;
   asset: AssetViewState;
@@ -193,8 +201,12 @@ export type FindingsPageAction =
   | { type: "preferencesRestored"; view?: FindingView; filters: Partial<FindingListPreferences> }
   | { type: "filterChanged"; patch: Partial<FindingsFilters> }
   | { type: "searchDebounced" }
+  /** Shared filter/scope changed: invalidate derived state, selection, reports and stats. */
   | { type: "filterFingerprintChanged" }
+  /** Only the sort order changed: reset list pagination/snapshots, keep scope/tree/stats/selection. */
+  | { type: "sortChanged" }
   | { type: "assetScopeSelected"; scope: string | null }
+  | { type: "assetTreeCleared" }
   | { type: "assetTreeLoadStarted" }
   | {
       type: "assetTreeLoaded";
@@ -204,7 +216,9 @@ export type FindingsPageAction =
       droppedKinds: string[];
     }
   | { type: "assetTreeLoadFailed" }
+  | { type: "groupsLoadStarted" }
   | { type: "groupsLoaded"; groups: FindingGroup[]; groupTotal: number; findingTotal: number }
+  | { type: "groupsLoadFailed" }
   | { type: "groupToggled"; key: string; open: boolean }
   | { type: "groupLoadStarted"; key: string; page: number; pageSize: number }
   | { type: "groupLoaded"; key: string; items: Finding[]; total: number; page: number; pageSize: number }
@@ -214,6 +228,7 @@ export type FindingsPageAction =
   | { type: "findingDeleted"; findingId: string; rowKey: string }
   | { type: "statsLoaded"; stats: FindingStats }
   | { type: "statsRefreshed"; stats: FindingStats }
+  | { type: "statsLoadFailed" }
   | { type: "selectionToggled"; ids: string[]; checked: boolean }
   | { type: "exportOpened" }
   | { type: "exportDialogChanged"; patch: Partial<ExportDialogState> }
@@ -229,6 +244,7 @@ export type FindingsPageAction =
   | { type: "reportLoadStarted"; key: string }
   | { type: "reportLoaded"; key: string; text: string; textZh?: string; stale?: boolean }
   | { type: "reportLoadFailed"; key: string }
+  | { type: "reportInvalidated"; key: string }
   | { type: "reportZhStarted"; key: string }
   | { type: "reportZhLoaded"; key: string; textZh: string }
   | { type: "reportZhFailed"; key: string; error: string };
@@ -247,20 +263,25 @@ export function createInitialFindingsPageState(): FindingsPageState {
       sort: "severity",
       search: "",
       query: "",
+      includeBody: false,
       showDuplicates: false,
     },
     flat: EMPTY_FLAT_STATE,
+    flatError: false,
     pagination: createPagination(20, 1),
     asset: { tree: EMPTY_ASSET_TREE, scope: null },
     grouped: {
       groups: [],
       groupTotal: 0,
       findingTotal: 0,
+      loading: false,
+      loaded: false,
+      failed: false,
       expanded: new Set(),
       findings: {},
     },
     groupPagination: createPagination(10, 1),
-    stats: { data: EMPTY_STATS, loaded: false },
+    stats: { data: EMPTY_STATS, loaded: false, failed: false },
     selection: new Set(),
     requests: createRequests(["bulkUpdate", "export", "deepen", "save"]),
     exportDialog: { open: false, scope: "filtered", format: "md-single" },
@@ -287,7 +308,21 @@ function withReport(state: FindingsPageState, key: string, report: FindingReport
 
 export function findingsPageReducer(state: FindingsPageState, action: FindingsPageAction): FindingsPageState {
   if (isPaginationAction(action)) return setSlice(state, "pagination", paginationReducer(state.pagination, action));
-  if (isListAction<Finding>(action)) return setSlice(state, "flat", listReducer(state.flat, action));
+  if (isListAction<Finding>(action)) {
+    const flat = listReducer(state.flat, action);
+    let flatError = state.flatError;
+    if (action.type === "list/loadFailed") flatError = true;
+    else if (
+      action.type === "list/loadStarted" ||
+      action.type === "list/loaded" ||
+      action.type === "list/loadFinished" ||
+      action.type === "list/cleared"
+    ) {
+      flatError = false;
+    }
+    if (flat === state.flat && flatError === state.flatError) return state;
+    return { ...state, flat, flatError };
+  }
   if (isSelectionAction<string>(action)) return setSlice(state, "selection", selectionReducer(state.selection, action));
   if (isRequestAction<FindingsRequestKey>(action)) {
     return setSlice(state, "requests", requestReducer(state.requests, action));
@@ -306,28 +341,76 @@ export function findingsPageReducer(state: FindingsPageState, action: FindingsPa
       return withFilters(state, action.patch);
     case "searchDebounced":
       return withFilters(state, { query: state.filters.search.trim() });
-    // Reset every view's pagination and expansion when a shared finding filter changes. The
-    // previously selected asset node may no longer be in the tree, so fall back to "All assets".
+    // Reset every view's pagination and expansion when a shared finding filter changes. Selection,
+    // cached reports and derived totals all belong to the previous query and must not leak across it.
+    // The asset scope/tree stay until the reloaded tree proves the node is gone (assetTreeLoaded).
     case "filterFingerprintChanged":
       return {
         ...state,
         flat: EMPTY_FLAT_STATE,
+        flatError: false,
         pagination: toFirstPage(state.pagination),
-        asset: { tree: EMPTY_ASSET_TREE, scope: null },
-        grouped: { ...state.grouped, expanded: new Set(), findings: {} },
+        // In the asset view a selected node is kept until the reloaded tree proves it is gone;
+        // every other view (or an unscoped asset view) drops the stale tree snapshot.
+        asset:
+          state.view === "asset" && state.asset.scope !== null ? state.asset : { tree: EMPTY_ASSET_TREE, scope: null },
+        grouped: {
+          groups: [],
+          groupTotal: 0,
+          findingTotal: 0,
+          loading: false,
+          loaded: false,
+          failed: false,
+          expanded: new Set(),
+          findings: {},
+        },
         groupPagination: toFirstPage(state.groupPagination),
+        stats: { data: EMPTY_STATS, loaded: false, failed: false },
+        selection: new Set(),
+        reports: {},
         expandedRow: { ...state.expandedRow, key: null },
       };
+    // Sorting only reorders the same result set: keep the selected asset scope/tree, stat cards,
+    // selection and the open row. List snapshots and pagination restart from page one.
+    case "sortChanged": {
+      const findings: Record<string, GroupFindingsState> = {};
+      for (const [key, group] of Object.entries(state.grouped.findings)) {
+        findings[key] = {
+          items: [],
+          total: group.total,
+          page: 1,
+          pageSize: group.pageSize,
+          loaded: false,
+          loading: false,
+        };
+      }
+      return {
+        ...state,
+        flat: EMPTY_FLAT_STATE,
+        flatError: false,
+        pagination: toFirstPage(state.pagination),
+        grouped: { ...state.grouped, findings },
+        groupPagination: toFirstPage(state.groupPagination),
+      };
+    }
     case "assetScopeSelected":
       if (action.scope === state.asset.scope) return state;
-      return { ...state, asset: { ...state.asset, scope: action.scope } };
+      // A different asset subtree is a different result set: drop the previous selection.
+      return { ...state, asset: { ...state.asset, scope: action.scope }, selection: new Set() };
+    case "assetTreeCleared":
+      return { ...state, asset: { tree: EMPTY_ASSET_TREE, scope: null }, selection: new Set() };
     case "assetTreeLoadStarted":
       return { ...state, asset: { ...state.asset, tree: { ...state.asset.tree, loading: true } } };
-    case "assetTreeLoaded":
+    case "assetTreeLoaded": {
+      // Filter changes keep the selected node while the tree reloads; fall back to "All assets"
+      // only when the reloaded, untruncated tree no longer contains that node.
+      const scope = state.asset.scope;
+      const scopeStillExists = scope === null || action.truncated || action.nodes.some((node) => node.key === scope);
       return {
         ...state,
         asset: {
           ...state.asset,
+          scope: scopeStillExists ? scope : null,
           tree: {
             nodes: action.nodes,
             findingTotal: action.findingTotal,
@@ -338,8 +421,11 @@ export function findingsPageReducer(state: FindingsPageState, action: FindingsPa
           },
         },
       };
+    }
     case "assetTreeLoadFailed":
       return { ...state, asset: { ...state.asset, tree: { ...state.asset.tree, loading: false } } };
+    case "groupsLoadStarted":
+      return { ...state, grouped: { ...state.grouped, loading: true } };
     case "groupsLoaded":
       return {
         ...state,
@@ -348,8 +434,13 @@ export function findingsPageReducer(state: FindingsPageState, action: FindingsPa
           groups: action.groups,
           groupTotal: action.groupTotal,
           findingTotal: action.findingTotal,
+          loading: false,
+          loaded: true,
+          failed: false,
         },
       };
+    case "groupsLoadFailed":
+      return { ...state, grouped: { ...state.grouped, loading: false, failed: true } };
     case "groupToggled": {
       const expanded = new Set(state.grouped.expanded);
       if (action.open) expanded.add(action.key);
@@ -427,9 +518,11 @@ export function findingsPageReducer(state: FindingsPageState, action: FindingsPa
       };
     }
     case "statsLoaded":
-      return { ...state, stats: { data: action.stats, loaded: true } };
+      return { ...state, stats: { data: action.stats, loaded: true, failed: false } };
     case "statsRefreshed":
-      return { ...state, stats: { ...state.stats, data: action.stats } };
+      return { ...state, stats: { ...state.stats, data: action.stats, failed: false } };
+    case "statsLoadFailed":
+      return { ...state, stats: { ...state.stats, failed: true } };
     // Checks or unchecks the given ids (one row or a whole page). Not `selection/toggled`: that flips a single id,
     // while the table passes the checkbox's target state.
     case "selectionToggled":
@@ -486,6 +579,12 @@ export function findingsPageReducer(state: FindingsPageState, action: FindingsPa
       });
     case "reportLoadFailed":
       return withReport(state, action.key, { status: "error", text: "" });
+    case "reportInvalidated": {
+      if (!state.reports[action.key]) return state;
+      const reports = { ...state.reports };
+      delete reports[action.key];
+      return { ...state, reports };
+    }
     case "reportZhStarted": {
       const report = state.reports[action.key];
       if (report?.status !== "done") return state;

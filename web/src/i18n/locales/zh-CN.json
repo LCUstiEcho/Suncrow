@@ -6967,5 +6967,18 @@
   "Save name": "保存名称",
   "Task sandbox context": "需任务沙箱上下文",
   "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "仅当调用方具备任务沙箱上下文时才可运行；SUNCROW_SANDBOX=required 下独立对话不会注入。",
-  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "基础能力（Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch 及 Skill 访问）由代码按 Agent 注入，不是本表中的工具行；在此绑定、解绑或启停只作用于下列工具。"
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "基础能力（Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch 及 Skill 访问）由代码按 Agent 注入，不是本表中的工具行；在此绑定、解绑或启停只作用于下列工具。",
+  "Search evidence and reports": "同时搜索证据和报告",
+  "Failed to load findings.": "加载漏洞列表失败。",
+  "Refresh failed; showing the last successful results.": "刷新失败，当前显示上次成功加载的结果。",
+  "Failed to refresh summary statistics.": "刷新汇总统计失败。",
+  "Failed to refresh task groups.": "刷新任务分组失败。",
+  "Updated {updated} findings; {missing} missing and kept selected": "已更新 {updated} 条漏洞；{missing} 条不存在，已保留选中",
+  "Updated report stage of {updated} findings; {missing} missing and kept selected": "已更新 {updated} 条漏洞的报告阶段；{missing} 条不存在，已保留选中",
+  "Toggle details": "展开或收起详情",
+  "Active issues": "活跃问题",
+  "Issue summary counts include active issues only.": "问题汇总仅统计活跃问题。",
+  "Global actions": "全局操作",
+  "Applies to all companies, regardless of the current company filter": "作用于所有企业，不受当前企业筛选影响",
+  "Batch {action}: {succeeded} succeeded, {failed} failed. Failed issues stay selected.": "批量{action}：成功 {succeeded} 个，失败 {failed} 个。失败的问题保持选中。"
 }

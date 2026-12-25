@@ -6967,5 +6967,18 @@
   "Save name": "Adı kaydet",
   "Task sandbox context": "Görev sandbox bağlamı",
   "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Yalnızca çağıranın görev sandbox bağlamı olduğunda çalışır; SUNCROW_SANDBOX=required altında bağımsız sohbetler bunu eklemez.",
-  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Temel yetenekler (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch ve Skill erişimi) kod tarafından her Agent için enjekte edilir ve bu tabloda satır olarak yer almaz; buradaki bağlama, kaldırma ve etkinleştirme/devre dışı bırakma yalnızca listelenen araçlara uygulanır."
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Temel yetenekler (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch ve Skill erişimi) kod tarafından her Agent için enjekte edilir ve bu tabloda satır olarak yer almaz; buradaki bağlama, kaldırma ve etkinleştirme/devre dışı bırakma yalnızca listelenen araçlara uygulanır.",
+  "Search evidence and reports": "Kanıt ve raporlarda da ara",
+  "Failed to load findings.": "Bulgular yüklenemedi.",
+  "Refresh failed; showing the last successful results.": "Yenileme başarısız; son başarılı sonuçlar gösteriliyor.",
+  "Failed to refresh summary statistics.": "Özet istatistikler yenilenemedi.",
+  "Failed to refresh task groups.": "Görev grupları yenilenemedi.",
+  "Updated {updated} findings; {missing} missing and kept selected": "{updated} bulgu güncellendi; {missing} bulunamadı ve seçili kaldı",
+  "Updated report stage of {updated} findings; {missing} missing and kept selected": "{updated} bulgunun rapor aşaması güncellendi; {missing} bulunamadı ve seçili kaldı",
+  "Toggle details": "Ayrıntıları aç veya kapat",
+  "Active issues": "Etkin sorunlar",
+  "Issue summary counts include active issues only.": "Sorun özeti yalnızca etkin sorunları içerir.",
+  "Global actions": "Genel işlemler",
+  "Applies to all companies, regardless of the current company filter": "Geçerli şirket filtresinden bağımsız olarak tüm şirketlere uygulanır",
+  "Batch {action}: {succeeded} succeeded, {failed} failed. Failed issues stay selected.": "Toplu {action}: {succeeded} başarılı, {failed} başarısız. Başarısız sorunlar seçili kalır."
 }

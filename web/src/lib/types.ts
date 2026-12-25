@@ -2373,6 +2373,8 @@ export interface FindingQuery {
   vulnclass?: string;
   task?: string; // task id; "all"/empty = no task filter
   query?: string;
+  // Also search evidence, reports and translated reports. Defaults to structured fields only.
+  includeBody?: boolean;
   sort?: "severity" | "time";
   // asset tree node key; selecting a node selects its whole subtree. Empty = no asset filter.
   assetScope?: string;

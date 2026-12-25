@@ -6967,5 +6967,18 @@
   "Save name": "Enregistrer le nom",
   "Task sandbox context": "Contexte sandbox de tâche",
   "Runs only when the caller has a task sandbox context; standalone chats drop it while SUNCROW_SANDBOX=required.": "Ne s'exécute que lorsque l'appelant dispose d'un contexte sandbox de tâche ; les discussions autonomes l'omettent avec SUNCROW_SANDBOX=required.",
-  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Les capacités de base (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, ainsi que l'accès aux Skills) sont injectées par le code pour chaque Agent et ne figurent pas dans ce tableau ; les actions de liaison, déliaison et activation/désactivation ici ne s'appliquent qu'aux outils listés."
+  "Base capabilities (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, plus Skill access) are injected by code per Agent and are not rows in this table; bind, unbind and enable/disable here apply only to the listed tools.": "Les capacités de base (Read / Write / Edit / MultiEdit / LS / Glob / Grep / Bash / WebFetch, ainsi que l'accès aux Skills) sont injectées par le code pour chaque Agent et ne figurent pas dans ce tableau ; les actions de liaison, déliaison et activation/désactivation ici ne s'appliquent qu'aux outils listés.",
+  "Search evidence and reports": "Rechercher aussi dans les preuves et rapports",
+  "Failed to load findings.": "Échec du chargement des constats.",
+  "Refresh failed; showing the last successful results.": "Actualisation échouée ; affichage des derniers résultats valides.",
+  "Failed to refresh summary statistics.": "Échec de l'actualisation des statistiques.",
+  "Failed to refresh task groups.": "Échec de l'actualisation des groupes de tâches.",
+  "Updated {updated} findings; {missing} missing and kept selected": "{updated} constats mis à jour ; {missing} introuvables et conservés dans la sélection",
+  "Updated report stage of {updated} findings; {missing} missing and kept selected": "Étape de rapport mise à jour pour {updated} constats ; {missing} introuvables et conservés dans la sélection",
+  "Toggle details": "Afficher ou masquer les détails",
+  "Active issues": "Problèmes actifs",
+  "Issue summary counts include active issues only.": "Le résumé des problèmes ne compte que les problèmes actifs.",
+  "Global actions": "Actions globales",
+  "Applies to all companies, regardless of the current company filter": "S'applique à toutes les entreprises, quel que soit le filtre d'entreprise actif",
+  "Batch {action}: {succeeded} succeeded, {failed} failed. Failed issues stay selected.": "Lot {action} : {succeeded} réussis, {failed} échoués. Les problèmes échoués restent sélectionnés."
 }
