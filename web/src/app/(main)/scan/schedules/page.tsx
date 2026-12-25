@@ -385,7 +385,7 @@ export default function ScanSchedulesPage() {
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         className="mb-5"
-        title={t("Scan schedules")}
+        title={t("Scheduled jobs")}
         description={t(
           "Schedules create one-shot jobs from the same workflow at the cadence you choose. Missed and overlap policies are enforced per time slot; run-now does not move the next scheduled time.",
         )}

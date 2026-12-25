@@ -353,7 +353,7 @@ export default function ScanJobDetailPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <BackLink fallback="/scan/jobs" label={t("Scan jobs")} className="mb-1" />
+          <BackLink fallback="/scan/jobs" label={t("On-demand jobs")} className="mb-1" />
           <h1 className="flex flex-wrap items-center gap-2 font-semibold text-xl">
             <span className="truncate">{job.name}</span>
             <span className="font-mono text-muted-foreground text-sm">#{job.id}</span>

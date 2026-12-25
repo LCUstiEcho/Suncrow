@@ -132,7 +132,7 @@ export const sidebarItems: NavGroup[] = [
         ],
         icon: MonitorCog,
       },
-      { id: "scan-workflows", title: t("Workflows"), url: "/scan/workflows", icon: Workflow },
+      { id: "scan-workflows", title: t("Scan workflows"), url: "/scan/workflows", icon: Workflow },
     ],
   },
   {

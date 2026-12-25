@@ -217,7 +217,7 @@ export default function ScanJobsPage() {
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         className="mb-5"
-        title={t("Scan jobs")}
+        title={t("On-demand jobs")}
         description={t(
           "One-shot recon and vulnerability scans. A job owns its stages, work items, observations and artifacts; candidates still need evidence review.",
         )}
