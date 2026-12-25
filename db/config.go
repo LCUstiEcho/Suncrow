@@ -1010,7 +1010,13 @@ ON CONFLICT (server_id, tool_name) DO UPDATE SET description=EXCLUDED.descriptio
 
 // UpdateMCPHealth records the outcome of one connect attempt. The WHERE clause
 // skips the write when nothing changed, so per-run wiring does not amplify writes.
+// A failure message is sanitized and capped before it is stored: the admin page
+// shows it to operators and the error text can echo the server URL (userinfo,
+// query tokens) — only connect failures carry text, success clears it.
 func (d *DB) UpdateMCPHealth(id int64, ok bool, errMsg string) error {
+	if errMsg != "" {
+		errMsg = SanitizeMCPConnectError(errMsg)
+	}
 	_, err := d.Exec(`UPDATE mcp_servers
 		SET last_connect_at = now(), last_connect_ok = $2, last_connect_err = NULLIF($3, '')
 		WHERE id = $1

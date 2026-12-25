@@ -1038,8 +1038,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       字符并截断到 240 字符；该行标注为 “untrusted remote error text”，工具描述也说明错误文本是不可信
       第三方数据。测试：`server/mcp_status_visibility_test.go`（worker 只看直接可见 server、隐藏 server 的
       名称/错误不出现、URL/键值凭据不外泄、`auto` 保留全量且同样脱敏、无 Agent 上下文为空）。
-    - 仍待做：`UpdateMCPHealth` 仍把原始 `err.Error()` 存在 `mcp_servers.last_connect_err`（管理页展示给
-      运维），需要 UI 侧脱敏或在落库前截断时再统一处理。
+    - 【已修复】`SanitizeMCPConnectError` 下沉到 `db/mcp_error.go`，`UpdateMCPHealth` 在落库前统一脱敏与
+      截断（URL userinfo/query/fragment、`token=` 等键值凭据替换为 `[redacted]`、控制字符压平、240 rune 上限），
+      管理页读取到的 `last_connect_err` 不再含原始凭据或超长第三方文本；`server/platform_tools.go` 的
+      `sanitizeMCPConnectError` 改为复用同一实现（老库遗留行读取时仍会被再净化）。测试：
+      `db/mcp_error_test.go`、`server/mcp_health_redaction_test.go`（§7-20）。
 21. **【已修复】`ToolResolve` 在工具目录读取失败时 fail-open。**
     `server/assembly.go:318` 的 `SetToolResolve` 在 `pg.ListTools()` 出错时只记录日志，然后
     “passing through with code defaults”：`tools == nil` 才返回空列表，非空列表原样返回（`:322`–`:328`）。
@@ -1547,8 +1550,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `db/builtin_agent_defaults_test.go` 固定该默认（§5.12）。
 20. **【已落地】P2：收紧 `mcp_status` 的可见面与错误文本。** 按调用 Agent 的可见性过滤（`auto` 全局，
     其它 Agent 只看直接可见或可见 Skill 门控的 server）；连接错误脱敏 URL/键值凭据、截断并标注为不可信
-    远程文本，worker/pentest 不再看到未授权 MCP 的名称、tool 数量与原始连接错误（§5.20）。仍待做：DB 中
-    `last_connect_err` 原始文本的管理页脱敏。
+    远程文本，worker/pentest 不再看到未授权 MCP 的名称、tool 数量与原始连接错误（§5.20）。DB 中
+    `last_connect_err` 也在 `UpdateMCPHealth` 落库前统一脱敏截断，管理页不再展示原始凭据文本（§7-20 已落地）。
 21. **【已落地】P2：`ToolResolve` 失败时改为 fail-closed。** `ListTools` 出错时返回空切片（非 nil），
     不再放行非空 base；`server/tools_resolve_failure_test.go` 覆盖非空 base 用例（§5.21）。
 22. **【已落地】P2：修复 coverage 开关被 domain 补注入抵消。** 运行上下文携带 `coverageOn(...)` 结果，

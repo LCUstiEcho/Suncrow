@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -511,50 +509,11 @@ func (s *Server) mcpServersVisibleTo(agentKey string) map[string]bool {
 	return out
 }
 
-var (
-	mcpTextURLRe      = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>]+`)
-	mcpTextSecretRe   = regexp.MustCompile(`(?i)\b(token|api[_-]?key|apikey|key|secret|password|passwd|sig|signature|auth|authorization|access[_-]?token|session|sid)=([^&\s"'<>]+)`)
-	mcpTextMaxRunes   = 240
-	mcpTextMaxURLRune = 120
-)
-
-// sanitizeMCPConnectError turns a stored connect error into bounded text safe to
-// show a model: URL credentials, paths' query/fragment (a common place for
-// tokens) and credential-looking key=value pairs are redacted, control
-// characters become spaces, and the result is capped. The text is still
-// untrusted third-party content; callers must not treat it as instructions.
+// sanitizeMCPConnectError turns a stored connect error into bounded text safe
+// to show a model. The DB layer applies the same sanitizer before storing, so
+// rows written by older builds are still bounded here on the read path.
 func sanitizeMCPConnectError(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "connect failed"
-	}
-	s = mcpTextURLRe.ReplaceAllStringFunc(s, redactMCPURL)
-	s = mcpTextSecretRe.ReplaceAllString(s, "${1}=[redacted]")
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > mcpTextMaxRunes {
-		s = string(r[:mcpTextMaxRunes]) + "…"
-	}
-	return s
-}
-
-// redactMCPURL keeps scheme, host and path of a URL found in an error string,
-// dropping userinfo, query and fragment. Unparseable URLs are fully hidden.
-func redactMCPURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "[redacted-url]"
-	}
-	out := u.Scheme + "://" + u.Host + u.EscapedPath()
-	if r := []rune(out); len(r) > mcpTextMaxURLRune {
-		out = string(r[:mcpTextMaxURLRune]) + "…"
-	}
-	return out
+	return db.SanitizeMCPConnectError(raw)
 }
 
 func coalesceStr(p *string, fallback string) string {
@@ -578,17 +537,17 @@ func enabledWord(b bool) string {
 // documented defaults, while update keeps the stored value of every omitted
 // field and only changes what was sent.
 type mcpToolInput struct {
-	ID             int64           `json:"id"`
-	Name           *string         `json:"name"`
-	Transport      *string         `json:"transport"`
-	Command        *string         `json:"command"`
-	Args           json.RawMessage `json:"args"`
-	Env            json.RawMessage `json:"env"`
-	URL            *string         `json:"url"`
-	Enabled        *bool           `json:"enabled"`
-	Insecure       *bool           `json:"insecure"`
-	TrustedExternal *bool          `json:"trusted_external"`
-	TimeoutSeconds *int            `json:"timeout_seconds"`
+	ID              int64           `json:"id"`
+	Name            *string         `json:"name"`
+	Transport       *string         `json:"transport"`
+	Command         *string         `json:"command"`
+	Args            json.RawMessage `json:"args"`
+	Env             json.RawMessage `json:"env"`
+	URL             *string         `json:"url"`
+	Enabled         *bool           `json:"enabled"`
+	Insecure        *bool           `json:"insecure"`
+	TrustedExternal *bool           `json:"trusted_external"`
+	TimeoutSeconds  *int            `json:"timeout_seconds"`
 }
 
 func derefStr(p *string) string {
@@ -600,16 +559,16 @@ func derefStr(p *string) string {
 
 func mcpSchema(withID bool) map[string]any {
 	props := map[string]any{
-		"name":            strParam("MCP server name"),
-		"transport":       strParam("stdio | http / sse"),
-		"command":         strParam("launch command for stdio (e.g. npx)"),
-		"args":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "array of command arguments"},
-		"env":             map[string]any{"type": "object", "description": "environment variables {KEY:VALUE}"},
-		"url":             strParam("URL for http/sse"),
-		"enabled":         map[string]any{"type": "boolean", "description": "whether enabled (default true)"},
-		"insecure":        map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (set true for self-signed certificates, default false)"},
+		"name":             strParam("MCP server name"),
+		"transport":        strParam("stdio | http / sse"),
+		"command":          strParam("launch command for stdio (e.g. npx)"),
+		"args":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "array of command arguments"},
+		"env":              map[string]any{"type": "object", "description": "environment variables {KEY:VALUE}"},
+		"url":              strParam("URL for http/sse"),
+		"enabled":          map[string]any{"type": "boolean", "description": "whether enabled (default true)"},
+		"insecure":         map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (set true for self-signed certificates, default false)"},
 		"trusted_external": map[string]any{"type": "boolean", "description": "operator-declared trusted external platform service; panel connects directly and it is allowed under SUNCROW_SANDBOX=required even though it is outside task egress scope (default false)"},
-		"timeout_seconds": map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (default 120)"},
+		"timeout_seconds":  map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (default 120)"},
 	}
 	if withID {
 		props["id"] = map[string]any{"type": "integer", "description": "id of the MCP server to modify"}
