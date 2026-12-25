@@ -432,6 +432,10 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     retry_empty_interval_ms   INTEGER NOT NULL DEFAULT 0,
     retry_stream_attempts     INTEGER NOT NULL DEFAULT 0,
     retry_stream_interval_ms  INTEGER NOT NULL DEFAULT 0,
+    -- Verified vision capability for the side-channel inspect_image/solve_captcha
+    -- tools (docs/agent-vision-tool-bypass-design.zh-CN.md). Only a passing vision
+    -- check sets it; a route/credential/header change or a clone clears it.
+    supports_vision  BOOLEAN NOT NULL DEFAULT false,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -468,6 +472,8 @@ ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS session_header_key TEXT NOT NU
 -- Custom User-Agent; backfills old databases. Default '' = do not override (keep the default UA); old configs behave unchanged.
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT '';
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS custom_headers TEXT NOT NULL DEFAULT '';
+-- Verified vision capability (side-channel vision tools); backfills old databases as false.
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS supports_vision BOOLEAN NOT NULL DEFAULT false;
 
 -- Per-profile retry overrides (see the LLM retry design doc). Each of the three groups is a pair of
 -- "attempts + fixed interval" with unified semantics: attempts 0=use the global default, -1=disable this layer's

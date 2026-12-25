@@ -8,6 +8,7 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CoinsIcon,
+  EyeIcon,
   Loader2Icon,
   PlugZapIcon,
   PlusIcon,
@@ -166,6 +167,9 @@ function summarizeChecks(checks: LLMProviderCheck[]) {
     quotaSources: checks.filter((check) => check.quota.status === "ok").length,
     quotaErrors: checks.filter((check) => check.quota.status === "error").length,
     unsupported: checks.filter((check) => check.quota.status === "unsupported").length,
+    visionOK: checks.filter((check) => check.vision.status === "ok").length,
+    visionErrors: checks.filter((check) => check.vision.status === "error").length,
+    visionUnsupported: checks.filter((check) => check.vision.status === "unsupported").length,
   };
 }
 
@@ -894,7 +898,7 @@ function ProfileDialog({
     if (await testConnection()) await save();
   }
 
-  async function save() {
+  async function save(disableVision = false) {
     if (!name.trim() || !model.trim()) {
       toast.error(t("Please fill in a name and a model"));
       return;
@@ -935,6 +939,7 @@ function ProfileDialog({
         user_agent: userAgent.trim(),
         custom_headers: format === "bedrock-gateway" ? customHeaders : "",
         clear_custom_headers: clearCustomHeaders,
+        ...(disableVision ? { supports_vision: false } : {}),
         retry,
       });
       if (isNew)
@@ -1259,6 +1264,42 @@ function ProfileDialog({
                       data-1p-ignore="true"
                       data-lpignore="true"
                     />
+                  </div>
+
+                  <div className="flex items-start gap-3 rounded-lg border bg-muted/20 p-3">
+                    <EyeIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-sm">{t("Vision capability")}</span>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            profile?.supports_vision
+                              ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-400"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {profile?.supports_vision ? t("Verified") : t("Not verified")}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-muted-foreground text-xs">
+                        {t(
+                          "Only a passing image check enables inspect_image and solve_captcha. Save changes, then use Test vision on the profile card. Changing the route, model, key or gateway headers clears this status.",
+                        )}
+                      </p>
+                    </div>
+                    {profile?.supports_vision && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={saving || testing}
+                        onClick={() => void save(true)}
+                      >
+                        {t("Disable")}
+                      </Button>
+                    )}
                   </div>
 
                   <SettingsSection
@@ -1621,7 +1662,7 @@ function ProfileDialog({
                     {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
                     {testing ? t("Testing…") : t("Test agent")}
                   </Button>
-                  <Button onClick={save} disabled={saving} className="flex-1">
+                  <Button onClick={() => void save()} disabled={saving} className="flex-1">
                     {saving && <Loader2Icon className="animate-spin" />}
                     {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
                     {isNew ? t("Create") : t("Save")}
@@ -1739,6 +1780,9 @@ export default function LLMPage() {
         if (result.length > 0) {
           dispatch({ type: "checksMerged", checks: result });
         }
+        if (mode === "vision") {
+          dispatch({ type: "profilesLoaded", profiles: await api.llmProfiles() });
+        }
         if (refreshPool && (mode === "both" || mode === "quota")) {
           await loadPool();
         }
@@ -1784,11 +1828,16 @@ export default function LLMPage() {
           let title = t("Provider checks complete");
           if (mode === "connection") title = t("Connection check complete");
           else if (mode === "quota") title = t("Quota refresh complete");
+          else if (mode === "vision") title = t("Vision check complete");
+          const description =
+            mode === "vision"
+              ? t("{visionOK}/{total} vision OK · {visionErrors} errors · {visionUnsupported} unsupported", summary)
+              : t(
+                  "{connected}/{total} connected · {connectionErrors} connection errors · {quotaSources} quota sources · {quotaErrors} quota errors · {unsupported} unavailable",
+                  summary,
+                );
           toast.success(title, {
-            description: t(
-              "{connected}/{total} connected · {connectionErrors} connection errors · {quotaSources} quota sources · {quotaErrors} quota errors · {unsupported} unavailable",
-              summary,
-            ),
+            description,
           });
         }
       } catch (e) {

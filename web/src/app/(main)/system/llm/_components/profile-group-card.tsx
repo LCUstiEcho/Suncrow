@@ -170,6 +170,15 @@ function KeyRow({
                   <Badge variant="outline" className={health.cls} title={health.hint}>
                     {health.label}
                   </Badge>
+                  {profile.supports_vision && (
+                    <Badge
+                      variant="outline"
+                      className="border-sky-500/50 text-sky-600 dark:text-sky-400"
+                      title={t("Image recognition check passed for this profile")}
+                    >
+                      {t("Vision ready")}
+                    </Badge>
+                  )}
                   {poolOn && !profile.is_default && (
                     <span className="text-muted-foreground text-xs">
                       {t("Priority {priority}", { priority: profile.priority ?? 0 })}
@@ -211,7 +220,7 @@ function KeyRow({
               title={t("Refresh chat and quota")}
               onClick={() => onCheck("both")}
             >
-              {checking && checking !== "agent" ? (
+              {checking && checking !== "agent" && checking !== "vision" ? (
                 <Loader2Icon className="size-3.5 animate-spin" />
               ) : (
                 <RefreshCwIcon className="size-3.5" />
@@ -249,6 +258,7 @@ function KeyRow({
               now={now}
               onRefresh={() => onCheck("both")}
               onTestAgent={() => onCheck("agent")}
+              onTestVision={() => onCheck("vision")}
             />
           </div>
         </CollapsibleContent>

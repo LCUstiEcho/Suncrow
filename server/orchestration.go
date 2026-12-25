@@ -128,6 +128,8 @@ func defaultAgentsForSeededTool(key string) []string {
 		return []string{"reporter", "worker", "planner", "mainagent"}
 	case "ask_operator":
 		return []string{"worker"}
+	case "inspect_image", "solve_captcha":
+		return []string{"worker"}
 	case "mcp_status":
 		return []string{"auto", "worker", "pentest"}
 	case "delete_assets_by_host":
@@ -1330,6 +1332,8 @@ var autoTaskOnlyTools = []string{
 	"save_task_credential",  // pentest
 	"list_task_credentials", // pentest
 	"ask_operator",          // pentest
+	"inspect_image",         // worker intent only
+	"solve_captcha",         // worker intent only
 	"access_list",           // auto + pentest (all access_* need RunInfo.TaskID)
 	"access_get",            // auto + pentest
 	"access_exec",           // pentest

@@ -6,6 +6,7 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
+  EyeIcon,
   Loader2Icon,
   RefreshCwIcon,
   WrenchIcon,
@@ -90,24 +91,31 @@ export function ProviderHealth({
   now,
   onRefresh,
   onTestAgent,
+  onTestVision,
 }: {
   check?: LLMProviderCheck;
   pendingMode?: LLMCheckMode;
   now: number;
   onRefresh: () => void;
   onTestAgent: () => void;
+  onTestVision: () => void;
 }) {
   const connection = check?.connection ?? { status: "unchecked" as const };
   const agent = check?.agent ?? { status: "unchecked" as const };
   const quota = check?.quota ?? { status: "unchecked" as const };
+  const vision = check?.vision ?? { status: "unchecked" as const };
   const busy = pendingMode !== undefined;
   const connected = connection.status === "ok";
   const connectionFailed = connection.status === "error";
   const agentOK = agent.status === "ok";
   const agentFailed = agent.status === "error";
+  const visionOK = vision.status === "ok";
+  const visionFailed = vision.status === "error";
+  const visionUnsupported = vision.status === "unsupported";
   const checkedAt = relativeTime(connection.checked_at, now);
   const agentCheckedAt = relativeTime(agent.checked_at, now);
   const quotaCheckedAt = relativeTime(quota.checked_at, now);
+  const visionCheckedAt = relativeTime(vision.checked_at, now);
   let chatIcon: React.ReactNode;
   let chatLabel: string;
   if (connected) {
@@ -146,6 +154,21 @@ export function ProviderHealth({
       </span>
     );
   }
+  let visionIcon: React.ReactNode;
+  let visionLabel: string;
+  if (visionOK) {
+    visionIcon = <CircleCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    visionLabel = t("Vision OK");
+  } else if (visionFailed) {
+    visionIcon = <CircleAlertIcon className="size-3.5 shrink-0 text-destructive" />;
+    visionLabel = t("Vision failed");
+  } else if (visionUnsupported) {
+    visionIcon = <CircleAlertIcon className="size-3.5 shrink-0 text-muted-foreground" />;
+    visionLabel = t("Vision unsupported");
+  } else {
+    visionIcon = <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" />;
+    visionLabel = t("Vision not tested");
+  }
 
   return (
     <div className="rounded-lg border bg-muted/20 px-3 py-2.5">
@@ -180,7 +203,7 @@ export function ProviderHealth({
               onRefresh();
             }}
           >
-            {pendingMode && pendingMode !== "agent" ? (
+            {pendingMode && pendingMode !== "agent" && pendingMode !== "vision" ? (
               <Loader2Icon className="size-3.5 animate-spin" />
             ) : (
               <RefreshCwIcon className="size-3.5" />
@@ -234,6 +257,50 @@ export function ProviderHealth({
         {agent.error && (
           <p className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90" title={agent.error}>
             {agent.error}
+          </p>
+        )}
+
+        <div className="flex items-center gap-2 border-t pt-1.5">
+          {visionIcon}
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium text-xs",
+              visionOK && "text-emerald-700 dark:text-emerald-400",
+              visionFailed && "text-destructive",
+            )}
+          >
+            {visionLabel}
+            {visionOK && vision.latency_ms !== undefined ? ` · ${vision.latency_ms}ms` : ""}
+          </span>
+          {visionCheckedAt && (
+            <span className="truncate text-[11px] text-muted-foreground">
+              {t("Checked {time}", { time: visionCheckedAt })}
+            </span>
+          )}
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="ml-auto size-7 shrink-0"
+            disabled={busy}
+            aria-label={t("Test vision")}
+            title={t("Send one small image to verify inspect_image and solve_captcha")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onTestVision();
+            }}
+          >
+            {pendingMode === "vision" ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <EyeIcon className="size-3.5" />
+            )}
+          </Button>
+        </div>
+
+        {vision.error && (
+          <p className="line-clamp-2 break-words pl-5 font-mono text-[11px] text-destructive/90" title={vision.error}>
+            {vision.error}
           </p>
         )}
       </div>

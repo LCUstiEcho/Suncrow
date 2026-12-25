@@ -2267,6 +2267,10 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		PriceOutputPerM     *float64 `json:"price_output_per_m"`
 		PriceCacheReadPerM  *float64 `json:"price_cache_read_per_m"`
 		PriceCacheWritePerM *float64 `json:"price_cache_write_per_m"`
+		// A tri-state shadow: omitted means keep the stored verification, false
+		// explicitly disables it, and true is refused unless a vision check
+		// already enabled the same unchanged route.
+		SupportsVision *bool `json:"supports_vision"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		writeErr(w, 400, err.Error())
@@ -2341,6 +2345,44 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		p.ClearCustomHeaders = true
 	}
 	p.Streaming = body.Streaming == nil || *body.Streaming
+	// Vision capability is a verified flag, not an operator preference: only a
+	// passing vision check (POST /api/llm/checks mode=vision) can turn it on,
+	// and any change to the model route, credential or extra headers
+	// invalidates the verification.
+	if p.ID == 0 {
+		if body.SupportsVision != nil && *body.SupportsVision {
+			writeErr(w, 400, "save the profile first, then run the vision check to enable visual capability")
+			return
+		}
+		p.SupportsVision = false
+	} else {
+		current, cerr := pg.ProfileByID(p.ID)
+		if cerr != nil {
+			writeErr(w, 500, cerr.Error())
+			return
+		}
+		if current != nil {
+			routeChanged := !sameLLMRoute(p.Format, p.BaseURL, p.Proxy, current.Format, current.BaseURL, current.Proxy) ||
+				strings.TrimSpace(current.Model) != strings.TrimSpace(p.Model)
+			keyChanged := strings.TrimSpace(p.APIKey) != "" && strings.TrimSpace(p.APIKey) != strings.TrimSpace(current.APIKey)
+			headersChanged := (p.CustomHeaders != "" && strings.TrimSpace(p.CustomHeaders) != strings.TrimSpace(current.CustomHeaders)) ||
+				(p.ClearCustomHeaders && strings.TrimSpace(current.CustomHeaders) != "") ||
+				strings.TrimSpace(p.SessionHeaderKey) != strings.TrimSpace(current.SessionHeaderKey) ||
+				strings.TrimSpace(p.UserAgent) != strings.TrimSpace(current.UserAgent)
+			if routeChanged || keyChanged || headersChanged {
+				p.SupportsVision = false
+			} else if body.SupportsVision == nil {
+				p.SupportsVision = current.SupportsVision
+			} else if *body.SupportsVision == current.SupportsVision {
+				p.SupportsVision = current.SupportsVision
+			} else if *body.SupportsVision {
+				writeErr(w, 400, "vision capability can only be enabled by running the vision check on this profile")
+				return
+			} else {
+				p.SupportsVision = false
+			}
+		}
+	}
 	// Output cap: negative values are meaningless, clamp to zero (= do not send the
 	// field). The field-name switch only matters for Chat Completions — anthropic and
 	// openai-responses hard-code their field names; storing it would only mislead later readers, so it is cleared for any non-openai format. Unknown values are cleared too, to avoid throwing DB CHECK errors at the user.
@@ -2488,6 +2530,7 @@ func (s *Server) pgAddProfileKey(w http.ResponseWriter, r *http.Request) {
 	clone.APIKey = key
 	clone.APIKeyHint = ""
 	clone.IsDefault = false
+	clone.SupportsVision = false // a new credential is not verified for vision
 	clone.KeyGroup = llmProfileKeyGroup(source)
 	if body.Priority != nil {
 		clone.Priority = *body.Priority

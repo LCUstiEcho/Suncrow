@@ -123,3 +123,35 @@ func TestRoundTripWithoutCaptureIsUnchanged(t *testing.T) {
 		t.Fatalf("body=%q", got)
 	}
 }
+
+// The vision adapter must still be able to send a request when an llmrec
+// Capture is attached, without that transport snapshotting the request body.
+func TestNewModelHTTPClientDoesNotCaptureBodies(t *testing.T) {
+	const body = `{"image":"data:image/png;base64,secret"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ := io.ReadAll(r.Body)
+		if string(got) != body {
+			t.Errorf("server received %q", got)
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+
+	client, err := NewModelHTTPClient(Config{})
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	ctx, capt := llmrec.NewCapture(req.Context())
+	resp, err := client.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+	if capt.RawRequest() != "" || capt.RawResponse() != "" {
+		t.Fatalf("capture must stay empty: request=%q response=%q", capt.RawRequest(), capt.RawResponse())
+	}
+}

@@ -105,6 +105,12 @@ type Server struct {
 	sharedBrowserOn          bool
 	sharedBrowserLockTimeout time.Duration
 
+	// Side-channel vision tools (server/vision.go): per-profile concurrency and
+	// pacing independent of the Norma text provider's limiter, plus the
+	// per task/intent call counter that bounds repeated image analysis.
+	visionGates   visionGateSet
+	visionCounter visionRunCounter
+
 	setupMu    sync.Mutex
 	setupToken string // one-time token POST /api/auth/init requires; empty when none is active
 	// pwdVersion is auth.password_version, a counter. Zero means no password
@@ -666,7 +672,9 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 	var maxTokensField string
 	var sessionHeaderKey string
 	var userAgent string
+	var supportsVision bool
 	var retry db.RetryOverride
+	visionVerificationDropped := false
 	clearCustomHeaders := format != "bedrock-gateway"
 	if profs, _ := s.m.pg.ListProfiles(); profs != nil {
 		for _, p := range profs {
@@ -681,6 +689,16 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 				maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
 				sessionHeaderKey = p.SessionHeaderKey
 				userAgent = p.UserAgent
+				candidate := &db.LLMProfile{
+					Format: format, BaseURL: cfg.BaseURL, Proxy: cfg.Proxy, Model: cfg.Model,
+					APIKey: cfg.APIKey, CustomHeaders: cfg.CustomHeaders,
+					SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent,
+				}
+				if strings.TrimSpace(candidate.APIKey) == "" {
+					candidate.APIKey = p.APIKey
+				}
+				supportsVision = p.SupportsVision && sameVisionProfile(candidate, p)
+				visionVerificationDropped = p.SupportsVision && !supportsVision
 				retry = p.Retry
 				break
 			}
@@ -692,10 +710,16 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 		ContextWindowK: cfg.ContextWindowK, ThinkingType: cfg.ThinkingType, ReasoningEffort: cfg.ReasoningEffort, IsDefault: true,
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent,
-		Retry: retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
+		SupportsVision: supportsVision,
+		Retry:          retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
 	})
 	if err != nil {
 		return err
+	}
+	if visionVerificationDropped {
+		if err := s.m.pg.DeleteLLMProviderCheck(newID); err != nil {
+			log.Printf("[llm] clear stale vision check for profile %d: %v", newID, err)
+		}
 	}
 	return s.m.pg.SetActiveProfile(newID)
 }

@@ -6,6 +6,7 @@
 >
 > 相关文档：
 > [`agent-capability-matrix.zh-CN.md`](agent-capability-matrix.zh-CN.md) ·
+> [`agent-vision-tool-bypass-design.zh-CN.md`](agent-vision-tool-bypass-design.zh-CN.md) ·
 > [`pentest-graph-evolution.zh-CN.md`](pentest-graph-evolution.zh-CN.md) ·
 > [`chat-mentions-design.zh-CN.md`](chat-mentions-design.zh-CN.md)
 

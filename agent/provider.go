@@ -662,7 +662,9 @@ func requestBodySnapshot(req *http.Request) string {
 	return string(b)
 }
 
-func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+// newModelBaseTransport clones the default transport and applies the profile's
+// outbound proxy (empty = direct, never the *_PROXY environment variables).
+func newModelBaseTransport(proxy string) (*http.Transport, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = LLMResponseHeaderTimeout()
 	proxy = strings.TrimSpace(proxy)
@@ -682,7 +684,40 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
+	return transport, nil
+}
+
+func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+	transport, err := newModelBaseTransport(proxy)
+	if err != nil {
+		return nil, err
+	}
 	return &http.Client{Transport: quotaAwareTransport{base: newLLMTimeoutTransport(transport), sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent)}}, nil
+}
+
+// NewModelHTTPClient returns the outbound HTTP client NewProvider would use for
+// c (proxy, response-header timeout, the guarded transport when c.HTTPTransport
+// is set, same-origin redirects) but WITHOUT the quotaAwareTransport layer.
+// That layer snapshots every request body into the context's llmrec Capture, so
+// it must not be used by the side-channel vision adapter: its request body
+// carries a base64 image that must never reach the LLM debug record. Callers
+// set the profile's User-Agent and optional session header on the request.
+func NewModelHTTPClient(c Config) (*http.Client, error) {
+	base, err := newModelBaseTransport(c.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	var rt http.RoundTripper = newLLMTimeoutTransport(base)
+	if c.HTTPTransport != nil {
+		rt = newLLMTimeoutTransport(c.HTTPTransport)
+	}
+	client := &http.Client{Transport: rt}
+	if c.RedirectPolicy != nil {
+		client.CheckRedirect = c.RedirectPolicy.CheckRedirect
+	} else {
+		client.CheckRedirect = sameOriginRedirect
+	}
+	return client, nil
 }
 
 // MaxUserAgentLen bounds a custom User-Agent value. Generous for real UA strings

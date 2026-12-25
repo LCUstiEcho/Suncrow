@@ -339,22 +339,29 @@ func thinkingText(msg llm.Message) string {
 // usage sink (if any) sees these calls even when no PostgreSQL recorder is set
 // (r.pg == nil), so a budget also counts calls that are not persisted.
 func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, worker string, usage llm.Usage, latencyMs int, status string) {
-	if r.model == "" && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
+	recordUsageRow(r.pg, ctx, taskID, expID, worker, r.model, r.prof, usage, latencyMs, status)
+}
+
+// recordUsageRow appends one lightweight metering row to llm_usage (no request
+// or response bodies) and feeds the context usage sink, so a budget also counts
+// calls that are not persisted. Shared by the Recorder and RecordUsageOnly.
+func recordUsageRow(pg *db.DB, ctx context.Context, taskID string, expID int64, worker, model, profName string, usage llm.Usage, latencyMs int, status string) {
+	if model == "" && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
 		usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 {
 		return
 	}
 	if sink, _ := ctx.Value(usageSinkContextKey{}).(func(llm.Usage)); sink != nil {
 		sink(usage)
 	}
-	if r.pg == nil {
+	if pg == nil {
 		return
 	}
-	err := r.pg.InsertLLMUsage(&db.LLMUsage{
+	err := pg.InsertLLMUsage(&db.LLMUsage{
 		TaskID:        taskID,
 		ExplorationID: expID,
 		Worker:        worker,
-		Model:         r.model,
-		ProfileName:   r.prof,
+		Model:         model,
+		ProfileName:   profName,
 		LatencyMs:     latencyMs,
 		InputTokens:   usage.InputTokens,
 		OutputTokens:  usage.OutputTokens,

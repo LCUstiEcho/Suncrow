@@ -2996,6 +2996,7 @@ export const api = {
     user_agent?: string; // non-empty = override the User-Agent header on every request; "" = keep the default UA
     custom_headers?: string; // static Bedrock gateway headers; values are write-only
     clear_custom_headers?: boolean;
+    supports_vision?: boolean; // verified capability; omit to preserve, false disables, true is check-only
     retry?: LLMRetryOverride; // this profile's retry override; all zeros = follow the global retry policy
   }) => post<{ id: number }>("/llm/profiles", p),
   addLLMProfileKey: (

@@ -6,6 +6,9 @@
 > `message-broker-review`），`2a5d9a84`/`b8bbb1dc` 为导出拆分与 CI 格式/lint 修复，`304100fc` 把
 > `db/finding_case_archive.go` 的 `suggestionInputDigestTx` 调用恢复成旧签名（main 的
 > `finding_case_suggestions.go` 还没有新签名）；本轮工作区改动同时带上新签名与该调用点，二者一致。
+> 第八轮（2026-12-25）落地旁路视觉工具：`inspect_image` 与 `solve_captcha` 默认只绑定 `worker`，
+> 只能在有 TaskID/IntentID 的任务运行中调用；图片读取复用运行目录/TaskFS 边界，识别由服务端使用当前
+> 已通过视觉探测的同一 LLM Profile 完成，结果只回受限文本。设计见 `agent-vision-tool-bypass-design.zh-CN.md`。
 > 首轮已把 §5.9、§5.28、§5.30、§5.31（文案部分）、§6.2、§6.3 落到代码并补测试。第二轮（2026-12-24）
 > 又落地三项：§5.10（手工会话拒绝 workflow-only/任务角色 + 聊天页选择器排除 `reporter`/`retester`）、
 > §5.13（`delegateToTask` 按 `RunInfo.AgentKey`/`TaskID`/`SourceTasks` 收窄跨任务读取，`auto` 保留全局）、
@@ -302,7 +305,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   （见 §5.27）。
   见 `agent/tools_insert.go:1046`。
 - **`worker`**：默认是 WorkerTools、`Read`、`Write`、`Edit`、`LS`、`Bash`、`Sleep`、`WebFetch`、
-  `api-recon`、A13、`ask_operator`、`mcp_status`、`get_finding_traffic`；capture 开启时得到 TT4 + TA7。
+  `api-recon`、A13、`ask_operator`、`inspect_image`、`solve_captcha`、`mcp_status`、`get_finding_traffic`；
+  capture 开启时得到 TT4 + TA7。
   WorkerTools 含
   `get_intent_context`、`list_findings`、`report_finding`、`record_fact`、`record_coverage`、
   `insert_assets`、`list_assets`、`get_asset_context`、`ingest_asset_observations`、P3、
@@ -396,7 +400,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `goals` | 权限面最窄且符合职责，已接入统一治理 | 仅 `set_goals`/`set_constraints`（+`add_task_scope`），无 S/WebFetch/Skill/MCP；已走 `AugmentTools/ToolResolve` + 代码 allowlist，tools 表的禁用/解绑/schema 覆盖对 goals 生效，`add_task_scope` 已入 catalog 默认集（§5.3 已修复） |
 | `planner` | 规划工具基本匹配，但默认面仍偏宽（含执行类） | 默认 S + WebFetch（规划者不需要）；`add_company_scope` 已移出默认集、仅 `auto` 保留，显式重绑走 dry-run+审批+审计（§5.27 已修复）；FC5 建议已有任务范围（§5.25 已修复）；Skill/MCP 默认无是合理的 |
 | `mainagent` | 人机编排工具基本匹配，但含归属缺口 | 无 S/WebFetch 合理；`add_company_scope` 已移出默认集、仅 `auto` 保留，显式重绑走 dry-run+审批+审计（§5.27 已修复）；`get_finding_traffic` 归属校验缺位（§5.8）；FC5 范围缺口已修复（§5.25）；默认无 Skill/MCP 合理 |
-| `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `mcp_status` 等；`mcp_status` 可见面已收紧（§5.20）；traffic 归属（§5.8）；Skill 附件已按运行目录快照（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
+| `worker` | 工具面与“单 intent 执行者”匹配，但高危/元信息需收口 | 6 个 SDK 文件工具 + Bash/Sleep/WebFetch + `api-recon` + A13 + G7 + `ask_operator` + `inspect_image`/`solve_captcha` + `mcp_status` 等；`mcp_status` 可见面已收紧（§5.20）；traffic 归属（§5.8）；Skill 附件已按运行目录快照（§5.19）；A13 含 C2/payload/exec 高危动作（§5.24）；`api-recon` 依赖 Bash/python3/curl（§5.9） |
 | `auto` | 平台管理员/全局编排，默认集不含破坏性工具 | 无 S/WebFetch/Skill/MCP（代码硬排除）合理；任务型工具默认绑定已移除（§5.2、§5.7 已修复）；`delete_assets_by_host` 已移出默认绑定，仅管理员显式绑定后可用，且每次执行强制 dry-run 一次性 token + operator 审批 + 审计（§5.17 已修复）；`create/update` 有持久化审批，局部更新语义已修复（§5.14），授权闭环仍缺（§5.18） |
 | `pentest` | 已收敛为 chat-only 渗透助手（方案 B） | 任务型默认绑定已移除（§5.2）、prompt 改为 chat 专用并只引用真实可得的工具、`api-recon` 移出默认可见性（§5.11 已修复）；required 下无 Bash/WebFetch（§5.9）；`run_seconds=0` 为交互式对话本意（§5.12） |
 | `reporter` | 读取面越界、执行类能力多余 | 默认 6 个按参数 `task_id` 读取任意任务的工具（§5.13）；`get/bind_finding_traffic` 无来源归属校验（§5.8）；默认 S/WebFetch 代码固定但不能用（§5.9）；应只读来源任务并写报告；手工会话误露（§5.10） |
@@ -411,7 +415,7 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 | `goals` | 无 | 无 | `set_goals`、`set_constraints`、`add_task_scope`（本任务，**已接入统一装配+allowlist**） | 其它全部（Skill/MCP/host 增强对 goals 跳过，多余绑定被 allowlist 丢弃） |
 | `planner` | 无（可按领域推荐只读评审类，默认关） | 无 | 图/finding/fact/资产/公司只读、`expand_digest`、`knowledge_lookup`、`upsert_hypothesis`、`record_capability`、`add_intent`、`report_planning_wait`、`list_planning_continuations`、`prove_goal`、`kill_work`、`steer_work`、`report_finding`、`add_task_scope`、`list_untested_assets`、优先级工具、`create_scan_job`/`get_scan_status`/`list_scan_results`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP |
 | `mainagent` | 无 | 无 | 图/finding/fact/资产只读、`add_hint`、`add_intent`、`steer_work`、`set_goals`/`set_constraints`（本任务）、`create_scan_job`/`get_scan_status`/`list_scan_results`、`report_finding`、`record_fact`、`add_task_scope`、`list_untested_assets`、FC5、`get_finding_traffic`、capture 开启时 TA7 | S/WebFetch、`add_company_scope`、interactive shell、默认 Skill/MCP；如“人工对话里用 Skill”有产品需求，则逐个显式授权并提示上下文限制 |
-| `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
+| `worker` | `api-recon`（修复 §5.19 沙箱附件挂载后保留；也可按任务域推荐其它执行/评审 Skill，默认关） | 无 | 6 个 SDK 文件工具 + Bash/Sleep + WebFetch（task sandbox 内）、WorkerTools 执行/回读工具、A13 的执行与只读核心（C2/payload 等控制类动作按任务/审批显式启用）、`ask_operator`、`inspect_image`、`solve_captcha`、`get_finding_traffic`、P3、G7（可选）、TT4+TA7（capture 开启时）、任务凭据读写 | `mcp_status`（或按可见性过滤）、`access_file_write`/`access_upload`（继续默认不绑）、`add_company_scope`、默认 MCP；C2 listener/payload/stage/delete 等高危子集默认只给受审任务 |
 | `auto` | 无（代码硬排除） | 无（代码硬排除） | `list_tasks`、`list_llm_profiles`、`spawn_task`、`pause_task`、`resume_task`（§3.5 补）、`get_task_graph`、`list_task_findings`、`add_task_hint`、`get/list/search_task_worker_trace(s)`、`get_task_node_detail`、资产 `list/insert/ingest/get_asset_context`、`list_companies`、`add_company_scope`、`set_goals`/`set_constraints`（显式 task_id）、`mcp_status`（脱敏）、`create/update_skill`、`create/update_custom_tool`、`create/update_mcp`（全部保留持久化审批） | `report_finding`、`update_finding_report`、`get_finding_traffic`、`bind_finding_traffic`（无 task 上下文或语义不符）、`access_list`/`access_get`/`access_c2_list`（当前无 task 必失败）、`delete_assets_by_host`（已移出默认；管理员显式绑定后仍需 dry-run + 一次性 token + 强制 operator 审批 + 审计，§5.17 已修复） |
 | `pentest` | 无默认（**方案 B 已落地**；只读评审类可按需） | 无 | **方案 B（已落地 §5.11）**：chat-only 渗透助手——资产库读写 + 文件工具 + 可选 web_search/Skill/MCP；任务型执行引导操作员建任务（或让 Auto `spawn_task`）。方案 A（operator 批准 scope 的 task/sandbox 会话）留作中期可选升级 | `report_finding`、`list_findings`、凭据、`ask_operator`、A13、`api-recon`、默认 MCP 均已移出；`Bash`/`WebFetch` 仅在被注入时可用（required 的对话不注入） |
 | `reporter` | 无 | 无 | `update_finding_report`（限 `SourceTasks`）、`get_task_graph`/`list_task_findings`/`get_task_node_detail`/worker trace（全部限 `SourceTasks`）、`get_finding_traffic`（限 `SourceTasks`、只读） | 不带来源范围的 6 个任务读取工具、`bind_finding_traffic`、S/WebFetch（或明确标注为不可用的固定能力且不默认注入）、手工会话入口、默认 Skill/MCP |

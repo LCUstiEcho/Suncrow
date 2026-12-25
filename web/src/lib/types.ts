@@ -3267,6 +3267,8 @@ export interface LLMProfile {
   // Custom User-Agent: when non-empty, every outbound LLM request overrides its User-Agent header with this value. "" = do not override (keep the default UA).
   user_agent?: string;
   custom_headers_set?: boolean;
+  // True only after a passing image probe verified this exact profile route.
+  supports_vision?: boolean;
   // This profile's retry overrides (connect / empty response / same-provider safety window). Empty / all zeros = follow the global policy.
   retry?: LLMRetryOverride;
 }
@@ -3330,10 +3332,11 @@ export interface LLMPoolStatus {
 // These observations are persisted server-side and refreshed on demand or by
 // the page's visible-tab timer. "unsupported" means the provider has no public
 // balance API; it is not a connection failure.
-export type LLMCheckMode = "both" | "connection" | "agent" | "quota";
+export type LLMCheckMode = "both" | "connection" | "agent" | "quota" | "vision";
 export type LLMConnectionStatus = "ok" | "error" | "unchecked";
 export type LLMAgentStatus = "ok" | "error" | "unchecked";
 export type LLMQuotaStatus = "ok" | "error" | "unsupported" | "unchecked";
+export type LLMVisionStatus = "ok" | "error" | "unsupported" | "unchecked";
 
 export interface LLMConnectionCheck {
   status: LLMConnectionStatus;
@@ -3347,6 +3350,13 @@ export interface LLMAgentCheck {
   checked_at?: string;
   latency_ms?: number;
   tool_calls?: number;
+  error?: string;
+}
+
+export interface LLMVisionCheck {
+  status: LLMVisionStatus;
+  checked_at?: string;
+  latency_ms?: number;
   error?: string;
 }
 
@@ -3386,6 +3396,7 @@ export interface LLMProviderCheck {
   connection: LLMConnectionCheck;
   agent: LLMAgentCheck;
   quota: LLMQuotaCheck;
+  vision: LLMVisionCheck;
 }
 
 // ---- Agents ----

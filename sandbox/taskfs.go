@@ -243,6 +243,21 @@ func (r *TaskFSRoot) ReadDir(_ context.Context, p string) ([]fs.DirEntry, error)
 }
 
 func (r *TaskFSRoot) ReadFile(_ context.Context, p string) ([]byte, error) {
+	return r.readFileLimit(p, TaskFSMaxFileBytes)
+}
+
+// ReadFileLimit reads one file under the task root with a caller-supplied
+// ceiling (capped at TaskFSMaxFileBytes). It refuses an oversized file from its
+// Stat before allocating, and never reads more than maxBytes+1 either way. The
+// vision image reader uses it for its 10 MiB limit.
+func (r *TaskFSRoot) ReadFileLimit(_ context.Context, p string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 || maxBytes > TaskFSMaxFileBytes {
+		maxBytes = TaskFSMaxFileBytes
+	}
+	return r.readFileLimit(p, maxBytes)
+}
+
+func (r *TaskFSRoot) readFileLimit(p string, maxBytes int64) ([]byte, error) {
 	rel, err := cleanTaskFSPath(p)
 	if err != nil {
 		return nil, err
@@ -259,15 +274,15 @@ func (r *TaskFSRoot) ReadFile(_ context.Context, p string) ([]byte, error) {
 	if err := checkTaskFSFile(info); err != nil {
 		return nil, err
 	}
-	if info.Size() > TaskFSMaxFileBytes {
-		return nil, fmt.Errorf("%w: %d bytes exceeds %d", errTaskFSTooLarge, info.Size(), TaskFSMaxFileBytes)
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes exceeds %d", errTaskFSTooLarge, info.Size(), maxBytes)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, TaskFSMaxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > TaskFSMaxFileBytes {
-		return nil, fmt.Errorf("%w: file exceeds %d bytes", errTaskFSTooLarge, TaskFSMaxFileBytes)
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds %d bytes", errTaskFSTooLarge, maxBytes)
 	}
 	return data, nil
 }
@@ -577,6 +592,20 @@ func (c *TaskFSClient) ReadDir(ctx context.Context, p string) ([]fs.DirEntry, er
 
 func (c *TaskFSClient) ReadFile(ctx context.Context, p string) ([]byte, error) {
 	data, err := c.client.doBytes(ctx, http.MethodGet, c.withPath("read", p), TaskFSMaxFileBytes)
+	if err != nil {
+		return nil, mapTaskFSClientError(err)
+	}
+	return data, nil
+}
+
+// ReadFileLimit is ReadFile bounded by the caller's ceiling. The client stops
+// reading at maxBytes+1 whatever the runner sends, so an oversized file cannot
+// allocate more than the caller asked for on the panel side.
+func (c *TaskFSClient) ReadFileLimit(ctx context.Context, p string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 || maxBytes > TaskFSMaxFileBytes {
+		maxBytes = TaskFSMaxFileBytes
+	}
+	data, err := c.client.doBytes(ctx, http.MethodGet, c.withPath("read", p), maxBytes)
 	if err != nil {
 		return nil, mapTaskFSClientError(err)
 	}

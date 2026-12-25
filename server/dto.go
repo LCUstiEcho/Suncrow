@@ -835,6 +835,9 @@ type LLMProfileDTO struct {
 	PriceOutputPerM     float64 `json:"price_output_per_m"`
 	PriceCacheReadPerM  float64 `json:"price_cache_read_per_m"`
 	PriceCacheWritePerM float64 `json:"price_cache_write_per_m"`
+	// Verified vision capability for the side-channel inspect_image /
+	// solve_captcha tools. Only a passing vision check turns it on.
+	SupportsVision bool `json:"supports_vision"`
 }
 
 func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
@@ -868,6 +871,7 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 		PriceOutputPerM:     p.PriceOutputPerM,
 		PriceCacheReadPerM:  p.PriceCacheReadPerM,
 		PriceCacheWritePerM: p.PriceCacheWritePerM,
+		SupportsVision:      p.SupportsVision,
 	}
 }
 

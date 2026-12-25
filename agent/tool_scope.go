@@ -77,6 +77,8 @@ var taskRunTools = map[string]string{
 	"set_finding_severity":  taskRunFindingNote,
 	// Task credentials and operator questions.
 	"ask_operator":          taskRunAccessNote,
+	"inspect_image":         taskRunAccessNote,
+	"solve_captcha":         taskRunAccessNote,
 	"save_task_credential":  taskRunAccessNote,
 	"list_task_credentials": taskRunAccessNote,
 	// A13 access plane: every access_* handler refuses without RunInfo.TaskID.

@@ -199,7 +199,7 @@ func TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat(t *testing.T) {
 	// have a default binding list free of the task-less chat agents.
 	keys := []string{
 		"update_finding_report", "get_finding_traffic", "bind_finding_traffic",
-		"ask_operator", "mcp_status", "list_tasks",
+		"ask_operator", "inspect_image", "solve_captcha", "mcp_status", "list_tasks",
 	}
 	for _, key := range keys {
 		agents := defaultAgentsForSeededTool(key)
@@ -217,6 +217,8 @@ func TestSeededToolDefaultsNeverBindTaskOnlyToolsToTasklessChat(t *testing.T) {
 		"bind_finding_traffic":  {"reporter"},
 		"get_finding_traffic":   {"reporter", "worker", "planner", "mainagent"},
 		"ask_operator":          {"worker"},
+		"inspect_image":         {"worker"},
+		"solve_captcha":         {"worker"},
 		"mcp_status":            {"auto", "worker", "pentest"},
 		"list_tasks":            {"auto"},
 	}

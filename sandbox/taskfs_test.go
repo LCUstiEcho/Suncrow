@@ -50,6 +50,20 @@ func TestTaskFSRootRoundTrip(t *testing.T) {
 	}
 }
 
+func TestTaskFSReadFileLimit(t *testing.T) {
+	_, root, _ := newTaskFSTestRoot(t)
+	ctx := context.Background()
+	if err := root.WriteFile(ctx, "main/a.txt", []byte("12345678"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := root.ReadFileLimit(ctx, "main/a.txt", 8); err != nil || string(data) != "12345678" {
+		t.Fatalf("at limit: data=%q err=%v", data, err)
+	}
+	if _, err := root.ReadFileLimit(ctx, "main/a.txt", 7); err == nil {
+		t.Fatal("root read above the caller's limit must fail")
+	}
+}
+
 func TestTaskFSRootRejectsTraversalAndSymlinkEscape(t *testing.T) {
 	_, root, tasksDir := newTaskFSTestRoot(t)
 	ctx := context.Background()
@@ -140,6 +154,9 @@ func TestTaskFSClientRoundTrip(t *testing.T) {
 	}
 	if _, err := root.ReadFile(ctx, "../secret"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("traversal read = %v, want fs.ErrInvalid", err)
+	}
+	if _, err := root.ReadFileLimit(ctx, "main/sub/a.txt", 4); err == nil {
+		t.Fatal("client read above the caller's limit must fail")
 	}
 
 	bad := NewClient(srv.URL, "wrong")

@@ -3681,6 +3681,11 @@ export const llmChecks: LLMProviderCheck[] = [
       checked_at: T("2026-12-06T03:45:00Z"),
       note: "This provider does not expose a public balance or quota endpoint.",
     },
+    vision: {
+      status: "ok",
+      checked_at: T("2026-12-06T03:45:00Z"),
+      latency_ms: 412,
+    },
   },
   {
     profile_id: "2",
@@ -3703,6 +3708,9 @@ export const llmChecks: LLMProviderCheck[] = [
         currency: "CNY",
         display: "¥42.18",
       },
+    },
+    vision: {
+      status: "unchecked",
     },
   },
 ];

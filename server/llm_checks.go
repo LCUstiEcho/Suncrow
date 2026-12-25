@@ -35,6 +35,16 @@ type llmConnectionCheck struct {
 	Error     string     `json:"error,omitempty"`
 }
 
+// llmVisionCheck is the real image probe of a profile: OK means the endpoint
+// accepted one image content block and answered with text. It does not claim
+// OCR accuracy, and a text-only Connection check never implies it.
+type llmVisionCheck struct {
+	Status    string     `json:"status"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	LatencyMS int64      `json:"latency_ms,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+
 type llmAgentCheck struct {
 	Status    string     `json:"status"`
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
@@ -80,6 +90,7 @@ type llmProviderCheck struct {
 	Connection llmConnectionCheck `json:"connection"`
 	Agent      llmAgentCheck      `json:"agent"`
 	Quota      llmQuotaCheck      `json:"quota"`
+	Vision     llmVisionCheck     `json:"vision"`
 }
 
 func emptyLLMProviderCheck(profileID int64) llmProviderCheck {
@@ -93,6 +104,9 @@ func emptyLLMProviderCheck(profileID int64) llmProviderCheck {
 			Status: llmCheckUnchecked,
 		},
 		Quota: llmQuotaCheck{
+			Status: llmCheckUnchecked,
+		},
+		Vision: llmVisionCheck{
 			Status: llmCheckUnchecked,
 		},
 	}
@@ -139,8 +153,8 @@ func (s *Server) pgRunLLMChecks(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "both"
 	}
-	if mode != "both" && mode != "connection" && mode != "agent" && mode != "quota" {
-		writeErr(w, 400, `mode must be "both", "connection", "agent" or "quota"`)
+	if mode != "both" && mode != "connection" && mode != "agent" && mode != "quota" && mode != "vision" {
+		writeErr(w, 400, `mode must be "both", "connection", "agent", "quota" or "vision"`)
 		return
 	}
 	if len(body.IDs) > 100 {
@@ -209,6 +223,24 @@ func (s *Server) pgRunLLMChecks(w http.ResponseWriter, r *http.Request) {
 				if mode == "both" || mode == "quota" {
 					check.Quota = s.checkLLMQuota(r.Context(), p)
 					s.llmQuota.Observe(p.ID, check.Quota)
+				}
+				if mode == "vision" {
+					check.Vision = s.checkLLMVision(r.Context(), p)
+					if check.Vision.Status == llmCheckOK {
+						current, loadErr := pg.ProfileByID(p.ID)
+						if loadErr != nil {
+							check.Vision.Status = llmCheckError
+							check.Vision.Error = "the profile could not be re-read after the vision probe"
+							log.Printf("[llm-check] profile %d: re-read after vision check: %v", p.ID, loadErr)
+						} else if !sameVisionProfile(p, current) {
+							check.Vision.Status = llmCheckError
+							check.Vision.Error = "the profile changed while the vision check was running; run it again"
+						} else if err := pg.SetLLMProfileSupportsVision(p.ID, true); err != nil {
+							check.Vision.Status = llmCheckError
+							check.Vision.Error = "the image probe passed but its capability could not be saved"
+							log.Printf("[llm-check] profile %d: record vision capability: %v", p.ID, err)
+						}
+					}
 				}
 				check.ProfileID = p.ID
 				check.ID = i64s(p.ID)
@@ -283,6 +315,9 @@ func normalizeLLMCheck(check *llmProviderCheck) {
 	}
 	if check.Quota.Status == "" {
 		check.Quota.Status = llmCheckUnchecked
+	}
+	if check.Vision.Status == "" {
+		check.Vision.Status = llmCheckUnchecked
 	}
 }
 
