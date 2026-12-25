@@ -448,8 +448,11 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
 Skill/MCP 推荐包；
 否则“改了默认分配”也可能只是把不可用工具换成另一个不可用工具。工具页已补代码级“作用域元数据”
 （`chat-capable` / `task-run` / `global-admin` / `destructive`，§5.2 已落地）：卡片与编辑页展示徽标，
-`task-run` 工具绑定到 chat Agent 时给出明确告警。仍待做：`enabled=false` 的工具仍会进入“全选”的默认结果
-（当前全选只过滤 capture 门控的流量工具，会勾选 disabled 工具，形成重新启用后自动生效的潜伏绑定）。
+`task-run` 工具绑定到 chat Agent 时给出明确告警。已修复：Tools 全选改由
+`web/src/lib/agent-tool-select.ts` 的 `isToolSelectableForAll` 判定，
+`enabled=false` 的工具与 capture 关闭时的 `traffic_search`/`traffic_get` 都不参与全选，避免重新启用后
+自动生效的潜伏绑定（`web/src/lib/agent-tool-select.test.mjs` 覆盖）；单个工具仍可手动绑定，卡片保留
+Disabled 徽标。
 
 ### 3.5 工具缺口评估：已实现 vs 未实现 / 刻意不开放
 
@@ -589,9 +592,9 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 **Agent 编辑页的批量授权现状。** `web/src/components/agent-editor.tsx` 已为 MCP / Skill / Tools 提供
 “全选 / 取消选择”：MCP/Skill 通过一次 `setAgentVisibility` 提交；Tools 逐工具调用 `saveTool`，保留每个
 工具原有的 `agents`，不会改动其它 Agent 的绑定，失败时回滚并重新读取。Tools 的“全选”只作用于当前
-不受 `traffic_capture` 门控的工具（capture 关闭时跳过 `traffic_search`/`traffic_get`），但会包含
-`enabled=false` 的工具——后者会形成“重新启用后自动生效”的潜伏绑定；建议全选排除禁用工具或给出明确
-提示（§3.4）。
+已启用且不受 `traffic_capture` 门控的工具（capture 关闭时跳过 `traffic_search`/`traffic_get`）；
+`enabled=false` 的工具不再被全选带入，避免形成“重新启用后自动生效”的潜伏绑定（§3.4，判定逻辑在
+`web/src/lib/agent-tool-select.ts`）。
 
 ## 5. 工具治理中的已知不一致
 
@@ -1785,8 +1788,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   `company.scope.agent_write` 审计；伪造/过期 token 或预览后状态漂移一律拒绝。
 - **批量授权（Agent 编辑页）：** MCP/Skill 全选只发一次 `setAgentVisibility`；Tools 全选保留每个工具原有
   `agents`（不影响其它 Agent 绑定）、失败回滚并重读、保存期间禁止重复点击；`traffic_capture=false` 时不得
-  全选被门控的 `traffic_search`/`traffic_get`；`enabled=false` 工具是否参与全选需按 §3.4 的最终产品决策
-  固定测试；Skill 全选若会经 `mcps:` 解锁 MCP，UI/文档必须提示。
+  全选被门控的 `traffic_search`/`traffic_get`；`enabled=false` 的工具不参与全选（§3.4 已定，
+  `isToolSelectableForAll` 由 `agent-tool-select.test.mjs` 固定测试）；Skill 全选若会经 `mcps:` 解锁
+  MCP，UI/文档必须提示。
 
 ## 9. 后续防漂移
 

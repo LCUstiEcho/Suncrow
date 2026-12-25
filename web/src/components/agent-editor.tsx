@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { intlLocale, t } from "@/i18n";
+import { isToolSelectableForAll, TRAFFIC_TOOL_KEYS } from "@/lib/agent-tool-select";
 import { api } from "@/lib/api";
 import type {
   Agent,
@@ -44,10 +45,6 @@ import { cn } from "@/lib/utils";
 function rich(s: string): React.ReactNode[] {
   return s.split(/<b>(.*?)<\/b>/).map((part, i) => (i % 2 === 1 ? <b key={i}>{part}</b> : part));
 }
-
-// Traffic tools are host tools gated by the global traffic capture switch: bindable, but
-// only usable when capture is on. Keep this list in sync with traffic.SeedToolMetas.
-const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
 
 // AgentEditor is the tabbed editor for one agent, used inside the agents-page
 // drawer (and reused full-page for deep links). Tabs: Config & Prompt / MCP / Skill /
@@ -348,7 +345,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   const allMcpSelected = mcp.length > 0 && mcp.every((m) => mcpVisible.includes(m.id));
   const allSkillsSelected = skills.length > 0 && skills.every((s) => skillVisible.includes(s.name));
-  const eligibleTools = tools.filter((tool) => !(TRAFFIC_TOOL_KEYS.has(tool.key) && !captureOn));
+  const eligibleTools = tools.filter((tool) => isToolSelectableForAll(tool, captureOn));
   const allToolsSelected = eligibleTools.length > 0 && eligibleTools.every((x) => x.agents.includes(agentKey));
   function toggleAllMcp() {
     if (mcp.length === 0) return;
