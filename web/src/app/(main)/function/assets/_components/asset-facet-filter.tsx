@@ -321,7 +321,9 @@ function FacetPanel({
                   selected ? "bg-primary/10 text-primary" : "hover:bg-muted/70",
                 )}
               >
-                <span className={cn("size-2 shrink-0 rounded-full", option.dot)} />
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <span className={cn("size-2 rounded-full", option.dot)} />
+                </span>
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
                 <span className={cn("shrink-0 tabular-nums", selected ? "text-primary/70" : "text-muted-foreground")}>
                   {(priorityBands.bands[option.value] ?? 0).toLocaleString()}
