@@ -207,19 +207,22 @@ const (
 // scan profile or target scope: every due pass claims whichever assets
 // currently need the workflow, grouped by company.
 type MaintenanceSchedule struct {
-	Key         string     `json:"key"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	Enabled     bool       `json:"enabled"`
-	CronExpr    string     `json:"cron_expr"`
-	Timezone    string     `json:"timezone"`
-	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
-	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
-	LastStatus  string     `json:"last_status"`
-	LastMessage string     `json:"last_message"`
-	LastJobs    int        `json:"last_jobs"`
-	UpdatedBy   string     `json:"updated_by"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	Key                 string     `json:"key"`
+	Name                string     `json:"name"`
+	Description         string     `json:"description"`
+	Enabled             bool       `json:"enabled"`
+	CronExpr            string     `json:"cron_expr"`
+	Timezone            string     `json:"timezone"`
+	NodePlacement       string     `json:"node_placement"`
+	PinnedNodeID        *int64     `json:"pinned_node_id,omitempty"`
+	AllowRemoteOverflow bool       `json:"allow_remote_overflow"`
+	NextRunAt           *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt           *time.Time `json:"last_run_at,omitempty"`
+	LastStatus          string     `json:"last_status"`
+	LastMessage         string     `json:"last_message"`
+	LastJobs            int        `json:"last_jobs"`
+	UpdatedBy           string     `json:"updated_by"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // Job is one scan execution. Origin and TargetSource are independent: a manual

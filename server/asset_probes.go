@@ -24,7 +24,7 @@ const (
 // controls cadence, enablement and records the returned summary. The pass
 // refreshes HTTP status/title/server for assets that still lack them and fills
 // favicon hashes for assets that already have a status code.
-func (s *Server) collectAssetProbes() (int, string, error) {
+func (s *Server) collectAssetProbes(placement scanJobPlacement) (int, string, error) {
 	store := s.scanStore()
 	if store == nil {
 		return 0, "", errors.New("database unavailable")
@@ -65,7 +65,7 @@ func (s *Server) collectAssetProbes() (int, string, error) {
 			end++
 		}
 		if len(urls) > 0 {
-			if err := s.startAssetProbeJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs); err != nil {
+			if err := s.startAssetProbeJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs, placement); err != nil {
 				log.Printf("[asset-probe] start company=%d assets=%d: %v", companyID, len(assetIDs), err)
 				failures++
 				if firstErr == nil {
@@ -91,7 +91,7 @@ func (s *Server) collectAssetProbes() (int, string, error) {
 	return jobs, message, nil
 }
 
-func (s *Server) startAssetProbeJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) error {
+func (s *Server) startAssetProbeJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64, placement scanJobPlacement) error {
 	scope, err := json.Marshal(map[string]any{"urls": urls})
 	if err != nil {
 		return fmt.Errorf("encode scope: %w", err)
@@ -104,14 +104,16 @@ func (s *Server) startAssetProbeJob(store *db.ScanStore, profileID, companyID in
 		return fmt.Errorf("encode target ref: %w", err)
 	}
 	job, err := store.CreateScanJob(db.CreateScanJobReq{
-		CompanyID:       companyID,
-		ProfileID:       profileID,
-		Name:            assetProbeJobName(companyName, len(urls)),
-		TargetSource:    scan.TargetSourceAssetLibrary,
-		TargetSourceRef: ref,
-		Scope:           scope,
-		NodePlacement:   scan.NodePlacementAuto,
-		CreatedBy:       assetProbeCollectorCreatedBy,
+		CompanyID:           companyID,
+		ProfileID:           profileID,
+		Name:                assetProbeJobName(companyName, len(urls)),
+		TargetSource:        scan.TargetSourceAssetLibrary,
+		TargetSourceRef:     ref,
+		Scope:               scope,
+		NodePlacement:       placement.NodePlacement,
+		PinnedNodeID:        placement.PinnedNodeID,
+		AllowRemoteOverflow: placement.AllowRemoteOverflow,
+		CreatedBy:           assetProbeCollectorCreatedBy,
 	})
 	if err != nil {
 		return fmt.Errorf("create job: %w", err)

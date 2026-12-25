@@ -9,9 +9,12 @@ import (
 )
 
 type scanMaintenanceBody struct {
-	Enabled  *bool   `json:"enabled"`
-	CronExpr *string `json:"cron_expr"`
-	Timezone *string `json:"timezone"`
+	Enabled             *bool   `json:"enabled"`
+	CronExpr            *string `json:"cron_expr"`
+	Timezone            *string `json:"timezone"`
+	NodePlacement       *string `json:"node_placement"`
+	PinnedNodeID        *int64  `json:"pinned_node_id"`
+	AllowRemoteOverflow *bool   `json:"allow_remote_overflow"`
 }
 
 // GET /api/scan/maintenance-schedules
@@ -42,10 +45,13 @@ func (s *Server) patchScanMaintenanceSchedule(w http.ResponseWriter, r *http.Req
 		return
 	}
 	item, err := store.UpdateScanMaintenanceSchedule(strings.TrimSpace(r.PathValue("key")), db.UpdateScanMaintenanceReq{
-		Enabled:   body.Enabled,
-		CronExpr:  body.CronExpr,
-		Timezone:  body.Timezone,
-		UpdatedBy: "operator",
+		Enabled:             body.Enabled,
+		CronExpr:            body.CronExpr,
+		Timezone:            body.Timezone,
+		NodePlacement:       body.NodePlacement,
+		PinnedNodeID:        body.PinnedNodeID,
+		AllowRemoteOverflow: body.AllowRemoteOverflow,
+		UpdatedBy:           "operator",
 	})
 	if errors.Is(err, db.ErrScanMaintenanceNotFound) {
 		writeErr(w, http.StatusNotFound, "maintenance schedule not found")

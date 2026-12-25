@@ -24,7 +24,7 @@ const (
 // by the built-in "auto-screenshot" maintenance schedule (see
 // server/scan_maintenance.go), which controls cadence, enablement and records
 // the returned summary. Manual capture stays available as an immediate retry.
-func (s *Server) collectMissingScreenshots() (int, string, error) {
+func (s *Server) collectMissingScreenshots(placement scanJobPlacement) (int, string, error) {
 	store := s.scanStore()
 	if store == nil {
 		return 0, "", errors.New("database unavailable")
@@ -99,7 +99,7 @@ func (s *Server) collectMissingScreenshots() (int, string, error) {
 			end++
 		}
 		if len(urls) > 0 {
-			if err := s.startAutoScreenshotJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs); err != nil {
+			if err := s.startAutoScreenshotJob(store, profileID, companyID, candidates[start].CompanyName, urls, assetIDs, placement); err != nil {
 				log.Printf("[screenshots] start company=%d assets=%d: %v", companyID, len(assetIDs), err)
 				failures++
 				if firstErr == nil {
@@ -125,7 +125,7 @@ func (s *Server) collectMissingScreenshots() (int, string, error) {
 	return jobs, message, nil
 }
 
-func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64) error {
+func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyID int64, companyName string, urls []string, assetIDs []int64, placement scanJobPlacement) error {
 	scope, err := json.Marshal(map[string]any{"urls": urls})
 	if err != nil {
 		return fmt.Errorf("encode scope: %w", err)
@@ -138,14 +138,16 @@ func (s *Server) startAutoScreenshotJob(store *db.ScanStore, profileID, companyI
 		return fmt.Errorf("encode target ref: %w", err)
 	}
 	job, err := store.CreateScanJob(db.CreateScanJobReq{
-		CompanyID:       companyID,
-		ProfileID:       profileID,
-		Name:            autoScreenshotJobName(companyName, len(urls)),
-		TargetSource:    scan.TargetSourceAssetLibrary,
-		TargetSourceRef: ref,
-		Scope:           scope,
-		NodePlacement:   scan.NodePlacementAuto,
-		CreatedBy:       scanScreenshotCollectorCreatedBy,
+		CompanyID:           companyID,
+		ProfileID:           profileID,
+		Name:                autoScreenshotJobName(companyName, len(urls)),
+		TargetSource:        scan.TargetSourceAssetLibrary,
+		TargetSourceRef:     ref,
+		Scope:               scope,
+		NodePlacement:       placement.NodePlacement,
+		PinnedNodeID:        placement.PinnedNodeID,
+		AllowRemoteOverflow: placement.AllowRemoteOverflow,
+		CreatedBy:           scanScreenshotCollectorCreatedBy,
 	})
 	if err != nil {
 		return fmt.Errorf("create job: %w", err)

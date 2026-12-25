@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,11 +68,12 @@ func (s *Server) executeScanMaintenance(store *db.ScanStore, policy scan.Mainten
 		message string
 		err     error
 	)
+	placement := maintenanceJobPlacement(policy)
 	switch policy.Key {
 	case scan.MaintenanceKeyAutoScreenshot:
-		jobs, message, err = s.collectMissingScreenshots()
+		jobs, message, err = s.collectMissingScreenshots(placement)
 	case scan.MaintenanceKeyAssetRefresh:
-		jobs, message, err = s.collectAssetProbes()
+		jobs, message, err = s.collectAssetProbes(placement)
 	default:
 		err = fmt.Errorf("unknown maintenance workflow %q", policy.Key)
 	}
@@ -91,4 +93,24 @@ func (s *Server) executeScanMaintenance(store *db.ScanStore, policy scan.Mainten
 	}
 	log.Printf("[scan-maintenance] %s status=%s jobs=%d %s", policy.Key, status, jobs, message)
 	return scanMaintenanceResult{Jobs: jobs, Status: status, Message: message}
+}
+
+// scanJobPlacement is the node placement policy applied to every job a built-in
+// maintenance workflow creates during one pass.
+type scanJobPlacement struct {
+	NodePlacement       string
+	PinnedNodeID        *int64
+	AllowRemoteOverflow bool
+}
+
+func maintenanceJobPlacement(policy scan.MaintenanceSchedule) scanJobPlacement {
+	placement := strings.TrimSpace(policy.NodePlacement)
+	if placement == "" {
+		placement = scan.NodePlacementAuto
+	}
+	return scanJobPlacement{
+		NodePlacement:       placement,
+		PinnedNodeID:        policy.PinnedNodeID,
+		AllowRemoteOverflow: policy.AllowRemoteOverflow,
+	}
 }

@@ -441,6 +441,9 @@ export default function ScanSchedulesPage() {
                         <Badge variant={item.enabled ? "secondary" : "outline"} className="h-5 px-1.5 text-[10px]">
                           {item.enabled ? t("Enabled") : t("Paused")}
                         </Badge>
+                        <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                          {t(scanPlacementLabel(item.node_placement || "auto"))}
+                        </Badge>
                       </div>
                       <p className="mt-0.5 text-muted-foreground text-xs">{description}</p>
                     </div>
@@ -740,6 +743,8 @@ function MaintenanceDialog({
   const [enabled, setEnabled] = React.useState(true);
   const [cron, setCron] = React.useState("");
   const [timezone, setTimezone] = React.useState("Asia/Shanghai");
+  const [placement, setPlacement] = React.useState("auto");
+  const [overflow, setOverflow] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   React.useEffect(() => {
@@ -747,6 +752,8 @@ function MaintenanceDialog({
     setEnabled(item.enabled);
     setCron(item.cron_expr);
     setTimezone(item.timezone || "Asia/Shanghai");
+    setPlacement(item.node_placement || "auto");
+    setOverflow(item.allow_remote_overflow === true);
   }, [item]);
 
   if (!item) return null;
@@ -758,7 +765,13 @@ function MaintenanceDialog({
   const save = async () => {
     setSaving(true);
     try {
-      await api.scanUpdateMaintenanceSchedule(item.key, { enabled, cron_expr: trimmedCron, timezone });
+      await api.scanUpdateMaintenanceSchedule(item.key, {
+        enabled,
+        cron_expr: trimmedCron,
+        timezone,
+        node_placement: placement,
+        allow_remote_overflow: placement === "local_first" && overflow,
+      });
       toast.success(t("Schedule updated"));
       await onSaved();
       onOpenChange(false);
@@ -839,6 +852,26 @@ function MaintenanceDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1.5">
+            <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <Label>{t("Node placement")}</Label>
+              <span className="text-[11px] text-muted-foreground">{t(scanPlacementDescription(placement))}</span>
+            </div>
+            <ScanPlacementSelect value={placement} onValueChange={setPlacement} showDescription={false} />
+          </div>
+          {placement === "local_first" && (
+            <label htmlFor="maintenance-overflow" className="flex items-start gap-3 rounded-lg border px-3 py-2.5">
+              <Checkbox
+                id="maintenance-overflow"
+                checked={overflow}
+                onCheckedChange={(value) => setOverflow(value === true)}
+                className="mt-0.5"
+              />
+              <span className="text-xs leading-relaxed">
+                {t("Allow remote overflow when the local node is busy or offline")}
+              </span>
+            </label>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>

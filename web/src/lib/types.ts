@@ -5175,6 +5175,9 @@ export interface ScanMaintenanceSchedule {
   enabled: boolean;
   cron_expr: string;
   timezone: string;
+  node_placement: "local_only" | "local_first" | "auto" | "remote_optimized" | "pinned" | string;
+  pinned_node_id?: number;
+  allow_remote_overflow: boolean;
   next_run_at?: string;
   last_run_at?: string;
   last_status: "" | "ok" | "failed";
