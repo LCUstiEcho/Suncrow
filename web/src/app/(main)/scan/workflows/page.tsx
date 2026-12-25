@@ -115,6 +115,7 @@ const KNOWN_ENGINES = [
   "rad",
   "nuclei",
   "ffuf",
+  "rustscan",
   "nmap",
   "fingerprintx",
   "urls",
@@ -122,6 +123,182 @@ const KNOWN_ENGINES = [
 ];
 
 const SEVERITY_PARAMS = { severity: ["low", "medium", "high", "critical"] };
+
+function fullCoveragePresetStages(deep: boolean): StageDefinition[] {
+  const dnsxParams: Record<string, unknown> = { auto_wildcard: true };
+  if (deep) dnsxParams.wordlist_profile = "balanced";
+
+  const crawlParams: Record<string, unknown> = deep
+    ? {
+        headless: true,
+        js_crawl: true,
+        xhr_extraction: true,
+        form_extraction: true,
+        depth: 4,
+        known_files: "all",
+      }
+    : { js_crawl: true, xhr_extraction: true, depth: 3 };
+
+  const directoryParams: Record<string, unknown> = deep
+    ? {
+        auto_calibrate: true,
+        recursion: true,
+        recursion_depth: 2,
+        wordlist_profile: "balanced",
+      }
+    : { auto_calibrate: true, recursion: true, recursion_depth: 1 };
+
+  const services: StageDefinition = {
+    id: "services",
+    stage: "services",
+    engine: "nmap",
+    depends_on: ["ports"],
+    input: "host",
+    batch_size: 10,
+  };
+  if (deep) {
+    services.params = { version_intensity: 9, nse_safe: true, nse_timeout: 60 };
+  }
+
+  return [
+    { id: "discovery", stage: "discovery", engine: "subfinder", input: "root_domain", batch_size: 1 },
+    {
+      id: "bruteforce",
+      stage: "bruteforce",
+      engine: "dnsx",
+      input: "root_domain",
+      batch_size: 1,
+      params: dnsxParams,
+    },
+    {
+      id: "websites",
+      stage: "websites",
+      engine: "httpx",
+      depends_on: ["discovery", "bruteforce"],
+      input: "subdomain",
+      batch_size: 100,
+    },
+    {
+      id: "urls",
+      stage: "urls",
+      engine: "urls",
+      input: "domain",
+      batch_size: 10,
+      params: {
+        providers: "wayback,commoncrawl,otx,urlscan",
+        max_urls: deep ? 5000 : 2000,
+        exclude_static: true,
+        threads: 10,
+      },
+    },
+    {
+      id: "crawl",
+      stage: "crawl",
+      engine: "katana",
+      depends_on: ["websites", "urls"],
+      input: "http_url",
+      batch_size: 50,
+      params: crawlParams,
+    },
+    {
+      id: "browser",
+      stage: "crawl",
+      engine: "rad",
+      depends_on: ["websites"],
+      input: "http_url",
+      batch_size: 5,
+      params: { max_urls: deep ? 3000 : 1000, exclude_static: true },
+    },
+    {
+      id: "directories",
+      stage: "directories",
+      engine: "ffuf",
+      depends_on: ["websites"],
+      input: "url",
+      batch_size: 1,
+      params: directoryParams,
+    },
+    {
+      id: "ports",
+      stage: "ports",
+      engine: "naabu",
+      depends_on: ["discovery", "bruteforce"],
+      input: "host",
+      batch_size: 1,
+      params: { top_ports: "1000", skip_cdn: true },
+    },
+    services,
+    {
+      id: "service-fingerprint",
+      stage: "services",
+      engine: "fingerprintx",
+      depends_on: ["ports"],
+      input: "host",
+      batch_size: 20,
+      params: { fast: false, timeout: 2 },
+    },
+    {
+      id: "takeover",
+      stage: "takeover",
+      engine: "nuclei",
+      depends_on: ["discovery", "bruteforce"],
+      input: "subdomain",
+      batch_size: 100,
+      params: {
+        templates: ["/opt/nuclei-templates/http/takeovers/", "/opt/nuclei-templates/dns/detect-dangling-cname.yaml"],
+        severity: ["low", "medium", "high", "critical"],
+        rate: 30,
+        candidate_category: "takeover",
+      },
+    },
+    {
+      id: "secrets",
+      stage: "secrets",
+      engine: "nuclei",
+      depends_on: ["crawl", "urls"],
+      input: "http_url",
+      batch_size: 50,
+      params: {
+        templates: [
+          "/opt/nuclei-templates/http/exposures/tokens/",
+          "/opt/nuclei-templates/http/exposures/configs/",
+          "/opt/nuclei-templates/http/exposures/logs/",
+          "/opt/suncrow/templates/secrets/",
+        ],
+        severity: ["medium", "high", "critical"],
+        rate: 25,
+        redact: true,
+        candidate_category: "secret",
+      },
+    },
+    {
+      id: "secret-files",
+      stage: "secrets",
+      engine: "trufflehog",
+      depends_on: ["crawl", "urls"],
+      input: "http_url",
+      batch_size: 20,
+      params: {
+        max_urls: deep ? 500 : 200,
+        max_bytes: 5242880,
+        timeout: 10,
+        concurrency: 8,
+        verify: false,
+        redact: true,
+        candidate_category: "secret",
+      },
+    },
+    {
+      id: "vulnerability",
+      stage: "vulnerability",
+      engine: "nuclei",
+      depends_on: ["websites", "urls", "crawl", "browser", "directories"],
+      input: "http_url",
+      batch_size: 50,
+      params: SEVERITY_PARAMS,
+    },
+  ];
+}
 
 // A remote node can only run an image it can pull by digest. Keep this in sync
 // with db.ValidImageDigest on the server.
@@ -425,14 +602,21 @@ const WORKFLOW_PRESETS = [
           threads: 10,
         },
       },
-      { id: "crawl", stage: "crawl", engine: "katana", input: "http_url", batch_size: 50, depends_on: ["websites"] },
+      {
+        id: "crawl",
+        stage: "crawl",
+        engine: "katana",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["websites", "urls"],
+      },
       {
         id: "secrets",
         stage: "secrets",
         engine: "nuclei",
         input: "http_url",
         batch_size: 50,
-        depends_on: ["crawl"],
+        depends_on: ["crawl", "urls"],
         params: {
           templates: [
             "/opt/nuclei-templates/http/exposures/tokens/",
@@ -452,7 +636,7 @@ const WORKFLOW_PRESETS = [
         engine: "nuclei",
         input: "http_url",
         batch_size: 50,
-        depends_on: ["websites", "crawl"],
+        depends_on: ["websites", "urls", "crawl"],
         params: SEVERITY_PARAMS,
       },
     ],
@@ -511,14 +695,21 @@ const WORKFLOW_PRESETS = [
         batch_size: 10,
         params: { providers: "wayback,commoncrawl,otx,urlscan", max_urls: 2000, exclude_static: true, threads: 10 },
       },
-      { id: "crawl", stage: "crawl", engine: "katana", input: "http_url", batch_size: 50, depends_on: ["websites"] },
+      {
+        id: "crawl",
+        stage: "crawl",
+        engine: "katana",
+        input: "http_url",
+        batch_size: 50,
+        depends_on: ["websites", "urls"],
+      },
       {
         id: "secrets",
         stage: "secrets",
         engine: "nuclei",
         input: "http_url",
         batch_size: 50,
-        depends_on: ["crawl"],
+        depends_on: ["crawl", "urls"],
         params: {
           templates: [
             "/opt/nuclei-templates/http/exposures/tokens/",
@@ -538,7 +729,7 @@ const WORKFLOW_PRESETS = [
         engine: "trufflehog",
         input: "http_url",
         batch_size: 20,
-        depends_on: ["crawl"],
+        depends_on: ["crawl", "urls"],
         params: {
           max_urls: 200,
           max_bytes: 5242880,
@@ -550,6 +741,16 @@ const WORKFLOW_PRESETS = [
         },
       },
     ],
+  },
+  {
+    id: "full-coverage",
+    label: "All engines",
+    stages: fullCoveragePresetStages(false),
+  },
+  {
+    id: "full-coverage-deep",
+    label: "Full load",
+    stages: fullCoveragePresetStages(true),
   },
 ] as const;
 

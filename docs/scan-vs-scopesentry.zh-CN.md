@@ -25,12 +25,17 @@
 > `port-surface-rustscan` 工作流（rustscan top-1000 → nmap 服务识别）。默认端口链路
 > 仍是 `naabu`，rustscan 只在操作员显式选择时启用，且仅支持 IPv4。引擎/工作流计数
 > 更新为 13 / 25。
+>
+> 2026-12-25 增量：新增 `full-coverage`、`full-coverage-deep` 和
+> `full-coverage-rustscan` 三条全能力内置工作流；`web-full` 与 `web-secrets`
+> 的被动 URL（gau）阶段已接入 crawl / secrets / vulnerability 下游。内置工作流
+> 计数更新为 29。
 
 ## 1. 一句话结论
 
 - **ScopeSentry 仍然更“宽”**：17 个内置插件、插件市场、6,843 条 Web 指纹、
   20,024 行子域字典、10,769 行目录字典，以及 ksubdomain / rustscan 这类偏速度组件。
-- **Suncrow 明显更“深”**：13 个强类型引擎、25 条内置 DAG 工作流、结构化资产图谱、
+- **Suncrow 明显更“深”**：13 个强类型引擎、29 条内置 DAG 工作流、结构化资产图谱、
   多源归一与 provenance、作业差异/历史、候选与 finding 去重、AI 原生消费、
   scope/egress/镜像审计、节点生命周期、Ed25519 签名内容源和 active-passive 控制面。
 - **字典开箱覆盖已经追平**：Suncrow 保留 **309 / 216 条**的快速默认包，同时把
@@ -48,7 +53,7 @@
 | 指标 | Suncrow `10dca330` | ScopeSentry 两个仓 | 备注 |
 |---|---:|---:|---|
 | 扫描执行单元 | 13 个强类型引擎 | 17 个内置插件 | 两者不是同一计数口径 |
-| 编排模块 | 25 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
+| 编排模块 | 29 条内置 DAG 工作流 | 13 个主流水线模块 + PassiveScan/CustomPlugin | Suncrow 可按阶段组合 |
 | Web 指纹 | 374 条自有规则 + 6,842 条导入表达式规则 | 6,843 条规则 | 导入包保留 AGPL-3.0 来源和上游 commit |
 | 内置子域字典 | 309 条快速包 + 20,000 条 balanced 包 | 20,024 行 | 开箱覆盖已基本对等，Suncrow 默认仍走快速包 |
 | 内置目录字典 | 216 条快速包 + 20,115 条 balanced 包 | 10,769 行 | balanced 包更大，但不作为默认扫描强度 |
@@ -135,7 +140,7 @@
 
 | 能力 | Suncrow | ScopeSentry | 判断 |
 |---|---|---|---|
-| 工作流 | ✅ 25 条内置 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
+| 工作流 | ✅ 29 条内置 DAG；typed stages；按阶段覆盖参数 | ✅ 13 主模块固定流水线 + 插件 | Suncrow 更灵活 |
 | 定时调度 | ✅ cron/时区/错过策略/重叠策略/时间槽审计 | ✅ cron | Suncrow 更严格 |
 | 多节点 | ✅ 租约、标签、优先级、排空/维护、能力调度、资源健康 | ✅ 队列、节点模块配置、最大任务数 | Suncrow 更细 |
 | 版本治理 | ✅ 版本漂移、一键升级、闲时自动升级、维护态 | 🟡 插件安装/检查 | Suncrow 领先 |
@@ -148,7 +153,7 @@
 ## 5. Suncrow 已经对等或领先的部分
 
 1. 13 个固定版本引擎覆盖子域、DNS、HTTP、端口、服务、爬虫、目录、漏洞、敏感信息和被动 URL。
-2. 25 条可组合的内置 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图和秘密扫描。
+2. 29 条可组合的内置 DAG 工作流，覆盖 Web 基线、SPA、API、浏览器、目录、全端口、UDP、NSE、截图、秘密扫描和全能力组合。
 3. nuclei-templates `v10.1.0` 固定进镜像，9,680 个 YAML，另有自定义/在线模板和 workflow。
 4. wildcard、IDN、IPv6、UDP、nmap NSE、自动泛解析过滤。
 5. 多源资产归一、provenance、质量分、资产族、CNAME/跳转关系。

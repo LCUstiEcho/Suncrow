@@ -482,10 +482,10 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 							"candidate_category": "takeover",
 						},
 					},
-					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites", "urls"}, Input: "http_url", BatchSize: 50},
 					{
 						ID: "secrets", Stage: "secrets", Engine: "nuclei",
-						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50,
+						DependsOn: []string{"crawl", "urls"}, Input: "http_url", BatchSize: 50,
 						Params: map[string]any{
 							"templates": []string{
 								"/opt/nuclei-templates/http/exposures/tokens/",
@@ -499,7 +499,7 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 							"candidate_category": "secret",
 						},
 					},
-					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites", "crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
+					{ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei", DependsOn: []string{"websites", "urls", "crawl"}, Input: "http_url", BatchSize: 50, Params: severity},
 				},
 			},
 		},
@@ -520,10 +520,10 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 							"threads":        10,
 						},
 					},
-					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 50},
+					{ID: "crawl", Stage: "crawl", Engine: "katana", DependsOn: []string{"websites", "urls"}, Input: "http_url", BatchSize: 50},
 					{
 						ID: "secrets", Stage: "secrets", Engine: "nuclei",
-						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 50,
+						DependsOn: []string{"crawl", "urls"}, Input: "http_url", BatchSize: 50,
 						Params: map[string]any{
 							"templates": []string{
 								"/opt/nuclei-templates/http/exposures/tokens/",
@@ -539,7 +539,7 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 					},
 					{
 						ID: "secret-files", Stage: "secrets", Engine: "trufflehog",
-						DependsOn: []string{"crawl"}, Input: "http_url", BatchSize: 20,
+						DependsOn: []string{"crawl", "urls"}, Input: "http_url", BatchSize: 20,
 						Params: map[string]any{
 							"max_urls":           200,
 							"max_bytes":          5242880,
@@ -613,6 +613,21 @@ func (s *ScanStore) EnsureBuiltinProfiles() error {
 				},
 			},
 		},
+		{
+			name:        "full-coverage",
+			description: "Full root-domain coverage: passive + active discovery, HTTP mapping, passive URLs, static + browser crawl, directory discovery, ports + service fingerprinting, takeover, secrets and vulnerability candidates",
+			definition:  fullCoverageProfileDefinition("naabu", false),
+		},
+		{
+			name:        "full-coverage-deep",
+			description: "Deep full root-domain coverage with the balanced DNS/directory wordlists, headless crawl, deeper nmap fingerprinting and larger URL budgets",
+			definition:  fullCoverageProfileDefinition("naabu", true),
+		},
+		{
+			name:        "full-coverage-rustscan",
+			description: "Full root-domain coverage using rustscan for top-1000 TCP discovery (IPv4 only), then nmap and fingerprintx service detection",
+			definition:  fullCoverageProfileDefinition("rustscan", false),
+		},
 	}
 	for _, builtin := range builtins {
 		if err := builtin.definition.Validate(); err != nil {
@@ -630,6 +645,170 @@ ON CONFLICT (name, version) DO NOTHING`, builtin.name, builtin.description, raw)
 		}
 	}
 	return nil
+}
+
+// fullCoverageProfileDefinition is the one-workflow alternative to combining
+// the scenario presets by hand. It keeps the strongly-overlapping engines on
+// separate branches (naabu vs rustscan, katana vs rad, nmap vs fingerprintx)
+// and joins their observations at the nuclei stages.
+func fullCoverageProfileDefinition(portEngine string, deep bool) scan.ProfileDefinition {
+	dnsxParams := map[string]any{"auto_wildcard": true}
+	if deep {
+		dnsxParams[scan.ParamWordlistProfile] = scan.WordlistProfileBalanced
+	}
+
+	crawlParams := map[string]any{
+		"js_crawl":       true,
+		"xhr_extraction": true,
+		"depth":          3,
+	}
+	if deep {
+		crawlParams = map[string]any{
+			"headless":        true,
+			"js_crawl":        true,
+			"xhr_extraction":  true,
+			"form_extraction": true,
+			"depth":           4,
+			"known_files":     "all",
+		}
+	}
+
+	directoryParams := map[string]any{
+		"auto_calibrate":  true,
+		"recursion":       true,
+		"recursion_depth": 1,
+	}
+	if deep {
+		directoryParams = map[string]any{
+			"auto_calibrate":          true,
+			"recursion":               true,
+			"recursion_depth":         2,
+			scan.ParamWordlistProfile: scan.WordlistProfileBalanced,
+		}
+	}
+
+	urlsMax := 2000
+	radMax := 1000
+	trufflehogMax := 200
+	if deep {
+		urlsMax = 5000
+		radMax = 3000
+		trufflehogMax = 500
+	}
+
+	serviceStage := scan.StageDefinition{
+		ID: "services", Stage: "services", Engine: "nmap",
+		DependsOn: []string{"ports"}, Input: "host", BatchSize: 10,
+	}
+	if deep {
+		serviceStage.Params = map[string]any{
+			"version_intensity": 9,
+			"nse_safe":          true,
+			"nse_timeout":       60,
+		}
+	}
+
+	severity := func() map[string]any {
+		return map[string]any{"severity": []string{"low", "medium", "high", "critical"}}
+	}
+
+	portParams := map[string]any{"top_ports": "1000", "skip_cdn": true}
+	return scan.ProfileDefinition{
+		Version: 1,
+		Stages: []scan.StageDefinition{
+			{ID: "discovery", Stage: "discovery", Engine: "subfinder", Input: "root_domain", BatchSize: 1},
+			{
+				ID: "bruteforce", Stage: "bruteforce", Engine: "dnsx",
+				Input: "root_domain", BatchSize: 1, Params: dnsxParams,
+			},
+			{
+				ID: "websites", Stage: "websites", Engine: "httpx",
+				DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100,
+			},
+			{
+				ID: "urls", Stage: "urls", Engine: "urls", Input: "domain", BatchSize: 10,
+				Params: map[string]any{
+					"providers":      "wayback,commoncrawl,otx,urlscan",
+					"max_urls":       urlsMax,
+					"exclude_static": true,
+					"threads":        10,
+				},
+			},
+			{
+				ID: "crawl", Stage: "crawl", Engine: "katana",
+				DependsOn: []string{"websites", "urls"}, Input: "http_url", BatchSize: 50,
+				Params: crawlParams,
+			},
+			{
+				ID: "browser", Stage: "crawl", Engine: "rad",
+				DependsOn: []string{"websites"}, Input: "http_url", BatchSize: 5,
+				Params: map[string]any{"max_urls": radMax, "exclude_static": true},
+			},
+			{
+				ID: "directories", Stage: "directories", Engine: "ffuf",
+				DependsOn: []string{"websites"}, Input: "url", BatchSize: 1,
+				Params: directoryParams,
+			},
+			{
+				ID: "ports", Stage: "ports", Engine: portEngine,
+				DependsOn: []string{"discovery", "bruteforce"}, Input: "host", BatchSize: 1,
+				Params: portParams,
+			},
+			serviceStage,
+			{
+				ID: "service-fingerprint", Stage: "services", Engine: "fingerprintx",
+				DependsOn: []string{"ports"}, Input: "host", BatchSize: 20,
+				Params: map[string]any{"fast": false, "timeout": 2},
+			},
+			{
+				ID: "takeover", Stage: "takeover", Engine: "nuclei",
+				DependsOn: []string{"discovery", "bruteforce"}, Input: "subdomain", BatchSize: 100,
+				Params: map[string]any{
+					"templates": []string{
+						"/opt/nuclei-templates/http/takeovers/",
+						"/opt/nuclei-templates/dns/detect-dangling-cname.yaml",
+					},
+					"severity":           []string{"low", "medium", "high", "critical"},
+					"rate":               30,
+					"candidate_category": "takeover",
+				},
+			},
+			{
+				ID: "secrets", Stage: "secrets", Engine: "nuclei",
+				DependsOn: []string{"crawl", "urls"}, Input: "http_url", BatchSize: 50,
+				Params: map[string]any{
+					"templates": []string{
+						"/opt/nuclei-templates/http/exposures/tokens/",
+						"/opt/nuclei-templates/http/exposures/configs/",
+						"/opt/nuclei-templates/http/exposures/logs/",
+						"/opt/suncrow/templates/secrets/",
+					},
+					"severity":           []string{"medium", "high", "critical"},
+					"rate":               25,
+					"redact":             true,
+					"candidate_category": "secret",
+				},
+			},
+			{
+				ID: "secret-files", Stage: "secrets", Engine: "trufflehog",
+				DependsOn: []string{"crawl", "urls"}, Input: "http_url", BatchSize: 20,
+				Params: map[string]any{
+					"max_urls":           trufflehogMax,
+					"max_bytes":          5242880,
+					"timeout":            10,
+					"concurrency":        8,
+					"verify":             false,
+					"redact":             true,
+					"candidate_category": "secret",
+				},
+			},
+			{
+				ID: "vulnerability", Stage: "vulnerability", Engine: "nuclei",
+				DependsOn: []string{"websites", "urls", "crawl", "browser", "directories"},
+				Input:     "http_url", BatchSize: 50, Params: severity(),
+			},
+		},
+	}
 }
 
 // ScanEngineConfig configures the built-in engine pack rows.
