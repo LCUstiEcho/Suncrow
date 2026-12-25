@@ -53,6 +53,9 @@ func (s *Server) resolveTaskRoleLLM(t *Task, agentKey string) (taskLLMResolution
 	if err != nil {
 		return taskLLMResolution{}, fmt.Errorf("load agent %q: %w", agentKey, err)
 	}
+	if a != nil && !a.Enabled {
+		return taskLLMResolution{Source: "agent_disabled", Reason: fmt.Sprintf("Agent %q is disabled under Agent management", agentKey)}, nil
+	}
 	if a != nil && a.LLMProfileID != nil {
 		p, err := s.m.pg.ProfileByID(*a.LLMProfileID)
 		if err != nil {

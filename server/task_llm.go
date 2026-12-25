@@ -769,6 +769,9 @@ func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 		_, _, unboundReady = s.globalProvider()
 	}
 	for _, key := range agentKeys {
+		if !s.agentRoleEnabled(key) {
+			return false
+		}
 		if _, _, _, ok := s.agentBindingProvider(key); ok {
 			continue
 		}
@@ -777,6 +780,20 @@ func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 		}
 	}
 	return true
+}
+
+// agentRoleEnabled reads the platform-level Agent stop switch. A missing Agent
+// row does not disable legacy/test runtimes; an explicit enabled=false always
+// does. Database errors fail closed.
+func (s *Server) agentRoleEnabled(key string) bool {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return true
+	}
+	a, err := s.m.pg.GetAgentByKey(key)
+	if err != nil {
+		return false
+	}
+	return a == nil || a.Enabled
 }
 
 func (s *Server) invalidateTaskAgents() {

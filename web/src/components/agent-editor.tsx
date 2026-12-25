@@ -69,6 +69,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [visSaving, setVisSaving] = React.useState(false);
   const [toolsSaving, setToolsSaving] = React.useState(false);
   const [preview, setPreview] = React.useState("");
+  const [enabled, setEnabled] = React.useState(true);
+  const [enabledSaving, setEnabledSaving] = React.useState(false);
   const [maxTurns, setMaxTurns] = React.useState("0");
   const [runSecs, setRunSecs] = React.useState("600");
   // "" = follow (unbound); otherwise a profile id string
@@ -120,6 +122,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         setVersions(d.versions ?? []);
         setMcpVisible(d.visibility?.mcp ?? []);
         setSkillVisible(d.visibility?.skill ?? []);
+        setEnabled(d.agent?.enabled !== false);
         setMaxTurns(String(d.agent?.max_turns ?? 0));
         setRunSecs(String(d.agent?.run_seconds ?? 600));
         setLlmProfileId(d.agent?.llm_profile_id != null ? String(d.agent.llm_profile_id) : "");
@@ -229,6 +232,26 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       reload();
     } catch (e) {
       toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    }
+  }
+  async function applyEnabled(next: boolean) {
+    if (enabledSaving) return;
+    const previous = enabled;
+    setEnabledSaving(true);
+    setEnabled(next);
+    try {
+      await api.saveAgentConfig(agentKey, { enabled: next });
+      toast.success(
+        next
+          ? t("Agent enabled; new conversations, triggers, and task roles can run")
+          : t("Agent disabled; new runs are blocked at the next turn boundary"),
+      );
+      reload();
+    } catch (e) {
+      setEnabled(previous);
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setEnabledSaving(false);
     }
   }
   // applyVis optimistically updates, persists, and toasts success/failure. On
@@ -369,6 +392,19 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       {/* config + prompt */}
       <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <div className="grid gap-4">
+          <div className="flex items-center gap-3 rounded-md border p-3">
+            <Switch id="agent-enabled" checked={enabled} onCheckedChange={applyEnabled} disabled={enabledSaving} />
+            <div className="grid gap-0.5">
+              <Label htmlFor="agent-enabled" className="text-sm">
+                {t("Enabled")}
+              </Label>
+              <span className="text-muted-foreground text-xs">
+                {t(
+                  "When off, new conversations and trigger fires are blocked, and task roles stop at the next turn boundary. An already-running turn is allowed to finish.",
+                )}
+              </span>
+            </div>
+          </div>
           {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
             <div className="grid gap-3 rounded-md border p-3">
               {showLLM && (

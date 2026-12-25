@@ -648,6 +648,12 @@ func (d *DB) UpdateAgentMeta(key, name, description string) error {
 	return err
 }
 
+// SetAgentEnabled turns an agent's platform-level stop switch on or off.
+func (d *DB) SetAgentEnabled(key string, enabled bool) error {
+	_, err := d.Exec(`UPDATE agents SET enabled=$1 WHERE key=$2`, enabled, key)
+	return err
+}
+
 // DeleteAgent removes a custom agent. Built-in agents are protected by the
 // builtin=false guard. agent_prompts / agent_prompt_vars / visibility rows cascade
 // via FK; tools.agents bindings for the key are cleaned by the caller.

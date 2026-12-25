@@ -50,6 +50,9 @@
 > 同轮继续落地 §5.18 / §7-14：`create_skill` 与 `create_mcp` 的成功回执统一明确写出 “created, not assigned”，
 > Auto prompt（一次性迁移 `auto_prompt_orchestrator_v3`）要求如实报告“创建成功但尚未授权”，并提示 operator
 > 到 Agents 编辑页显式启用；不引入隐式绑定。
+> 同轮继续落地 §5.16 / §7-18：`agents.enabled` 定为统一停用开关。会话创建/继续发送、trigger 查询与入队、
+> 会话 turn 启动、task role 可用性、goals 分解和 retester 入口均检查；停用后新工作 fail-closed，已开始的
+> 回合允许收尾。`PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页新增即时生效的启停开关。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -882,7 +885,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     `SandboxRunInfo` 时拒绝）”。至少先在 UI/文档标注远程 MCP 不受 `required` 约束，并允许运维显式确认
     这一信任级别；不能把“MCP server 已启用”误当成“已在任务范围内”。验收需分别覆盖 task/chat、
     stdio/HTTP/SSE、共享 browser/普通远程 MCP，以及 ScopeSentry 一类受信任外部服务不被一刀切误封。
-16. **Agent 的 `enabled` 字段没有形成统一启停语义。**
+16. **【已修复】Agent 的 `enabled` 字段没有形成统一启停语义。**
     `agents.enabled` 会被读出并在管理页展示，但手工创建会话只检查 Agent 是否存在
     （`server/conversations.go:100`），真正运行 turn 时也只按 key 读取配置，不检查 `Enabled`
     （`:695`）；P3 scheduler 只过滤 trigger 的 `enabled`（`server/scheduler.go:117`），
@@ -891,6 +894,13 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     HTTP 管理 API 没有设置 Agent `enabled` 的入口，字段更像未完成的管理语义。若它是停用开关，应在会话创建
     与每次 turn、trigger 入队/执行、task role 解析处统一 fail-closed，并定义运行中停用如何收尾；若不是，
     应删除该展示或把它明确标成只用于 retester 的种子检查，避免运维以为禁用已生效。
+    已落地：保留 `enabled` 为平台级停用开关，并定义运行中停用的边界为“当前已开始的回合允许收尾，下一回合
+    不再启动”。`db.ListEnabledTriggers` 改为只返回所属 Agent 也 enabled 的 trigger；`StartTriggeredRun` /
+    `runConversationTurn`、创建与继续会话、`taskRuntimeAvailable`、`resolveTaskRoleLLM`、`createGoals` 和
+    retester 入口均检查该字段（数据库读取失败 fail-closed）；`PUT /api/agents/{key}/config` 新增可选
+    `enabled`，Agents 编辑页的 Config 标签新增即时保存的 Enabled 开关及行为说明，5 个 locale 同步。
+    测试：`server/agent_enabled_test.go` 覆盖管理 API 写入、运行时角色判断、禁用后 trigger 不可调度、任务角色
+    解析返回 `agent_disabled`，以及重新启用后 trigger 恢复。
 17. **【已修复 §5.17】全局资产硬删除没有进入持久化/破坏性审批边界。**
     `delete_assets_by_host` 默认绑给 Auto，并在 Auto 默认 prompt 中被列为平台管理工具
     （`agent/promptcatalog.go:27`）；它按精确 host 删除全局资产库，传根域还会连带子域及 service/endpoint，
@@ -1493,8 +1503,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     出网”（§4.1、§4.4）。
 17. **P2：MCP 工具级白名单与目录一致性。** 落地 `mcp_tool_name` 过滤或明确其暂不可用；修正
     `scopesentry` Skill 的 `mcps` 声明或陈旧注释。
-18. **P2：明确 Agent `enabled` 的语义。** 要么把它做成所有会话、触发器、任务角色都会检查的停用开关并
-    提供管理入口，要么移除/标明当前仅 retester 检查，避免“页面显示停用但仍在运行”（§5.16）。
+18. **【已落地】P2：明确 Agent `enabled` 的语义。** 已定为统一停用开关：会话创建/继续发送、trigger 查询与
+    入队、turn 启动、task role、goals 与 retester 都检查；新工作 fail-closed，已开始的回合并允许收尾。
+    `PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页可即时切换（§5.16）。
 19. **【已落地】P2：收敛两处一致性小项。** `outputLanguageRule` 现对全部 chat 运行统一注入（含自建
     Agent/`retester`/`reporter`），`reporter` prompt 的英文硬编码已由 `upgradeReporterPromptLanguage`
     迁移；`pentest` 的 `run_seconds=0` 保留为交互式对话的明确产品本意，UI 标签“0 = unlimited”与
@@ -1687,6 +1698,7 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   `""` 表示清空，未提供与 `null` 均表示保留；暂无单独的完整 replace 接口。
 - **Agent 启停：** 如果保留 `enabled` 为停用开关，禁用后的 Agent 不能新建/继续普通会话、不能由 trigger
   入队或执行、不能作为 task role 被解析，错误应可读且不留下半启动 run；运行中停用的生效边界要有定义。
+  （§5.16 已落地：语义为“当前回合收尾、下一回合不启动”，API 与 Agents 编辑页均有管理入口。）
   如果暂不把它作为开关，文档/UI 不得暗示可以停用，或明确只有 retester 检查该字段。
 - **清单防漂移：** 至少为 6 个内置角色增加“种子 DB 默认绑定 + AugmentTools + ToolResolve”后的最终工具
   集合断言；reporter/retester/triage 各有一条集成级断言。

@@ -462,6 +462,9 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	if strings.TrimSpace(t.Goal) == "" {
 		return nil, fmt.Errorf("task %s has empty goal", t.ID)
 	}
+	if !s.agentRoleEnabled("goals") {
+		return nil, fmt.Errorf("goals agent is disabled under Agent management")
+	}
 	// Use the SAME LLM the task runs on (its pinned profile, else the active profile),
 	// NOT agent.FromEnv() — the LLM is configured via the UI (DB profile), not env vars.
 	var as *db.AssetStore

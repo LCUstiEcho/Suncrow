@@ -106,6 +106,10 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "agent not found")
 		return
 	}
+	if !a.Enabled {
+		writeErr(w, 409, a.Key+" is disabled; enable it under Agent management before starting a conversation")
+		return
+	}
 	if !chatSelectableAgent(a) {
 		writeErr(w, 400, fmt.Sprintf("%s is a workflow-only agent, not a chat assistant: it is started by its trigger or the finding retest panel", a.Key))
 		return
@@ -508,6 +512,15 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 200, mentionMessageResponse{Status: "replayed", CommittedMessage: existing})
 		return
 	}
+	a, err := pg.GetAgentByKey(c.AgentKey)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if a == nil || !a.Enabled {
+		writeErr(w, 409, c.AgentKey+" is disabled; enable it under Agent management before sending another message")
+		return
+	}
 
 	// Same resolution as the background runner: honour the agent binding / this
 	// conversation's chosen profile before falling back to the global config, so a
@@ -676,6 +689,12 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "retest failed to start"
+	if !s.agentRoleEnabled(c.AgentKey) {
+		finishReason = c.AgentKey + " is disabled under Agent management"
+		_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
+			Summary: "(error: " + finishReason + ")", Detail: finishReason})
+		return
+	}
 	if c.AgentKey == db.FindingRetestAgentKey {
 		// Read without the run cancellation so an immediate stop still seals pending.
 		r, err := s.m.pg.FindingRetestForConversation(context.Background(), c.ID)
@@ -794,6 +813,9 @@ func (s *Server) readTriggerBehavior(agentKey string) triggerBehavior {
 // conversation up to trigger_max_parallel. Distinct agents always run concurrently.
 func (s *Server) StartTriggeredRun(agentKey, title, message string, taskID int64, mergeable bool, taskDesc, taskGoal string) {
 	if s.m.pg == nil || s.chatAgentRef() == nil {
+		return
+	}
+	if !s.agentRoleEnabled(agentKey) {
 		return
 	}
 	cfg := s.readTriggerBehavior(agentKey) // DB read BEFORE the lock (never under queueMu)
