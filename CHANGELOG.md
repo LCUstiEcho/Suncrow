@@ -3,6 +3,87 @@
 All notable changes to Suncrow are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-12-26
+
+### Added
+
+- **Guardrail tuning and approval insight:** per-rule risk levels with an overview and filters,
+  automatic approval insights and rule-tuning view, safe repeat approval with long TTL options,
+  policy versioning, rule simulator and guardrail report, regression samples with candidate
+  diffs, and runtime brakes with pending limits.
+- **Risk verification and AI review:** controlled verification and POC validation queues with
+  company authorization flow, AI review suggestions with calibration, match-strength triage,
+  stale-match history, CVSS/EPSS severity display with KEV score backfill, `risk-matcher-v4`
+  with structured NVD version ranges and boolean rules, and automatic external collection-gap
+  convergence through a durable coordinator (5-second quiet window, 60-second maximum wait,
+  leases, retries and periodic catch-up).
+- **Finding cases and severity control:** parent-child issue aggregation, rule and composite
+  suggestions, retest digests, reconciliation and member paging; batch issue actions, issue
+  asset tree, timeline, relation graph, report templates, version diff and issue export; plus
+  audited `set_finding_severity` with reason, compare-and-set semantics and write validation.
+- **Agent permissions and tooling:** per-agent MCP tool allowlists, explicit
+  `trusted_external` classification under sandbox, tool-scope metadata and task-run binding
+  warnings, unified agent enabled/stop switch, skill attachments staged into sandbox run
+  directories, goal-decomposer routing through ToolResolve with a code allowlist, select-all
+  for MCP, skills and tools, gated `add_company_scope` (dry run, approval and audit), and
+  chat-spawned tasks that record the sender as initiator.
+- **Worker vision tools:** Worker-only `inspect_image` and `solve_captcha` behind a verified
+  vision profile with bounded text results, Python verification libraries in the worker
+  image, and clearer vision-check button states.
+- **Scan plane improvements:** scan profiles exposed to agents, raw response bodies captured
+  for fingerprint matching, node placement policies in maintenance workflows, remote node
+  renaming, full-coverage workflows with passive URL downstream wiring, hardware-derived node
+  concurrency from the engine envelope, actual-node placement balancing and superseded lease
+  recycling.
+- **Asset and company workflows:** root-domain facet for subdomain, service and endpoint
+  tabs; company JSON export; unified background asset exports with polished filenames and
+  workbooks; export history clearing; company asset export shortcut; auto-generated company
+  authorization references and unified authorization actions.
+- **OffSec review skills:** review skills for privileged access, backup resilience, NAC, MDM,
+  PKI, Git platforms, VoIP, remote desktop, VPN, network devices, service mesh, virtualization,
+  Kubernetes, OAuth, gateways, UEFI, realtime, cloud networking, registries, runtimes, and
+  client, API, middleware, GraphQL, DNS, database, serverless and wireless security postures,
+  bringing the bundled library to 71 skills.
+- **Interface and localization:** unified KPI cards, page headers and responsive tables;
+  paginated task findings; collapsible coverage gaps and grouped test scopes; and updated
+  locale coverage including the guardrail optimization UI.
+
+### Changed
+
+- Scan-node concurrency defaults now derive from reported hardware and the engine envelope,
+  with the built-in local node reserving half of its cores and memory for the panel,
+  PostgreSQL and Docker daemon.
+- Refreshed the bilingual README with current screenshots, expanded capability highlights and
+  an explicit comparison against the ARTEX baseline (`8f2fd63`), and completed environment
+  examples for task subnet pools and control-plane HA.
+
+### Fixed
+
+- Fixed risk calendar matching quality and bounded reads, paginated the risk queue with
+  server-side paging, and batched read-only verification and POC validation scan jobs per
+  asset.
+- Fixed stuck scan jobs, superseded node leases, node startup control-plane fallback and the
+  risk-verification queue deadline.
+- Hardened finding-case suggestion identity, rule auto-accept and composite severity, and
+  skipped global finding-case backfill on partial migration schemas.
+- Fixed dashboard and issue views: finding ID display, severity column overlap, filter bar
+  typography, issue stat cards, aligned task findings tables and scrollable tab lists.
+- Fixed chat message echo and composer padding, filter clearing, table pagination and scroll
+  containers, sidebar count badge legibility, back-button consistency and detail header
+  dividers.
+- Fixed PostgreSQL test isolation for split environments, gofmt/lint regressions and stale
+  test payloads.
+
+### Security
+
+- Upgraded `golang.org/x/image` to v0.45.0 to address GO-2026-6222 (excessive memory
+  allocation during VP8L decoding, reachable from `vision.Normalize` via `image.DecodeConfig`).
+- L5 access approvals now require `ApprovePolicy`; unassigned asset-gap views are gated to
+  operators; `delete_assets_by_host` requires a dry-run token and mandatory approval.
+- Coverage-off is honored in final tool lists and prompts, chats without sandbox context are
+  not offered sandbox-only exec tools, finding traffic evidence fails closed without caller
+  task scope, and MCP connect errors are redacted and capped before persistence.
+
 ## [0.1.2] - 2026-12-20
 
 ### Added

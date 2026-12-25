@@ -74,7 +74,7 @@ manage access actions through the same scope, approval and audit model.
 
 ## Current highlights
 
-These capabilities are shipped on `main`; v0.1.2 is the latest tagged release. See the
+These capabilities are shipped on `main`; v0.1.3 is the latest tagged release. See the
 [changelog](CHANGELOG.md) and [releases](https://github.com/LCUstiEcho/Suncrow/releases) for full
 delivery history, artifacts and checksums.
 
@@ -354,6 +354,10 @@ Start the stack:
 docker compose up -d --build
 ```
 
+The built-in local scan node is an optional `scan` Compose profile; enable it with
+`docker compose --profile scan up -d --build` (the one-click installer asks and enables it
+by default).
+
 Open <http://localhost:8787>. On first visit, retrieve the one-time setup token:
 
 ```bash
@@ -442,7 +446,7 @@ cookie and applied before first paint.
 
 - Docker Engine 24+ or Docker Desktop, Compose v2 and buildx
 - 4 GiB RAM plus swap recommended for the first image build
-- Host ports `8787` and `8788` available by default
+- Host ports `8787`, `8788` and `8443` available by default
 - An Anthropic or OpenAI-compatible key for AI exploration; it can be added after first login
 - Local build: Go `1.26.12`, Node.js `22` and PostgreSQL 16
 
@@ -467,8 +471,8 @@ deployment target.
   derives slots from the node's reported hardware and that engine envelope: remote nodes keep an
   eighth of the cores (at least one) and a quarter of memory (at least 1 GiB) for the host, while
   the built-in local node keeps half because it shares the host with the panel and PostgreSQL.
-  A 4 vCPU / 4 GiB remote node gets 2 slots and 8 vCPU / 16 GiB gets 7. Set a positive
-  `SUNCROW_SCAN_CONCURRENCY` only to pin a fixed ceiling.
+   A 4 vCPU remote node reporting about 3.8 GiB RAM gets 2 slots, while 8 vCPU / 16 GiB
+   gets 7. Set a positive `SUNCROW_SCAN_CONCURRENCY` only to pin a fixed ceiling.
 - **Disk:** container images are large (panel ≈ 6 GB, scan engine ≈ 1.5 GB, worker, runner, Sliver
   and PostgreSQL ≈ 1.5 GB together). Keep at least 20 GiB free for rebuilds and image updates, on
   top of `./data`, `./keys` and the PostgreSQL volume. The Kali deploy script refuses to start a
@@ -487,7 +491,8 @@ deployment target.
 
 ### Configuration
 
-Application settings use the `SUNCROW_*` namespace.
+Application settings use the `SUNCROW_*` namespace; the Compose stack adds the `POSTGRES_*`
+database variables.
 
 | Variable | Purpose |
 | --- | --- |
