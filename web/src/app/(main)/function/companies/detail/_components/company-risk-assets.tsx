@@ -13,7 +13,6 @@ import { t } from "@/i18n";
 import type { AssetPlane, CompanyRiskAssets, CompanyRiskGapItem, CompanyRiskTopAsset } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { planeText } from "../../../assets/_components/asset-plane-i18n";
 import { AssetPlaneSwitch } from "../../../assets/_components/asset-plane-switch";
 import {
   priorityBandClass,
@@ -267,9 +266,7 @@ export function CompanyRiskAssetsSection({
         </CardHeader>
         <CardContent>
           <p className="mb-2 text-muted-foreground text-xs">
-            {plane === "external"
-              ? planeText("按入口优先级评分从高到低", "Highest entry priority score first")
-              : planeText("按缺失字段数量从多到少", "Most missing fields first")}
+            {plane === "external" ? t("Highest entry priority score first") : t("Most missing fields first")}
           </p>
           {keyAssetsBody}
         </CardContent>

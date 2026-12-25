@@ -84,6 +84,16 @@ function tRich(key: string, nodes: Record<string, React.ReactNode>): React.React
     });
 }
 
+// Audit trigger events are stored as lowercase identifiers (create/update/
+// toggle/repeatable/delete); map them to translatable labels for display.
+const RULE_VERSION_EVENT_LABEL: Record<string, string> = {
+  create: "Create",
+  update: "Update",
+  toggle: "Toggle",
+  repeatable: "Repeatable",
+  delete: "Delete",
+};
+
 // JudgeStat is one stat tile (label + value).
 function JudgeStat({ label, value }: { label: string; value: string }) {
   return (
@@ -1653,7 +1663,7 @@ export default function InterceptPage() {
                           v{version.version}
                         </Badge>
                         <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
-                          {t(version.event)}
+                          {t(RULE_VERSION_EVENT_LABEL[version.event] ?? version.event)}
                         </Badge>
                         <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                           rev {version.policy_revision}
