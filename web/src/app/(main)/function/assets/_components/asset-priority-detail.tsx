@@ -253,6 +253,18 @@ function componentInfo(components: unknown, name: string) {
   };
 }
 
+function confidenceFactorRating(components: unknown, name: string): number | null {
+  if (!components || typeof components !== "object") return null;
+  const confidence = (components as Record<string, unknown>).confidence;
+  if (!confidence || typeof confidence !== "object") return null;
+  const factors = (confidence as Record<string, unknown>).factors;
+  if (!factors || typeof factors !== "object") return null;
+  const factor = (factors as Record<string, unknown>)[name];
+  if (!factor || typeof factor !== "object") return null;
+  const rating = (factor as Record<string, unknown>).rating;
+  return typeof rating === "number" && Number.isFinite(rating) ? rating : null;
+}
+
 export function AssetPriorityCell({ asset }: { asset: Asset }) {
   const summary = asset.priority;
   if (!summary) {
@@ -460,6 +472,18 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
     selected?.components && typeof selected.components === "object"
       ? ((selected.components as Record<string, unknown>).profile_fields as Record<string, unknown> | undefined)
       : undefined;
+  const confidenceFactors = selected
+    ? [
+        { key: "evidence_coverage", label: t("Coverage") },
+        { key: "source_reliability", label: t("Source") },
+        { key: "source_independence", label: t("Evidence") },
+        { key: "freshness", label: t("Freshness") },
+      ].map((factor) => ({
+        ...factor,
+        rating: confidenceFactorRating(selected.components, factor.key),
+      }))
+    : [];
+  const hasConfidenceFactors = confidenceFactors.some((factor) => factor.rating != null);
 
   let scoreDisplay: React.ReactNode;
   if (loading) {
@@ -613,6 +637,27 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
             ))}
           </div>
 
+          {hasConfidenceFactors && (
+            <details className="mt-2 border-border/60 border-t pt-2">
+              <summary className="cursor-pointer select-none text-muted-foreground text-xs">
+                {t("Confidence rationale")}
+                <span className="ml-1.5 text-[10px]">
+                  {selected.confidence == null ? "—" : `${Math.round(selected.confidence)}/100`}
+                </span>
+              </summary>
+              <div className="mt-1.5 grid grid-cols-2 gap-1 text-[10px] text-muted-foreground sm:grid-cols-4">
+                {confidenceFactors.map((factor) => (
+                  <span key={factor.key} className="truncate">
+                    {factor.label}:{" "}
+                    <span className="font-medium text-foreground tabular-nums">
+                      {factor.rating == null ? "—" : `${formatComponentRating(factor.rating)}/5`}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </details>
+          )}
+
           {fieldEvidence && Object.keys(fieldEvidence).length > 0 && (
             <details className="mt-2 border-border/60 border-t pt-2">
               <summary className="cursor-pointer select-none text-muted-foreground text-xs">
@@ -644,6 +689,12 @@ export function AssetPriorityDetail({ asset, onChanged }: { asset: Asset; onChan
           )}
 
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+            <span>
+              {t("Confidence")}:{" "}
+              <span className="font-medium text-foreground tabular-nums">
+                {selected.confidence == null ? "—" : `${Math.round(selected.confidence)}/100`}
+              </span>
+            </span>
             <span>
               {t("Profile completeness")}:{" "}
               {selected.profile_completeness == null ? "—" : `${Math.round(selected.profile_completeness)}%`}

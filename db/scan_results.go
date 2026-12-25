@@ -60,6 +60,7 @@ func (s *ScanStore) CompleteScanWorkForNode(nodeID int64, batch scan.ScanResultB
 		stepID        int64
 		engine        string
 		state         string
+		inputKey      string
 		leaseNodeID   sql.NullInt64
 		leaseInstance string
 		leaseEpoch    int64
@@ -68,10 +69,10 @@ func (s *ScanStore) CompleteScanWorkForNode(nodeID int64, batch scan.ScanResultB
 		paramsRaw     []byte
 	)
 	err = tx.QueryRow(`
-SELECT job_id, step_id, engine, state, lease_node_id, lease_instance_id,
+SELECT job_id, step_id, engine, state, input_key, lease_node_id, lease_instance_id,
        lease_epoch, lease_expires_at, params
 FROM scan_work_items WHERE id=$1 FOR UPDATE`, batch.WorkItemID).
-		Scan(&jobID, &stepID, &engine, &state, &leaseNodeID, &leaseInstance, &leaseEpoch, &leaseExpires, &paramsRaw)
+		Scan(&jobID, &stepID, &engine, &state, &inputKey, &leaseNodeID, &leaseInstance, &leaseEpoch, &leaseExpires, &paramsRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrScanWorkCancelled
 	}
@@ -206,6 +207,10 @@ WHERE id=$5`,
 	// The work item is the source of truth for candidate policy: an older or
 	// remote node may not stamp the category or redact secrets itself.
 	defaultCategory, redact := candidatePolicy(paramsRaw)
+	var priorityActions *scanPriorityActionCollector
+	if assetPlane == scan.AssetPlaneExternal && s.db != nil {
+		priorityActions = newScanPriorityActionCollector(s.db, jobID, runID, taskID, inputKey)
+	}
 	for i, obs := range batch.Observations {
 		if strings.TrimSpace(obs.RecordHash) == "" {
 			obs.RecordHash = observationHash(obs)
@@ -239,6 +244,9 @@ RETURNING id`,
 		if applied.Candidate {
 			result.Candidates++
 		}
+		if priorityActions != nil {
+			priorityActions.observe(applied, batch.Engine, obs)
+		}
 	}
 	if intranetCtx != nil {
 		if err := touchInternalScanSourceTx(tx, intranetCtx.sourceID, time.Now().UTC()); err != nil {
@@ -268,13 +276,23 @@ WHERE id=$4`, workState, summary, batch.Error, batch.WorkItemID); err != nil {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if priorityActions != nil {
+		priorityActions.record(batch.Engine, batch.Status, batch.Error)
+	}
 	return result, nil
 }
 
 type observationApplied struct {
-	Asset     bool
-	AssetID   int64
-	Candidate bool
+	Asset       bool
+	AssetID     int64
+	Candidate   bool
+	CandidateID int64
+	AssetType   string
+	URL         string
+	Host        string
+	Port        int
+	Protocol    string
+	OpenPorts   []scanPriorityPort
 }
 
 func observationHash(obs scan.ScanObservation) string {
@@ -317,6 +335,22 @@ func applyObservationTx(as *AssetStore, tx *sql.Tx, jobID, runID, obsID, taskID,
 		}
 	}
 	if payload.Asset != nil {
+		out.AssetType = strings.TrimSpace(payload.Asset.Type)
+		out.URL = strings.TrimSpace(payload.Asset.URL)
+		out.Host = collectionFirstNonEmpty(payload.Asset.IP, payload.Asset.ServiceIP, payload.Asset.Domain)
+		out.Port = payload.Asset.Port
+		out.Protocol = strings.ToLower(strings.TrimSpace(payload.Asset.Proto))
+		for i, port := range payload.Asset.OpenPorts {
+			if i >= 64 {
+				break
+			}
+			if port.Port <= 0 || port.Port > 65535 {
+				continue
+			}
+			out.OpenPorts = append(out.OpenPorts, scanPriorityPort{
+				Port: port.Port, Protocol: strings.ToLower(strings.TrimSpace(port.Protocol)),
+			})
+		}
 		if assetPlane == scan.AssetPlaneIntranet && intranetCtx != nil {
 			refs, err := applyIntranetScanObservationTx(tx, *intranetCtx, jobNetworkScopeID, payload.Asset, obs, payload.ScreenshotArtifactID)
 			if err != nil {
@@ -415,11 +449,13 @@ func applyObservationCandidateTx(tx *sql.Tx, jobID, runID, obsID, companyID int6
 	if strings.TrimSpace(c.Category) == "" {
 		category = defaultCategory
 	}
-	if _, err := insertScanCandidate(tx, jobID, runID, obsID, companyID, engine,
-		strings.ToLower(c.Severity), title, obs.AssetKey, category, data, c.TemplateID); err != nil {
+	candidateID, err := insertScanCandidate(tx, jobID, runID, obsID, companyID, engine,
+		strings.ToLower(c.Severity), title, obs.AssetKey, category, data, c.TemplateID)
+	if err != nil {
 		return err
 	}
 	out.Candidate = true
+	out.CandidateID = candidateID
 	return nil
 }
 

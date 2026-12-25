@@ -327,6 +327,7 @@ func buildAssetPriorityCandidate(in priorityAssetCandidateInput, cfg AssetPriori
 		len(in.scanCandidates) > 0,
 		priorityActionsForEntry(in.actions, candidate.EntryKind, candidate.EntryKey), cfg)
 	setAssetPrioritySelectionReason(&candidate, exposure)
+	setPriorityEvidenceConfidence(&candidate, hasDirectObservation)
 	return candidate
 }
 
@@ -1069,10 +1070,10 @@ func scorePriorityHTTPEntryLegacy(asset *db.Asset, observation db.AssetHTTPDetai
 		candidate.SelectionReason = "A web endpoint has a direct HTTP observation; no current weakness candidate is precisely linked to its URL."
 	} else if candidate.PriorityScore != nil {
 		candidate.SelectionReason = "A current direct HTTP observation and URL-matched scanner candidate support this preliminary priority score."
-		setPriorityConfidence(&candidate, currentScan, observation.ObservedAt)
 	} else {
 		candidate.SelectionReason = "The endpoint lacks a current exposure or weakness combination required by the legacy scoring gate."
 	}
+	setPriorityEvidenceConfidence(&candidate, observation.StatusCode != nil && httpCurrent)
 	return candidate
 }
 
@@ -1135,10 +1136,6 @@ func scorePriorityServiceEntryLegacy(asset *db.Asset, service db.AssetServiceDet
 	recalculatePriorityCandidate(&candidate, cfg)
 	if !serviceCurrent || !open {
 		clearPriorityScore(&candidate)
-	} else if hasWeakness && candidate.PriorityScore != nil {
-		if len(currentScan) > 0 {
-			setPriorityConfidence(&candidate, currentScan, service.LastSeen)
-		}
 	}
 	switch {
 	case !serviceCurrent:
@@ -1152,6 +1149,7 @@ func scorePriorityServiceEntryLegacy(asset *db.Asset, service db.AssetServiceDet
 	default:
 		candidate.SelectionReason = "A directly observed open network service is available; entry-specific weakness evidence is not linked yet."
 	}
+	setPriorityEvidenceConfidence(&candidate, serviceCurrent)
 	return candidate
 }
 
@@ -1169,51 +1167,122 @@ func setPriorityExposure(components map[string]any, rating int, applicable bool,
 	}
 }
 
-func setPriorityConfidence(candidate *priorityEntryCandidate, scanCandidates []db.AssetPriorityScanCandidate, exposedAt time.Time) {
-	if candidate == nil || len(scanCandidates) == 0 || !priorityEvidenceIsCurrent(exposedAt) {
+// setPriorityEvidenceConfidence derives an independent 0-100 quality signal
+// from the evidence already attached to one entry. It never changes
+// priority_score, and only leaves confidence empty when the entry has no
+// usable locator.
+func setPriorityEvidenceConfidence(candidate *priorityEntryCandidate, directObservation bool) {
+	if candidate == nil || !candidate.locatable {
 		return
 	}
-	coverageRating := 5 // exact-entry weakness plus current, direct exposure
-	reliabilityRating := 3
-	for _, evidence := range scanCandidates {
-		switch evidence.State {
-		case "confirmed":
-			reliabilityRating = 4
-		case "verifying":
-			if reliabilityRating < 3 {
-				reliabilityRating = 3
-			}
+	if candidate.ScoreComponents == nil {
+		candidate.ScoreComponents = map[string]any{}
+	}
+	families := make([]string, 0, 5)
+	addFamily := func(name string, present bool) {
+		if present {
+			families = append(families, name)
 		}
 	}
-	oldestEvidenceAt := exposedAt
-	for _, evidence := range scanCandidates {
-		if evidence.CreatedAt.Before(oldestEvidenceAt) {
-			oldestEvidenceAt = evidence.CreatedAt
+	addFamily("direct_observation", directObservation)
+	addFamily("technical_profile", candidate.ProfileCompleteness >= 25)
+	hasFinding := len(candidate.EvidenceFindings) > 0
+	serverVerified := false
+	for _, item := range candidate.EvidenceFindings {
+		if verified, ok := item["server_verified"].(bool); ok && verified {
+			serverVerified = true
+			break
 		}
 	}
-	age := time.Since(oldestEvidenceAt)
+	addFamily("finding", hasFinding)
+	hasCandidate := len(candidate.EvidenceCandidates) > 0
+	confirmedCandidate := false
+	for _, item := range candidate.EvidenceCandidates {
+		if state, ok := item["state"].(string); ok && strings.EqualFold(strings.TrimSpace(state), "confirmed") {
+			confirmedCandidate = true
+			break
+		}
+	}
+	addFamily("scan_candidate", hasCandidate)
+	hasRisk := len(candidate.EvidenceRiskSignals) > 0
+	addFamily("risk_intel", hasRisk)
+
+	coverageRating := 1 + len(families)
+	if coverageRating > 5 {
+		coverageRating = 5
+	}
+	reliabilityRating := 1
+	strongestSource := "locator_only"
+	raise := func(value int, source string) {
+		if value > reliabilityRating {
+			reliabilityRating = value
+			strongestSource = source
+		}
+	}
+	if candidate.ProfileCompleteness >= 25 {
+		raise(2, "asset_profile")
+	}
+	if hasRisk {
+		raise(2, "risk_intelligence")
+	}
+	if hasCandidate {
+		if confirmedCandidate {
+			raise(4, "confirmed_scan_candidate")
+		} else {
+			raise(2, "scan_candidate")
+		}
+	}
+	if directObservation {
+		raise(3, "direct_observation")
+	}
+	if hasFinding {
+		if serverVerified {
+			raise(5, "server_verified_finding")
+		} else {
+			raise(3, "unverified_finding")
+		}
+	}
+	independenceRating := len(families)
+	if independenceRating < 1 {
+		independenceRating = 1
+	}
+	// Full source provenance is not persisted yet. Distinct evidence families
+	// are a conservative proxy and are capped below the top rating.
+	if independenceRating > 4 {
+		independenceRating = 4
+	}
 	freshnessRating := 1
-	switch {
-	case age <= 24*time.Hour:
-		freshnessRating = 5
-	case age <= 7*24*time.Hour:
-		freshnessRating = 4
-	case age <= priorityEvidenceFreshnessWindow:
-		freshnessRating = 3
+	var observedAt any
+	var ageHours any
+	if candidate.EvidenceObservedAt != nil && !candidate.EvidenceObservedAt.IsZero() {
+		ts := candidate.EvidenceObservedAt.UTC()
+		observedAt = ts
+		age := time.Since(ts)
+		if age < 0 {
+			age = 0
+		}
+		ageHours = roundPriorityValue(age.Hours(), 1)
+		switch {
+		case age <= 24*time.Hour:
+			freshnessRating = 5
+		case age <= 7*24*time.Hour:
+			freshnessRating = 4
+		case age <= 14*24*time.Hour:
+			freshnessRating = 3
+		case age <= priorityEvidenceFreshnessWindow:
+			freshnessRating = 2
+		}
 	}
-	// The current evidence tables do not prove independent collection sources.
-	// Keep this factor conservative and visible instead of inferring independence.
-	independenceRating := 1
-	value := float64(35*coverageRating+25*reliabilityRating+20*independenceRating+20*freshnessRating) / 5
+	value := roundPriorityValue(float64(35*coverageRating+25*reliabilityRating+20*independenceRating+20*freshnessRating)/5, 1)
 	candidate.Confidence = &value
-	candidate.ConfidenceNote = "Provisional confidence uses current exact-entry coverage and recency; source independence is conservatively rated 1/5 because provenance independence is not yet available."
+	candidate.ConfidenceNote = "Confidence rates evidence coverage, strongest source reliability, distinct evidence families and freshness for this entry. It is independent of the priority score."
 	candidate.ScoreComponents["confidence"] = map[string]any{
 		"value": value,
 		"factors": map[string]any{
-			"evidence_coverage":   map[string]any{"rating": coverageRating, "weight": 35},
-			"source_reliability":  map[string]any{"rating": reliabilityRating, "weight": 25},
-			"source_independence": map[string]any{"rating": independenceRating, "weight": 20, "reason": "source provenance independence is unavailable"},
-			"freshness":           map[string]any{"rating": freshnessRating, "weight": 20, "observed_at": oldestEvidenceAt},
+			"evidence_coverage":   map[string]any{"rating": coverageRating, "weight": 35, "families": append([]string(nil), families...)},
+			"source_reliability":  map[string]any{"rating": reliabilityRating, "weight": 25, "source": strongestSource},
+			"source_independence": map[string]any{"rating": independenceRating, "weight": 20, "distinct_families": len(families), "reason": "conservative proxy based on distinct evidence families; full source provenance is not available"},
+			"freshness":           map[string]any{"rating": freshnessRating, "weight": 20, "observed_at": observedAt, "age_hours": ageHours},
 		},
 	}
 }
@@ -1593,9 +1662,7 @@ func scorePriorityHTTPEntry(
 	}
 	applyPriorityInspectionValue(&candidate, httpCurrent && observation.StatusCode != nil, len(scanCandidates) > 0, nil, cfg)
 	candidate.SelectionReason = prioritySelectionReason(&candidate, candidate.locatable)
-	if len(scanCandidates) > 0 && candidate.ScoreBasis == "risk_backed" {
-		setPriorityConfidence(&candidate, scanCandidates, observation.ObservedAt)
-	}
+	setPriorityEvidenceConfidence(&candidate, httpCurrent)
 	return candidate
 }
 
@@ -1681,9 +1748,7 @@ func scorePriorityServiceEntryWithConfig(
 	} else if !open && candidate.ScoreBasis == "inspection_only" {
 		candidate.SelectionReason = "The latest observation does not report an open service; it remains a low-conviction inspection candidate."
 	}
-	if len(scanCandidates) > 0 && candidate.ScoreBasis == "risk_backed" {
-		setPriorityConfidence(&candidate, scanCandidates, service.LastSeen)
-	}
+	setPriorityEvidenceConfidence(&candidate, serviceCurrent)
 	return candidate
 }
 

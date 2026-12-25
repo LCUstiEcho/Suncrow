@@ -245,6 +245,66 @@ VALUES($1,'asset','self',45,'normal','inspection_only','asset-priority-v3','asse
 	}
 }
 
+func TestAssetPriorityConfidenceBackfillRunsOnce(t *testing.T) {
+	d := priorityTestDB(t)
+	store := d.Assets()
+	marker := fmt.Sprintf("priority-confidence-backfill-%d", time.Now().UnixNano())
+	var companyID int64
+	if err := d.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, marker).Scan(&companyID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID) })
+	var assetID int64
+	if err := d.QueryRow(`INSERT INTO assets(type,domain,root_domain,company_id) VALUES('subdomain',$1,$1,$2) RETURNING id`,
+		marker+".example.test", companyID).Scan(&assetID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, assetID) })
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM asset_priority_schema_flags WHERE flag='confidence_v2_backfill'`)
+		_, _ = d.Exec(`DELETE FROM asset_score_recompute_queue WHERE asset_id=$1`, assetID)
+	})
+	if _, err := d.Exec(`DELETE FROM asset_priority_schema_flags WHERE flag='confidence_v2_backfill'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM asset_score_recompute_queue WHERE asset_id=$1`, assetID); err != nil {
+		t.Fatal(err)
+	}
+
+	queued, err := store.EnqueueAssetPriorityConfidenceBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued < 1 {
+		t.Fatalf("confidence backfill queued=%d, want at least this asset", queued)
+	}
+	var reasonQueued bool
+	if err := d.QueryRow(`SELECT 'confidence_backfill' = ANY(reasons) FROM asset_score_recompute_queue WHERE asset_id=$1`, assetID).
+		Scan(&reasonQueued); err != nil {
+		t.Fatalf("asset was not queued for confidence backfill: %v", err)
+	}
+	if !reasonQueued {
+		t.Fatal("queue reasons missing confidence_backfill")
+	}
+	if _, err := d.Exec(`DELETE FROM asset_score_recompute_queue WHERE asset_id=$1`, assetID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.EnqueueAssetPriorityConfidenceBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != 0 {
+		t.Fatalf("second confidence backfill queued=%d, want 0 because the flag is already set", again)
+	}
+	var queuedAfter int
+	if err := d.QueryRow(`SELECT count(*) FROM asset_score_recompute_queue WHERE asset_id=$1`, assetID).Scan(&queuedAfter); err != nil {
+		t.Fatal(err)
+	}
+	if queuedAfter != 0 {
+		t.Fatalf("asset queued again after one-time flag: %d", queuedAfter)
+	}
+}
+
 func TestEffectivePriorityIsConsistentAcrossAssetSurfaces(t *testing.T) {
 	d := priorityTestDB(t)
 	store := d.Assets()

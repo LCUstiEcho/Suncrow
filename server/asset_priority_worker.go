@@ -25,6 +25,7 @@ const (
 // actions that already own scope and policy checks.
 func (s *Server) runAssetPriorityRecomputeWorker(ctx context.Context) {
 	if as := s.assetStore(); as != nil {
+		needDrain := false
 		modelVersion, err := agent.ActiveAssetPriorityModelVersion(as)
 		if err != nil {
 			log.Printf("[asset-priority] load active model version: %v; using built-in default", err)
@@ -34,6 +35,15 @@ func (s *Server) runAssetPriorityRecomputeWorker(ctx context.Context) {
 			log.Printf("[asset-priority] model backfill enqueue: %v", err)
 		} else if queued > 0 {
 			log.Printf("[asset-priority] queued %d assets for model %s backfill", queued, modelVersion)
+			needDrain = true
+		}
+		if queued, err := as.EnqueueAssetPriorityConfidenceBackfill(); err != nil {
+			log.Printf("[asset-priority] confidence backfill enqueue: %v", err)
+		} else if queued > 0 {
+			log.Printf("[asset-priority] queued %d assets for confidence backfill", queued)
+			needDrain = true
+		}
+		if needDrain {
 			s.recomputeAssetPriorityQueue(ctx)
 		}
 	}

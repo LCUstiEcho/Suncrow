@@ -721,3 +721,109 @@ func TestPriorityV4ModelConfigValidation(t *testing.T) {
 		t.Fatal("v4 inspection cap at the high-band threshold must be rejected")
 	}
 }
+
+func TestPriorityConfidenceCoversAllLocatableEntries(t *testing.T) {
+	now := time.Now().UTC()
+	status := 200
+	asset := &db.Asset{
+		ID: 601, Type: "service", ServiceType: "http",
+		URL: "https://confidence.example.test", Domain: "confidence.example.test",
+		PageTitle: "Confidence App", Technologies: []string{"nginx"},
+		ServiceProduct: "nginx", ServiceVersion: "1.24.0",
+		WebServer: "nginx/1.24.0", TLS: []byte(`{"issuer":"test"}`),
+	}
+	observation := db.AssetHTTPDetail{
+		AssetID: asset.ID, URL: asset.URL, FinalURL: asset.URL, StatusCode: &status,
+		Server: "nginx/1.24.0", TLS: map[string]any{"issuer": "test"}, ObservedAt: now,
+	}
+
+	// HTTP entry: no scan candidates and no weakness evidence must still get
+	// an independent confidence value.
+	httpCandidate := scorePriorityHTTPEntry(asset, observation, nil, nil, nil)
+	if httpCandidate.ScoreBasis != "inspection_only" {
+		t.Fatalf("expected inspection_only basis, got %q", httpCandidate.ScoreBasis)
+	}
+	if httpCandidate.Confidence == nil || *httpCandidate.Confidence <= 0 || *httpCandidate.Confidence > 100 {
+		t.Fatalf("inspection_only HTTP confidence=%v, want 0-100", httpCandidate.Confidence)
+	}
+	component, ok := httpCandidate.ScoreComponents["confidence"].(map[string]any)
+	if !ok {
+		t.Fatalf("confidence component missing: %#v", httpCandidate.ScoreComponents["confidence"])
+	}
+	factors, ok := component["factors"].(map[string]any)
+	if !ok || len(factors) != 4 {
+		t.Fatalf("confidence factors=%#v, want four factors", factors)
+	}
+
+	// Asset-level entries previously never called the confidence helper.
+	assetCandidate := buildAssetPriorityCandidate(priorityAssetCandidateInput{
+		asset: asset, label: asset.Domain, httpDetail: observation, hasHTTPDetail: true,
+		businessImpact: map[string]db.AssetPriorityBusinessImpact{},
+		options:        priorityEvaluationOptions{},
+	}, DefaultAssetPriorityModelConfig())
+	if assetCandidate.Confidence == nil {
+		t.Fatal("asset-level entry must receive confidence when it has a locator")
+	}
+
+	// A candidate without any usable locator must keep confidence empty.
+	unlocated := scorePriorityEntry(&db.Asset{ID: 602}, "", nil, nil, nil, nil)
+	if unlocated.Confidence != nil {
+		t.Fatalf("unlocated entry confidence=%v, want nil", *unlocated.Confidence)
+	}
+}
+
+func TestPriorityConfidenceTracksEvidenceStrengthAndFreshness(t *testing.T) {
+	now := time.Now().UTC()
+	status := 200
+	asset := &db.Asset{
+		ID: 603, Type: "service", ServiceType: "http",
+		URL: "https://strength.example.test", Domain: "strength.example.test",
+		PageTitle: "Strength App", Technologies: []string{"nginx"},
+		ServiceProduct: "nginx", ServiceVersion: "1.24.0",
+		WebServer: "nginx/1.24.0", TLS: []byte(`{"issuer":"test"}`),
+	}
+	observation := db.AssetHTTPDetail{
+		AssetID: asset.ID, URL: asset.URL, FinalURL: asset.URL, StatusCode: &status,
+		Server: "nginx/1.24.0", TLS: map[string]any{"issuer": "test"}, ObservedAt: now,
+	}
+	base := scorePriorityHTTPEntry(asset, observation, nil, nil, nil)
+	unverifiedFinding := db.AssetPriorityFinding{
+		AssetID: asset.ID, FindingID: 1, Severity: "high", Status: "confirmed",
+		ProofVerified: false, CreatedAt: now,
+	}
+	unverified := scorePriorityHTTPEntry(asset, observation, nil, []db.AssetPriorityFinding{unverifiedFinding}, nil)
+	verifiedFinding := unverifiedFinding
+	verifiedFinding.FindingID = 2
+	verifiedFinding.ProofVerified = true
+	verified := scorePriorityHTTPEntry(asset, observation, nil, []db.AssetPriorityFinding{verifiedFinding}, nil)
+	confirmedCandidate := db.AssetPriorityScanCandidate{
+		AssetID: asset.ID, CandidateID: 10, Severity: "high", State: "confirmed", CreatedAt: now,
+	}
+	withCandidate := scorePriorityHTTPEntry(asset, observation, []db.AssetPriorityScanCandidate{confirmedCandidate},
+		[]db.AssetPriorityFinding{verifiedFinding}, nil)
+	if base.Confidence == nil || unverified.Confidence == nil || verified.Confidence == nil || withCandidate.Confidence == nil {
+		t.Fatalf("confidence missing: base=%v unverified=%v verified=%v candidate=%v",
+			base.Confidence, unverified.Confidence, verified.Confidence, withCandidate.Confidence)
+	}
+	if *base.Confidence >= *unverified.Confidence ||
+		*unverified.Confidence >= *verified.Confidence ||
+		*verified.Confidence >= *withCandidate.Confidence {
+		t.Fatalf("confidence did not increase with evidence strength: base=%.1f unverified=%.1f verified=%.1f candidate=%.1f",
+			*base.Confidence, *unverified.Confidence, *verified.Confidence, *withCandidate.Confidence)
+	}
+
+	// Stale evidence lowers both direct-observation coverage and freshness.
+	oldObservation := observation
+	oldObservation.ObservedAt = now.Add(-20 * 24 * time.Hour)
+	stale := scorePriorityHTTPEntry(asset, oldObservation, nil, []db.AssetPriorityFinding{verifiedFinding}, nil)
+	if stale.Confidence == nil || *stale.Confidence >= *verified.Confidence {
+		t.Fatalf("stale confidence=%v, want lower than fresh %.1f", stale.Confidence, *verified.Confidence)
+	}
+
+	// Confidence must remain independent from the priority score.
+	before := *verified.PriorityScore
+	setPriorityEvidenceConfidence(&verified, true)
+	if verified.PriorityScore == nil || *verified.PriorityScore != before {
+		t.Fatalf("confidence calculation changed priority score: before=%.4f after=%s", before, priorityScoreValue(verified.PriorityScore))
+	}
+}

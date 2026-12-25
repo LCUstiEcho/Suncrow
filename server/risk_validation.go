@@ -660,8 +660,26 @@ func (s *Server) failRiskValidationJobs(ctx context.Context, store *db.RiskCalen
 	for _, id := range ids {
 		if err := store.FailRiskValidationJob(ctx, id, code, message); err != nil {
 			log.Printf("[risk-verify] fail POC validation %d: %v", id, err)
+			continue
+		}
+		if job, err := store.GetRiskValidationJob(ctx, id); err == nil {
+			s.recordRiskValidationOutcome(job, nil, priorityBackendFailureResult(code), 0, code, message)
 		}
 	}
+}
+
+// failRiskValidationJob persists one validation failure and records the
+// matching entry action so a blocked or broken POC run participates in the
+// priority cooldown exactly once.
+func (s *Server) failRiskValidationJob(ctx context.Context, store *db.RiskCalendarStore, job *db.RiskValidationJob, facts *db.RiskReviewFacts, code, message string) {
+	if job == nil {
+		return
+	}
+	if err := store.FailRiskValidationJob(ctx, job.ID, code, message); err != nil {
+		log.Printf("[risk-verify] fail POC validation %d: %v", job.ID, err)
+		return
+	}
+	s.recordRiskValidationOutcome(job, facts, priorityBackendFailureResult(code), 0, code, message)
 }
 
 func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewConfig) error {
@@ -691,7 +709,7 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 	profileID, profileOK := riskPOCProfileID(profiles)
 	if !profileOK {
 		for _, job := range claimed {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "profile_unavailable", "risk-poc-verify profile is unavailable")
+			s.failRiskValidationJob(ctx, store, job, nil, "profile_unavailable", "risk-poc-verify profile is unavailable")
 		}
 		return nil
 	}
@@ -715,21 +733,21 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 			return nil
 		}
 		if factsErr != nil {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "authorization_check_failed", "matched risk facts could not be loaded before dispatch")
+			s.failRiskValidationJob(ctx, store, job, nil, "authorization_check_failed", "matched risk facts could not be loaded before dispatch")
 			continue
 		}
 		facts, ok := factsByMatch[job.MatchID]
 		if !ok {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "match_inactive", "matched risk is unavailable before dispatch")
+			s.failRiskValidationJob(ctx, store, job, nil, "match_inactive", "matched risk is unavailable before dispatch")
 			continue
 		}
 		if !facts.Active || facts.TriageState == "ignored" || facts.TriageState == "closed" ||
 			facts.AssetRefID != job.AssetRefID || (job.CompanyID > 0 && facts.CompanyID != job.CompanyID) {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "match_inactive", "matched risk changed before dispatch")
+			s.failRiskValidationJob(ctx, store, job, &facts, "match_inactive", "matched risk changed before dispatch")
 			continue
 		}
 		if facts.Plane != scan.AssetPlaneExternal {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "plane_unsupported", "POC validation only supports external assets")
+			s.failRiskValidationJob(ctx, store, job, &facts, "plane_unsupported", "POC validation only supports external assets")
 			continue
 		}
 		templateID := strings.ToUpper(strings.TrimSpace(job.TemplateID))
@@ -738,7 +756,7 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 			if indexReason != "" {
 				message = indexReason
 			}
-			_ = store.FailRiskValidationJob(ctx, job.ID, "template_unavailable", message)
+			s.failRiskValidationJob(ctx, store, job, &facts, "template_unavailable", message)
 			continue
 		}
 		key := riskPOCGroupKey(facts.CompanyID, facts.AssetRefID)
@@ -749,18 +767,18 @@ func (s *Server) dispatchRiskValidationJobs(ctx context.Context, cfg riskReviewC
 			authCache[key] = auth
 		}
 		if auth.err != nil {
-			_ = store.FailRiskValidationJob(ctx, job.ID, "authorization_check_failed", auth.err.Error())
+			s.failRiskValidationJob(ctx, store, job, &facts, "authorization_check_failed", auth.err.Error())
 			continue
 		}
 		if !auth.allowed {
-			_ = store.FailRiskValidationJob(ctx, job.ID, riskPOCDispatchFailureCode(auth.code, ""), "authorization no longer allows POC dispatch")
+			s.failRiskValidationJob(ctx, store, job, &facts, riskPOCDispatchFailureCode(auth.code, ""), "authorization no longer allows POC dispatch")
 			continue
 		}
 		group := groupIndex[key]
 		if group == nil {
 			scope, scopeErr := riskPOCScopeForFacts(facts)
 			if scopeErr != nil {
-				_ = store.FailRiskValidationJob(ctx, job.ID, "target_unresolved", scopeErr.Error())
+				s.failRiskValidationJob(ctx, store, job, &facts, "target_unresolved", scopeErr.Error())
 				continue
 			}
 			group = &riskPOCDispatchGroup{
@@ -858,6 +876,7 @@ func (s *Server) reconcileRiskValidationJob(ctx context.Context, validationID in
 	factsList, err := store.RiskReviewFacts(ctx, []int64{job.MatchID})
 	if err != nil {
 		_ = store.FailRiskValidationJob(ctx, job.ID, "result_lookup_failed", err.Error())
+		s.recordRiskValidationOutcome(job, nil, "failed", 0, "result_lookup_failed", err.Error())
 		return
 	}
 	hosts := []string{}
@@ -867,6 +886,7 @@ func (s *Server) reconcileRiskValidationJob(ctx context.Context, validationID in
 	candidateID, candidateErr := store.HasRiskValidationCandidate(ctx, *job.ScanJobID, job.CVEID, hosts)
 	if candidateErr != nil {
 		_ = store.FailRiskValidationJob(ctx, job.ID, "result_lookup_failed", candidateErr.Error())
+		s.recordRiskValidationOutcome(job, nil, "failed", 0, "result_lookup_failed", candidateErr.Error())
 		return
 	}
 	result, level, code, note := "inconclusive", "", "", ""
@@ -897,6 +917,18 @@ func (s *Server) reconcileRiskValidationJob(ctx context.Context, validationID in
 		_, _ = s.m.PG().ExecContext(ctx, `
 UPDATE risk_validation_jobs SET error_code=$1, error=$2 WHERE id=$3 AND error_code=''`,
 			code, truncateRunesLocal(note, 1000), job.ID)
+	}
+	var matchedFacts *db.RiskReviewFacts
+	if len(factsList) > 0 {
+		matchedFacts = &factsList[0]
+	}
+	switch result {
+	case "confirmed":
+		s.recordRiskValidationOutcome(job, matchedFacts, "success", candidateID, "", note)
+	case "not_reproduced":
+		s.recordRiskValidationOutcome(job, matchedFacts, "success_no_new_info", 0, "", "")
+	default:
+		s.recordRiskValidationOutcome(job, matchedFacts, priorityBackendFailureResult(code), 0, code, note)
 	}
 	if _, changed, err := store.ApplyRiskValidationJobEvidence(ctx, job.ID); err != nil {
 		log.Printf("[risk-verify] apply POC evidence validation %d: %v", job.ID, err)

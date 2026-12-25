@@ -11,6 +11,8 @@ import (
 
 const assetScoreRecomputeMaxAttempts = 5
 
+const assetPriorityConfidenceBackfillFlag = "confidence_v2_backfill"
+
 // EnqueueAssetPriorityModelBackfill queues external assets that do not yet
 // have a current-model score row. It runs at worker startup, so deploying a
 // new scoring model upgrades existing assets without waiting for an operator
@@ -76,6 +78,56 @@ ON CONFLICT (asset_id) DO UPDATE SET
 		return 0, err
 	}
 	count, _ := res.RowsAffected()
+	return count, nil
+}
+
+// EnqueueAssetPriorityConfidenceBackfill refreshes every existing external
+// score row once after the confidence formula changes. The schema flag makes
+// the upgrade idempotent: restarts leave this queue untouched. Already-queued
+// assets keep their reasons and are made available immediately.
+func (s *AssetStore) EnqueueAssetPriorityConfidenceBackfill() (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("asset store is unavailable")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.Exec(`
+INSERT INTO asset_priority_schema_flags(flag) VALUES ($1)
+ON CONFLICT (flag) DO NOTHING`, assetPriorityConfidenceBackfillFlag)
+	if err != nil {
+		return 0, err
+	}
+	if applied, _ := res.RowsAffected(); applied == 0 {
+		return 0, nil
+	}
+	res, err = tx.Exec(`
+INSERT INTO asset_score_recompute_queue(asset_id, reasons, first_dirty_at, last_dirty_at, available_at)
+SELECT ar.local_id, ARRAY['confidence_backfill'], now(), now(), now()
+FROM asset_refs ar
+WHERE ar.plane='external' AND ar.local_id IS NOT NULL
+ON CONFLICT (asset_id) DO UPDATE SET
+    reasons = CASE
+        WHEN 'confidence_backfill' = ANY(asset_score_recompute_queue.reasons)
+            THEN asset_score_recompute_queue.reasons
+        ELSE array_append(asset_score_recompute_queue.reasons, 'confidence_backfill')
+    END,
+    first_dirty_at = now(),
+    last_dirty_at = now(),
+    available_at = now(),
+    claimed_at = NULL,
+    claimed_by = '',
+    attempts = 0,
+    last_error = ''`)
+	if err != nil {
+		return 0, err
+	}
+	count, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
 	return count, nil
 }
 

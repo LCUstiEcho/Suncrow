@@ -712,14 +712,16 @@ func (s *Server) runRiskVerifyRequest(
 		return riskVerifyRequestResult{}
 	}
 	summary := buildRiskVerifySummary(checks)
-	if _, err := store.UpsertRiskVerificationObservation(ctx, req.ID, map[string]any{
+	observationID, err := store.UpsertRiskVerificationObservation(ctx, req.ID, map[string]any{
 		"checks": checks, "summary": summary,
-	}); err != nil {
+	})
+	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, db.ErrRiskVerificationState) {
 			return riskVerifyRequestResult{}
 		}
 		return s.failRiskVerifyRequest(t, req, "observation_write_failed", err.Error())
 	}
+	s.recordRiskVerifySuccess(req, target, observationID)
 	s.engine.emitActivity(t, db.Activity{Worker: "risk-verify", Kind: "result", Summary: truncateActivityText(summary, 500), Detail: summary})
 	return riskVerifyRequestResult{observed: true}
 }
@@ -748,6 +750,7 @@ func (s *Server) failRiskVerifyRequest(t *Task, req *db.RiskVerificationRequest,
 	if err := s.m.PG().RiskCalendar().FailRiskVerificationRequest(context.Background(), req.ID, code, message); err != nil {
 		log.Printf("[risk-verify] task %s request %d: persist failure: %v", t.ID, req.ID, err)
 	}
+	s.recordRiskVerifyFailure(context.Background(), req, code, message)
 	s.engine.emitActivity(t, db.Activity{
 		Worker: "risk-verify", Kind: "result", IsError: true,
 		Summary: truncateActivityText(code, 500),
@@ -1504,16 +1507,19 @@ func (s *Server) reconcileRiskVerificationRequest(ctx context.Context, requestID
 			code = "task_timeout"
 		}
 		_ = store.FailRiskVerificationRequest(ctx, req.ID, code, "verification task ended with status "+taskStatus)
+		s.recordRiskVerifyFailure(ctx, req, code, "verification task ended with status "+taskStatus)
 		return
 	}
 	obs, err := store.GetRiskVerificationObservation(ctx, req.ID)
 	if err != nil {
 		_ = store.FailRiskVerificationRequest(ctx, req.ID, "no_valid_observation", "no aggregated verification observation was written")
+		s.recordRiskVerifyFailure(ctx, req, "no_valid_observation", "no aggregated verification observation was written")
 		return
 	}
 	result, level, err := db.AggregateRiskVerificationObservation(obs.Evidence)
 	if err != nil {
 		_ = store.FailRiskVerificationRequest(ctx, req.ID, "no_valid_observation", err.Error())
+		s.recordRiskVerifyFailure(ctx, req, "no_valid_observation", err.Error())
 		return
 	}
 	var ev db.RiskVerificationObservationEvidence
