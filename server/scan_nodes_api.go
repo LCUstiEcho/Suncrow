@@ -135,6 +135,41 @@ func (s *Server) updateScanNodeLabels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"node": node})
 }
 
+// PATCH /api/scan/nodes/{id}
+func (s *Server) renameScanNode(w http.ResponseWriter, r *http.Request) {
+	store := s.scanStore()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	id, ok := scanPathID(w, r, "id", "node")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	node, err := store.RenameScanNode(id, req.Name, "operator renamed node")
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, map[string]any{"node": node})
+	case errors.Is(err, db.ErrScanNodeNotFound):
+		writeErr(w, http.StatusNotFound, "scan node not found")
+	case errors.Is(err, db.ErrScanNodeNameInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, db.ErrScanNodeLocalProtected):
+		writeErr(w, http.StatusConflict, "local_node_protected")
+	case errors.Is(err, db.ErrScanNodeNameConflict):
+		writeErr(w, http.StatusConflict, err.Error())
+	default:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
 func (s *Server) setScanNodeDesired(w http.ResponseWriter, r *http.Request, desired, event string) {
 	store := s.scanStore()
 	if store == nil {

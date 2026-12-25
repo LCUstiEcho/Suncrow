@@ -3897,6 +3897,7 @@ export const api = {
   scanRotateNodeToken: (id: number) => post<{ node_token: string; node: ScanNode }>(`/scan/nodes/${id}/rotate-token`),
   scanUpdateNodeLabels: (id: number, labels: Record<string, string>) =>
     put<{ node: ScanNode }>(`/scan/nodes/${id}/labels`, { labels }),
+  scanRenameNode: (id: number, name: string) => patch<{ node: ScanNode }>(`/scan/nodes/${id}`, { name }),
   scanDecommissionNode: (id: number) => post<{ deleted: boolean }>(`/scan/nodes/${id}/decommission`),
   scanUpgradeNode: (id: number, body: { target_version?: string; image?: string; image_digest?: string }) =>
     post<{ node: ScanNode; command: ScanNodeCommand; created: boolean }>(`/scan/nodes/${id}/upgrade`, body),

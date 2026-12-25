@@ -6897,5 +6897,12 @@
   "Code-fixed capabilities": "Năng lực cố định trong mã",
   "Injected by code; not controlled by tool bindings": "Do mã chèn; không bị kiểm soát bởi liên kết công cụ",
   "needs sandbox": "cần sandbox",
-  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Công cụ cần sandbox chỉ được chèn trong lần chạy tác vụ và kiểm thử lại; hội thoại độc lập sẽ bỏ qua chúng khi SUNCROW_SANDBOX=required."
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Công cụ cần sandbox chỉ được chèn trong lần chạy tác vụ và kiểm thử lại; hội thoại độc lập sẽ bỏ qua chúng khi SUNCROW_SANDBOX=required.",
+  "Rename node": "Đổi tên nút",
+  "Node name": "Tên nút",
+  "Display name shown on the node card. Renaming does not affect enrollment, the node token, or running work.": "Tên hiển thị trên thẻ nút. Việc đổi tên không ảnh hưởng đến đăng ký, mã thông báo nút hay công việc đang chạy.",
+  "Node name must be 1-120 characters.": "Tên nút phải từ 1 đến 120 ký tự.",
+  "Node renamed": "Đã đổi tên nút",
+  "Failed to rename node: {error}": "Không thể đổi tên nút: {error}",
+  "Save name": "Lưu tên"
 }

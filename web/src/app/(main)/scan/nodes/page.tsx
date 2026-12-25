@@ -16,6 +16,7 @@ import {
   MemoryStickIcon,
   NetworkIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   PlusIcon,
   PowerIcon,
@@ -150,6 +151,7 @@ export default function ScanNodesPage() {
   const [labelsNode, setLabelsNode] = React.useState<ScanNode | null>(null);
   const [labelsDraft, setLabelsDraft] = React.useState("");
   const [savingLabels, setSavingLabels] = React.useState(false);
+  const [renameNode, setRenameNode] = React.useState<ScanNode | null>(null);
   const [showTokenHistory, setShowTokenHistory] = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -421,6 +423,7 @@ export default function ScanNodesPage() {
                 setLabelsDraft(formatLabelInput(node.labels));
                 setLabelsNode(node);
               }}
+              onRename={() => setRenameNode(node)}
             />
           ))}
           <AddNodeCard onClick={() => setDeployOpen(true)} />
@@ -638,6 +641,15 @@ export default function ScanNodesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <RenameNodeDialog
+        node={renameNode}
+        onClose={() => setRenameNode(null)}
+        onRenamed={() => {
+          setRenameNode(null);
+          void load();
+        }}
+      />
 
       <Dialog
         open={!!labelsNode}
@@ -1036,6 +1048,7 @@ function NodeCard({
   onRotate,
   onUpgrade,
   onEditLabels,
+  onRename,
 }: {
   node: ScanNode;
   autoUpgradeReady: boolean;
@@ -1045,6 +1058,7 @@ function NodeCard({
   onRotate: () => void;
   onUpgrade: () => void;
   onEditLabels: () => void;
+  onRename: () => void;
 }) {
   const caps = capabilitiesOf(node);
   const health = node.health;
@@ -1094,6 +1108,21 @@ function NodeCard({
           <div className="min-w-0 flex-1">
             <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-base">
               <span className="truncate">{node.name}</span>
+              {node.kind === "remote" && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t("Rename node")}
+                      onClick={onRename}
+                      className="-mx-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                      <PencilIcon className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("Rename node")}</TooltipContent>
+                </Tooltip>
+              )}
               <span className="font-mono text-muted-foreground text-xs">#{node.id}</span>
               {node.kind === "local" ? (
                 <Tooltip>
@@ -1473,6 +1502,99 @@ function IconAction({
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+function RenameNodeDialog({
+  node,
+  onClose,
+  onRenamed,
+}: {
+  node: ScanNode | null;
+  onClose: () => void;
+  onRenamed: () => void;
+}) {
+  const [draft, setDraft] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  React.useEffect(() => {
+    if (node) setDraft(node.name);
+  }, [node]);
+  const trimmed = draft.trim();
+  const length = Array.from(trimmed).length;
+  const invalid = length === 0 || length > 120;
+  const unchanged = !!node && trimmed === node.name;
+  const submit = async () => {
+    if (!node || invalid || unchanged || saving) return;
+    setSaving(true);
+    try {
+      await api.scanRenameNode(node.id, trimmed);
+      toast.success(t("Node renamed"));
+      onRenamed();
+    } catch (err) {
+      toast.error(t("Failed to rename node: {error}", { error: (err as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog open={!!node} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+        <div className="flex items-start gap-3 border-b bg-muted/20 px-5 py-4">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+            <PencilIcon className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 pr-6">
+            <DialogHeader className="gap-1 text-left">
+              <DialogTitle className="text-base">{t("Rename node")}</DialogTitle>
+              <DialogDescription className="text-[11px] leading-relaxed">
+                {t(
+                  "Display name shown on the node card. Renaming does not affect enrollment, the node token, or running work.",
+                )}
+              </DialogDescription>
+            </DialogHeader>
+          </div>
+        </div>
+        <div className="px-5 py-4">
+          <div className="grid gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="scan-node-rename" className="text-xs">
+                {t("Node name")}
+              </Label>
+              <span
+                className={cn("text-[10px] tabular-nums", length > 120 ? "text-destructive" : "text-muted-foreground")}
+              >
+                {length}/120
+              </span>
+            </div>
+            <Input
+              id="scan-node-rename"
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void submit();
+                }
+              }}
+              className="h-9 text-sm"
+              placeholder={t("Node name")}
+            />
+            {invalid && draft.length > 0 && (
+              <p className="text-[11px] text-destructive">{t("Node name must be 1-120 characters.")}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t bg-muted/20 px-5 py-3">
+          <Button variant="outline" onClick={onClose}>
+            {t("Cancel")}
+          </Button>
+          <Button disabled={invalid || unchanged || saving} onClick={() => void submit()}>
+            {saving ? t("Saving…") : t("Save name")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -2265,6 +2387,12 @@ function eventMeta(event: string): { label: string; icon: React.ReactNode; tone:
       return {
         label: t("Labels updated"),
         icon: <Settings2Icon className="size-3.5" />,
+        tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
+      };
+    case "renamed":
+      return {
+        label: t("Node renamed"),
+        icon: <PencilIcon className="size-3.5" />,
         tone: cn(base, "bg-sky-500/10 text-sky-600 dark:text-sky-400"),
       };
     case "lease_expired":

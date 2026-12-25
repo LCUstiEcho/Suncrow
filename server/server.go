@@ -1262,6 +1262,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/scan/nodes/install-context", perm.SystemAdmin, s.scanNodeInstallContext)
 	s.handle(mux, "GET /api/scan/nodes/{id}", perm.Operate, s.getScanNode)
 	s.handle(mux, "GET /api/scan/nodes/{id}/events", perm.Operate, s.listScanNodeEvents)
+	s.handle(mux, "PATCH /api/scan/nodes/{id}", perm.SystemAdmin, s.renameScanNode)
 	s.handle(mux, "PUT /api/scan/nodes/{id}/labels", perm.SystemAdmin, s.updateScanNodeLabels)
 	s.handle(mux, "POST /api/scan/nodes/{id}/disable", perm.SystemAdmin, s.disableScanNode)
 	s.handle(mux, "POST /api/scan/nodes/{id}/enable", perm.SystemAdmin, s.enableScanNode)

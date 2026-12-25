@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LCUstiEcho/suncrow/scan"
 )
@@ -33,6 +35,14 @@ var (
 	// ErrScanRegistrationTokenActive is returned when deleting a token that
 	// can still enroll a node.
 	ErrScanRegistrationTokenActive = errors.New("scan registration token is still active")
+	// ErrScanNodeLocalProtected is returned when an operator tries to rename or
+	// remove the built-in local node.
+	ErrScanNodeLocalProtected = errors.New("local_node_protected")
+	// ErrScanNodeNameInvalid is returned when a display name is empty, too long
+	// or contains control characters.
+	ErrScanNodeNameInvalid = errors.New("node name must be 1-120 printable characters")
+	// ErrScanNodeNameConflict is returned when another node already uses the name.
+	ErrScanNodeNameConflict = errors.New("scan node name already exists")
 )
 
 const localScanNodeName = "local"
@@ -1315,6 +1325,57 @@ func (s *ScanStore) UpdateScanNodeLabels(id int64, labels json.RawMessage, reaso
 	if _, err := tx.Exec(`
 INSERT INTO scan_node_events(node_id, event, reason, payload)
 VALUES ($1,'labels_updated',$2,jsonb_build_object('labels',$3::jsonb))`, id, reason, labels); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetScanNode(id)
+}
+
+// RenameScanNode updates a remote node's display name. The built-in local node
+// keeps its fixed name; renaming never touches the node token, labels or leases.
+func (s *ScanStore) RenameScanNode(id int64, name, reason string) (*scan.Node, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 120 {
+		return nil, ErrScanNodeNameInvalid
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return nil, ErrScanNodeNameInvalid
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	var kind, current string
+	if err := tx.QueryRow(`
+SELECT kind, name FROM scan_nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&kind, &current); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrScanNodeNotFound
+		}
+		return nil, err
+	}
+	if kind == scan.NodeKindLocal {
+		return nil, ErrScanNodeLocalProtected
+	}
+	if current == name {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.GetScanNode(id)
+	}
+	if _, err := tx.Exec(`UPDATE scan_nodes SET name=$1 WHERE id=$2`, name, id); err != nil {
+		if strings.Contains(err.Error(), "scan_nodes_name_key") {
+			return nil, ErrScanNodeNameConflict
+		}
+		return nil, err
+	}
+	if _, err := tx.Exec(`
+INSERT INTO scan_node_events(node_id, event, reason, payload)
+VALUES ($1,'renamed',$2,jsonb_build_object('from',$3::text,'to',$4::text))`, id, reason, current, name); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

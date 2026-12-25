@@ -6897,5 +6897,12 @@
   "Code-fixed capabilities": "代码固定能力",
   "Injected by code; not controlled by tool bindings": "由代码注入，不受工具绑定控制",
   "needs sandbox": "需沙箱",
-  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "带沙箱门槛的工具只在任务运行与复测中注入；SUNCROW_SANDBOX=required 下独立对话不会注入这些工具。"
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "带沙箱门槛的工具只在任务运行与复测中注入；SUNCROW_SANDBOX=required 下独立对话不会注入这些工具。",
+  "Rename node": "重命名节点",
+  "Node name": "节点名称",
+  "Display name shown on the node card. Renaming does not affect enrollment, the node token, or running work.": "节点卡片上显示的展示名称。重命名不会影响节点注册、节点令牌或正在运行的工作。",
+  "Node name must be 1-120 characters.": "节点名称长度需为 1-120 个字符。",
+  "Node renamed": "节点已重命名",
+  "Failed to rename node: {error}": "重命名节点失败：{error}",
+  "Save name": "保存名称"
 }

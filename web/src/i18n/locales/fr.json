@@ -6897,5 +6897,12 @@
   "Code-fixed capabilities": "Capacités fixes du code",
   "Injected by code; not controlled by tool bindings": "Injectées par le code ; non contrôlées par les liaisons d’outils",
   "needs sandbox": "nécessite sandbox",
-  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Les outils soumis au bac à sable ne sont injectés que dans les exécutions de tâche et les retests ; les discussions autonomes les omettent lorsque SUNCROW_SANDBOX=required."
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Les outils soumis au bac à sable ne sont injectés que dans les exécutions de tâche et les retests ; les discussions autonomes les omettent lorsque SUNCROW_SANDBOX=required.",
+  "Rename node": "Renommer le nœud",
+  "Node name": "Nom du nœud",
+  "Display name shown on the node card. Renaming does not affect enrollment, the node token, or running work.": "Nom affiché sur la carte du nœud. Le renommage n'affecte ni l'enrôlement, ni le jeton du nœud, ni les tâches en cours.",
+  "Node name must be 1-120 characters.": "Le nom du nœud doit contenir entre 1 et 120 caractères.",
+  "Node renamed": "Nœud renommé",
+  "Failed to rename node: {error}": "Échec du renommage du nœud : {error}",
+  "Save name": "Enregistrer le nom"
 }

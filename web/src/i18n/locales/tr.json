@@ -6897,5 +6897,12 @@
   "Code-fixed capabilities": "Kodla sabit yetenekler",
   "Injected by code; not controlled by tool bindings": "Kod tarafından enjekte edilir; araç bağlamalarıyla denetlenmez",
   "needs sandbox": "sandbox gerekir",
-  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Sandbox gerektiren araçlar yalnızca görev çalışmalarında ve yeniden testlerde enjekte edilir; SUNCROW_SANDBOX=required iken bağımsız sohbetlerde bu araçlar eklenmez."
+  "Sandbox-gated tools are only injected in task runs and retests; standalone chats drop them while SUNCROW_SANDBOX=required.": "Sandbox gerektiren araçlar yalnızca görev çalışmalarında ve yeniden testlerde enjekte edilir; SUNCROW_SANDBOX=required iken bağımsız sohbetlerde bu araçlar eklenmez.",
+  "Rename node": "Düğümü yeniden adlandır",
+  "Node name": "Düğüm adı",
+  "Display name shown on the node card. Renaming does not affect enrollment, the node token, or running work.": "Düğüm kartında gösterilen görünen ad. Yeniden adlandırma kaydı, düğüm belirtecini veya çalışan işleri etkilemez.",
+  "Node name must be 1-120 characters.": "Düğüm adı 1-120 karakter olmalıdır.",
+  "Node renamed": "Düğüm yeniden adlandırıldı",
+  "Failed to rename node: {error}": "Düğüm yeniden adlandırılamadı: {error}",
+  "Save name": "Adı kaydet"
 }
