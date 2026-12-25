@@ -43,6 +43,19 @@ func TestFacetCountsGroupsHTTPServiceDimensions(t *testing.T) {
 	if len(groups["service_name"]) == 0 {
 		t.Fatal("service_name facet is empty")
 	}
+	if groups["root_domain"]["example.com"] < 1 {
+		t.Fatalf("root_domain facets = %v, want example.com", groups["root_domain"])
+	}
+
+	ipFacets, err := av2.FacetCounts("ip", 0, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range ipFacets.Groups {
+		if group.Key == "root_domain" {
+			t.Fatalf("ip facets unexpectedly include root_domain: %+v", group)
+		}
+	}
 
 	limited, err := av2.FacetCounts("service", 0, 1)
 	if err != nil {

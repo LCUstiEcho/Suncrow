@@ -73,6 +73,7 @@ type GroupMeta = { label: string; icon: LucideIcon; mono?: boolean };
 const GROUP_META: Record<string, GroupMeta> = {
   favicon: { label: t("Icon"), icon: FingerprintIcon, mono: true },
   country: { label: t("Country / region ranking"), icon: Globe2Icon },
+  root_domain: { label: t("Root domain"), icon: GlobeIcon, mono: true },
   freshness: { label: t("Freshness"), icon: ClockIcon },
   relation_kind: { label: t("Relations"), icon: WaypointsIcon },
   port: { label: t("Port ranking"), icon: NetworkIcon, mono: true },
@@ -99,6 +100,7 @@ const SKELETON_ROWS = ["row-1", "row-2", "row-3", "row-4", "row-5", "row-6", "ro
 
 // Chips use the short dimension name; the ranking panel uses the longer title.
 const GROUP_SHORT_LABELS: Record<string, string> = {
+  root_domain: t("Root domain"),
   port: t("Port"),
   service_type: t("Service type"),
   technology: t("Technology"),
