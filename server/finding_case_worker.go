@@ -164,9 +164,9 @@ func (s *Server) runFindingCaseRuleSuggestionPass() {
 		log.Printf("[finding-case] rule suggestions: %v", err)
 		return
 	}
-	if res.Created > 0 || res.AutoAccepted > 0 || res.Expired > 0 {
-		log.Printf("[finding-case] rule suggestions: candidates=%d created=%d auto_accepted=%d expired=%d",
-			res.Candidates, res.Created, res.AutoAccepted, res.Expired)
+	if res.Created > 0 || res.AutoAccepted > 0 || res.Expired > 0 || res.CompositeCreated > 0 {
+		log.Printf("[finding-case] rule suggestions: candidates=%d created=%d auto_accepted=%d expired=%d composite_candidates=%d composite_created=%d",
+			res.Candidates, res.Created, res.AutoAccepted, res.Expired, res.CompositeCandidates, res.CompositeCreated)
 	}
 }
 

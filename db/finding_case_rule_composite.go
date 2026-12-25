@@ -201,7 +201,6 @@ ORDER BY fr.asset_ref_id, f.id`, ids)
 		}
 		res.CompositeCandidates++
 		if created {
-			res.Created++
 			res.CompositeCreated++
 		}
 	}

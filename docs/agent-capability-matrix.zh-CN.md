@@ -1348,8 +1348,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
       基础规则建议自动生效；AI 与 composite 建议仍需人工确认”。按钮/tooltip 改为“自动采纳基础规则建议”；
       composite escalation 的 severity badge 显示“接受后将确认问题等级”，其余仍为“建议等级”。
     - 翻译：zh-CN、fr、pt-BR、tr、vi 五个 locale 均已补齐新 key。
-    - 未做：API/UI 仍只展示一个 `auto_accepted` 总数，尚未把基础规则与 composite 的 created/auto_accepted
-      分开统计（见 §7 待办）。
+    - 已落地（分项统计）：`runFindingCaseCompositeRulePass` 不再把 composite 创建写进基础规则的 `created`，
+      基础规则结果（`candidates`/`created`/`auto_accepted`/`expired`）与 composite 结果（`composite_candidates`/
+      `composite_created`/`composite_skipped`）各归各；composite 永不自动接受（`created` 与 `auto_accepted` 仅统计
+      基础规则）。worker 日志与审计记录均带 composite 分项；Findings 页 “Scan now” 的提示改为
+      “新增建议 N 条（基础规则 a、composite b；其中自动接受 c）”，0 条时提示“没有新建议”。测试：
+      `db/finding_case_rule_cursor_test.go` 断言 composite pass 不漏进基础规则计数（§7-31）。
 
 ## 6. Finding 等级能力
 
@@ -1591,14 +1595,15 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     `TestFindingCaseCompositeRuleCursorRotatesThroughOldestRefs` 覆盖，§5.29 已修复）。
 30. **【已落地】P1：去掉 composite suggestion 的隐式 severity 副作用。** 空提案不再确认；创建与接受两处
     校验不低于 derived max，过期/偏低提案跳过确认并写明原因；UI 明示会确认等级的徽标（§5.30）。
-31. **【部分已落地】P2：修正 FindingCase suggestion UI 文案。** 动态文案、基础规则按钮命名与 5 个 locale
-    已修复；基础规则与 composite 的 created/auto_accepted 分项统计仍未拆开（§5.31）。
+31. **【已落地】P2：修正 FindingCase suggestion UI 文案与分项统计。** 动态文案、基础规则按钮命名与 5 个 locale
+    已修复；基础规则与 composite 的 created/auto_accepted 已拆开统计（composite 不再计入基础规则 `created`，
+    UI/日志/审计均分项展示，§5.31）。
 
 §3.4 的目标默认分配表是本节的收敛目标，§3.5 列出了“该补的工具”与“刻意保留 operator-only 的能力”；
 实施时先做 §5.9/§5.11/§5.13/§5.19/§5.25/§5.8 这些“默认绑了也跑不了/越权”的问题，再改默认绑定，
 最后按 §3.5 补 `resume_task`、`delete_task_credential` 与 Skill/MCP/tool 绑定闭环；
 §5.9、§5.17、§5.19、§5.28、§5.29 与 §5.30 已修复，可以继续使用基础规则自动接受；§5.1、§5.12 与 §7 第 2、19 项
-已落地（reporter 基础工具裁剪 + 工具页“代码固定能力”区块 + 输出语言规则统一）；§5.31 的分项统计仍待补。
+已落地（reporter 基础工具裁剪 + 工具页“代码固定能力”区块 + 输出语言规则统一）；§5.31 的分项统计也已补齐。
 
 ## 8. 验收与回归标准
 

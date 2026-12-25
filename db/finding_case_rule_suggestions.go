@@ -41,7 +41,10 @@ type FindingCaseCompositeRuleCursor struct {
 }
 
 type FindingCaseRuleRunResult struct {
-	Candidates          int                             `json:"candidates"`
+	Candidates   int `json:"candidates"`
+	// Created / AutoAccepted cover the base (same-asset, same-vulnclass) rule
+	// pass only. Composite suggestions are reported separately below and are
+	// never auto-accepted.
 	Created             int                             `json:"created"`
 	AutoAccepted        int                             `json:"auto_accepted"`
 	Expired             int                             `json:"expired"`

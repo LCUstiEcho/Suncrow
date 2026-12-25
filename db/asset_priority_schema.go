@@ -80,6 +80,12 @@ BEGIN
     IF target_asset_id IS NULL OR target_asset_id <= 0 THEN
         RETURN;
     END IF;
+    -- asset_refs.local_id is not always an assets(id): asset-plane refs may
+    -- carry their own ref id. Skip ids the queue FK would reject instead of
+    -- failing the write that fired this trigger.
+    IF NOT EXISTS (SELECT 1 FROM assets WHERE id = target_asset_id) THEN
+        RETURN;
+    END IF;
     INSERT INTO asset_score_recompute_queue(asset_id, reasons, first_dirty_at, last_dirty_at, available_at)
     VALUES (target_asset_id, ARRAY[normalized_reason], now(), now(), now())
     ON CONFLICT (asset_id) DO UPDATE SET

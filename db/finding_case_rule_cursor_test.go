@@ -269,6 +269,11 @@ WHERE source='rule' AND relation_kind=$1 AND finding_id = ANY($2::bigint[])`,
 	if res1.CompositeScanned != 50 || res1.CompositeCreated != 50 {
 		t.Fatalf("first composite pass scanned=%d created=%d, want 50/50", res1.CompositeScanned, res1.CompositeCreated)
 	}
+	// Composite creation is reported only in CompositeCreated; the base-rule
+	// Created / AutoAccepted counters must not absorb it (§5.31).
+	if res1.Created != 0 || res1.AutoAccepted != 0 {
+		t.Fatalf("composite pass leaked into base-rule counters: created=%d auto_accepted=%d", res1.Created, res1.AutoAccepted)
+	}
 	if got := countComposite(impact[0], enabler[0]); got != 0 {
 		t.Fatalf("oldest composite ref was handled before its turn: %d", got)
 	}

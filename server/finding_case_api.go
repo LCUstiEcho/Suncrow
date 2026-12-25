@@ -919,6 +919,7 @@ func (s *Server) runFindingCaseRuleSuggestions(w http.ResponseWriter, r *http.Re
 	}
 	s.auditFindingCase(r, "finding_case.rule_suggestions_run", 0, 0, map[string]any{
 		"candidates": res.Candidates, "created": res.Created, "auto_accepted": res.AutoAccepted,
+		"composite_candidates": res.CompositeCandidates, "composite_created": res.CompositeCreated,
 	})
 	writeJSON(w, http.StatusOK, res)
 }

@@ -305,7 +305,19 @@ export function IssuesView({ company }: { company?: string }) {
     setRuleBusy(true);
     try {
       const res = await api.runFindingCaseRuleSuggestions();
-      toast.success(t("{count} new suggestions", { count: res.created }));
+      const total = res.created + res.composite_created;
+      if (total === 0) {
+        toast.info(t("No new suggestions"));
+      } else {
+        toast.success(
+          t("New suggestions: {total} (base rule {rule}, composite {composite}; auto-accepted {auto})", {
+            total,
+            rule: res.created,
+            composite: res.composite_created,
+            auto: res.auto_accepted,
+          }),
+        );
+      }
       refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
