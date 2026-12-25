@@ -112,6 +112,9 @@ export function ProviderHealth({
   const visionOK = vision.status === "ok";
   const visionFailed = vision.status === "error";
   const visionUnsupported = vision.status === "unsupported";
+  let visionActionLabel = t("Re-detect");
+  if (pendingMode === "vision") visionActionLabel = t("Testing…");
+  else if (vision.status === "unchecked") visionActionLabel = t("Test vision");
   const checkedAt = relativeTime(connection.checked_at, now);
   const agentCheckedAt = relativeTime(agent.checked_at, now);
   const quotaCheckedAt = relativeTime(quota.checked_at, now);
@@ -281,9 +284,14 @@ export function ProviderHealth({
             type="button"
             size="sm"
             variant="outline"
-            className="ml-auto shrink-0 whitespace-nowrap"
+            className={cn(
+              "ml-auto shrink-0 whitespace-nowrap",
+              !visionOK &&
+                "border-sky-500/45 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-300 dark:hover:bg-sky-500/15 dark:hover:text-sky-200",
+            )}
             disabled={busy}
-            aria-label={t("Test vision")}
+            aria-label={visionActionLabel}
+            aria-busy={pendingMode === "vision"}
             title={t("Send one small image to verify inspect_image and solve_captcha")}
             onClick={(event) => {
               event.stopPropagation();
@@ -295,7 +303,7 @@ export function ProviderHealth({
             ) : (
               <EyeIcon className="size-3.5" />
             )}
-            {t("Test vision")}
+            {visionActionLabel}
           </Button>
         </div>
 
