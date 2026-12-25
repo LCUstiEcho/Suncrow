@@ -120,6 +120,7 @@ export default function MCPPage() {
         url: s.url ?? "",
         env: envToText(s.env),
         insecure: s.insecure ?? false,
+        trustedExternal: s.trusted_external === true,
         timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
       },
     });
@@ -161,6 +162,7 @@ export default function MCPPage() {
               args: [] as string[],
               env: parseEnv(form.env), // in remote mode env holds request headers
               insecure: form.insecure,
+              trusted_external: form.trustedExternal,
               ...(Number.isFinite(Number(form.timeoutSeconds)) && Number(form.timeoutSeconds) > 0
                 ? { timeout_seconds: Number(form.timeoutSeconds) }
                 : {}),
@@ -171,6 +173,7 @@ export default function MCPPage() {
               args: form.args.trim() ? form.args.trim().split(/\s+/) : [],
               env: parseEnv(form.env),
               insecure: false,
+              trusted_external: false,
             };
       await api.saveMcpServer({
         ...(editing ? { id: editing.id } : {}),
@@ -317,6 +320,25 @@ export default function MCPPage() {
               />
               {t("Skip TLS certificate verification (self-signed certs)")}
             </div>
+            <div className="flex items-start gap-2 text-sm">
+              <Checkbox
+                aria-label={t(
+                  "Trusted external service (panel connects directly; allowed under SUNCROW_SANDBOX=required and skips task egress control)",
+                )}
+                checked={form.trustedExternal}
+                onCheckedChange={(v) => setF({ trustedExternal: v === true })}
+              />
+              <div className="grid gap-0.5">
+                {t(
+                  "Trusted external service (panel connects directly; allowed under SUNCROW_SANDBOX=required and skips task egress control)",
+                )}
+                <span className="text-muted-foreground text-xs">
+                  {t(
+                    "Leave off for task-scoped execution. Untrusted remote MCPs are not connected to agents while the sandbox is required.",
+                  )}
+                </span>
+              </div>
+            </div>
             <Label htmlFor="m-timeout">{t("Request timeout (seconds, default 120)")}</Label>
             <Input
               id="m-timeout"
@@ -440,6 +462,11 @@ export default function MCPPage() {
                 <Badge variant="outline" className="uppercase" lang="en">
                   {s.transport}
                 </Badge>
+                {s.trusted_external && (
+                  <Badge variant="secondary" className="font-normal">
+                    {t("Trusted external")}
+                  </Badge>
+                )}
                 {s.last_connect_ok === false ? (
                   <Badge
                     variant="destructive"

@@ -53,6 +53,10 @@
 > 同轮继续落地 §5.16 / §7-18：`agents.enabled` 定为统一停用开关。会话创建/继续发送、trigger 查询与入队、
 > 会话 turn 启动、task role 可用性、goals 分解和 retester 入口均检查；停用后新工作 fail-closed，已开始的
 > 回合允许收尾。`PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页新增即时生效的启停开关。
+> 同轮继续落地 §5.15 / §7-11：MCP server 新增 `trusted_external` 显式分类。`required` 下未标记的远程
+> HTTP/SSE MCP 在 Agent 装配阶段 fail-closed 不连接；只有 operator 显式标记为受信任外部服务才由面板直连
+> （仍不受 task egress scope 管控，并在 UI/状态中明确展示）。ScopeSentry 一次性迁移为受信任外部服务，
+> 共享 browser 的既有 target-gate/代理检查保留。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -88,8 +92,8 @@
   沙箱上下文时不再注入 `Bash`/`WebFetch`，并在 system prompt 里说明原因；`server/orchestration.go` 的
   `hostTools(ctx)` 同时把自定义 `command`/`script`/`http` 工具（含 deferred 广告）挡在同一判据之外。
   默认部署下只有 task 运行（planner/worker）和带 retest sandbox 上下文的 `retester` 能真正执行 Bash
-  或通过 WebFetch 联网；harness 级 `web_search`（§4.1）和已启用并授权的远程 HTTP/SSE MCP（§5.15）
-  不受这条 egress 边界约束。
+  或通过 WebFetch 联网；harness 级 `web_search`（§4.1）和 operator 显式标记为 `trusted_external` 的已启用
+  远程 HTTP/SSE MCP（§5.15）不受这条 egress 边界约束；未标记的远程 MCP 在 required 下不注入 Agent。
 - 启动时自动创建的 `reporter`、`retester` 不是多余角色，也不应被当作普通聊天 Agent：`reporter` 由
   `report_finding` 的 `on_tool_call` 触发器自动拉起，`retester` 只能从 finding 详情的“复测”入口发起。
   但两者是 `builtin=false`，会被聊天页的 Agent 选择器当作可选自定义 Agent 展示；手动开聊时它们的核心
@@ -104,10 +108,9 @@
   `ExecInSandbox` 或空 egress policy 上失败；只有绑定给带 `SandboxRunInfo` 的任务运行才可执行。Auto
   又能创建并绑定这些工具，因此其“能配置”不代表“当前对话能执行”。本轮以后这类工具在 required 且无
   沙箱上下文的 chat 里不再出现（§5.9 已修复）。
-- **远程 HTTP/SSE MCP 是另一条 required 边界之外的能力通道。** `required` 只跳过面板本地 stdio MCP；
-  远程 MCP 仍在面板进程连接并由远端 server 执行，任务 allow/deny scope 不会进入其网络请求。Agent chat、
-  reporter 或 task 只要能看到一个已启用远程 MCP，就能调用其全部工具（§5.15）。这与 §5.9 的本地执行
-  工具失败不是同一结论。
+- **【已修复 §5.15】远程 HTTP/SSE MCP 的 required 边界。** 远程 MCP 新增 `trusted_external` 显式分类；
+  required 下未标记的 server 不注入 Agent。被 operator 标记为受信任外部服务的 server 仍由面板直连，其远端
+  执行不受 task allow/deny scope 约束，已在 `mcp_status` 与 MCP 管理页如实标注。
 - **【已修复 §5.14】**`update_custom_tool` 和 `update_mcp` 原先没有安全的部分更新语义：模型省略的可选字段会被写成空值或默认值，
   可能清空 Agent 绑定、schema，甚至 MCP 的 command/args/env/url 与 timeout。现在两者都只改调用方实际传入的字段。
 - **【已修复 §5.17】**Auto 默认持有的 `delete_assets_by_host` 曾是不可逆、跨任务的全局硬删除，却没有进入
@@ -355,8 +358,8 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   它不是任务上下文 Agent：绑定 exploration/任务写入类工具（如 `report_finding`、`list_findings`、A13）会
   直接报 “requires a task context”；而 `get_finding_traffic`、`list_assets` 等不会因无 TaskID 报错，反而在
   无归属/task scope 校验下运行（见 §5.2、§5.8）。S 中的 `Bash`/`WebFetch` 在 required 模式下同样
-  不可执行（§5.9）；但若绑定了已启用的远程 HTTP/SSE MCP，它仍可在普通 chat 中调用且不受 task egress
-  管控（§5.15）。绑定前应按工具的作用域语义逐个确认。
+  不可执行（§5.9）；required 下未标记为受信任外部服务的远程 HTTP/SSE MCP 不会注入普通 chat；显式标记的
+  受信任外部服务仍可在 chat 调用，且工具状态会写明其不受 task egress 管控（§5.15）。
 - **triage 任务模式**：固定为 12 个只读工具（`graph_overview`、`list_findings`、`list_facts`、
   `node_detail`、`get_worker_output`、`get_worker_trace`、`search_all_worker_traces`、`list_goals`、
   `list_assets`、`get_asset_context`、`knowledge_lookup`、`lease_status`）加 FC5，共 17 个。
@@ -451,13 +454,12 @@ Skill/MCP 推荐包；
 | 修改 finding name / vulnclass | 仅人工 PATCH（§6.1） | 无 | 保持人工（避免模型改写原始 finding）；如要开放应独立工具并审计 |
 | 恢复任务 / 恢复规划 | UI `controlTask`（`web/src/lib/api.ts:814`）→ `POST /api/tasks/{id}/control`，支持 `pause/resume/resume_planning`（`server/server.go:1110`、`:2013`–`:2036`） | Auto 只有 `pause_task`，`orchestrationTools()` 无 `resume_task`（`server/orchestration.go:97`–`:114`） | **真缺口**：补 `resume_task`（可含 `resume_planning`），按任务状态校验并审计；与 `pause_task` 成对 |
 | 删除 / 更新任务凭据 | UI `DELETE /api/tasks/{id}/credentials/{cid}`（`web/src/lib/api.ts:779`；路由 `server/server.go:1057`；`db/task_credentials.go:110`–`:112`） | 只有 `save_task_credential`/`list_task_credentials`（§3.3） | **真缺口（低危）**：补 `delete_task_credential`（task-scoped + 审计）；否则 worker/pentest 写错或过期凭据只能人工清理 |
-| Skill/MCP/自定义工具/工具的 Agent 授权绑定 | 管理 API 完整：`GET/PUT /api/agents/{key}/visibility`、工具绑定等（`server/server.go:1547`–`:1565`）；Agent 编辑页已可逐项/批量授权 | Auto 平台工具只有 `create_skill`/`update_skill_file`/`create_custom_tool`/`update_custom_tool`/`create_mcp`/`update_mcp`（`server/platform_tools.go:19`–`:38`），无绑定工具 | **真缺口**：至少补受持久化审批保护的 Skill/MCP visibility 与 tool binding 工具，否则 Auto 无法完成“创建即可用”（§5.18）；默认仍不隐式绑定 |
-| Agent 配置 / prompt / trigger / 启停 | `/api/agents/*` 全套管理 API 在 `SystemAdmin` 权限下（`server/server.go:1547`–`:1565`） | 无 Agent 工具；`enabled` 甚至没有设置入口与运行检查（§5.16） | 默认**保持 operator-only**（提示词/触发器/权限配置是高权限）；先补 `enabled` 的语义与 API，再决定是否开放受限工具 |
+| Skill/MCP/自定义工具/工具的 Agent 授权绑定 | 管理 API 完整；Agent 编辑页可逐项/批量授权 | Auto 仍无绑定工具；`create_skill`/`create_mcp` 回执与 prompt 明确 “created, not assigned” | **采用人工授权边界**（§5.18 已修复）：创建不隐式绑定，operator 到 Agents 编辑页显式授权 |
 | MCP 工具级白名单 | `agent_visibility.mcp_tool_name` 字段存在，但 `AgentVisible` 只按 `resource_id` 查询（§4.3、§5.4） | 无工具/API 可设置单工具白名单；当前整台 server 全量暴露 | **需先补后端语义**：实现按工具名过滤或在 UI/文档明确“全量暴露”；之后再谈暴露该配置的工具 |
 | 普通 chat 的 sandbox 执行上下文 | 只有 task 运行、retester、资产探测、目标指纹有 `SandboxRunInfo` 注入点（§5.9） | 没有 chat 的 sandbox 会话工具/能力 | **核心能力缺口**（非补一个工具能解决）：决定是否为 chat 提供 operator 批准 scope 的 sandbox 会话；否则 chat Agent 不应默认注入 Bash/WebFetch |
-| Skill 附属文件的沙箱可读 | Skill 在面板容器且 `Base directory` 指向面板路径；worker 只挂载任务目录（§5.19） | 无 `skill_file` 读取/挂载机制 | **真缺口**：只读挂载或受约束读取工具 + 把 Base directory 改写为沙箱路径；覆盖 42 个带附件 Skill（含新增 `database-security-review`、`dns-security-review`、`graphql-security-review`、`grpc-security-review`、`message-broker-review`、`browser-extension-review`、`electron-security-review`） |
-| 远程 MCP 的任务 egress 边界 | `mcphttp` 只保护 endpoint，调用不读 `SandboxRunInfo`/`SandboxEgressPolicy`（§4.3、§5.15） | 无执行面分类/代理路径 | **需补后端执行面**：区分受信任外部服务与任务执行面，后者必须随 task sandbox/proxy；不能只靠工具层 |
-| Agent `enabled` 停用开关 | 字段有、UI 展示有，但无 setter API；仅 retester 入口检查 | 无 | **先补管理语义**：要么统一检查（会话/trigger/task role）并加 API，要么移除/标明当前仅 retester 检查（§5.16） |
+| Skill 附属文件的沙箱可读 | 每轮运行把选中 Skill 的 `SKILL.md`/`scripts`/`references`/`wordlists` 快照到运行目录 `.skills/<name>/`，支持本地与远端 TaskFS（§5.19 已修复） | 通过 Skill meta-tool + 相对 `Base directory` 使用 | 文件只读、拒绝符号链接/超限附件；`Base directory` 对 Bash 与文件工具统一 |
+| 远程 MCP 的任务 egress 边界 | 已新增 `trusted_external` 显式分类并接入 Agent 装配；required 下未标记的远程 HTTP/SSE server fail-closed 不连接（§5.15 已修复） | `mcp_status`/UI 均展示信任级别 | 受信任外部服务仍不受 task egress 管控，这是 operator 显式接受的边界；不声称远程 server 由 task proxy 约束 |
+| Agent 配置 / prompt / trigger / 启停 | `/api/agents/*` 全套管理 API 在 `SystemAdmin` 权限下；`PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页可即时切换（§5.16 已修复） | 无 Agent 工具 | 默认**保持 operator-only**；会话、trigger、task role、goals、retester 均执行统一停用语义 |
 | 一次性扫描 vs 定时调度 | UI/API 有 scan schedule 的创建/暂停/恢复（`web/src/lib/api.ts:3840`–`:3846` 等） | 只有一次性 `create_scan_job`/`get_scan_status`/`list_scan_results`；描述明确“不能创建或修改 recurring schedule” | **刻意不开放**：定时调度由 operator 持有（`agent/scan_tools.go:135` 描述），不建议补 Agent 工具 |
 | 任务归档/批量归档/恢复 | UI/API `POST /api/tasks/{id}/archive`、`/tasks/archive/batch`（`server/server.go:1058`–`:1059`；`web/src/lib/api.ts:844`–`:846`） | 无 | **刻意不开放**：破坏性、长耗时资源操作，保持 operator-only |
 | 拦截规则 / target pins / 审批 | `/api/tasks/{id}/intercept-rules`、target-pins/revoke 在 `ApproveTask` 权限下（`server/server.go:1044`–`:1050`） | 无（guardrail 规则明确不由 Agent 编辑，`intercept/persistence.go` 注释） | **刻意不开放**：审批与护栏边界，补工具会破坏护栏（见 `docs/ai-guardrails.zh-CN.md`） |
@@ -468,9 +470,9 @@ Skill/MCP 推荐包；
 | 单资产更新/删除 | 资产页/DB 有管理能力 | `delete_assets_by_host` 已移出 Auto 默认绑定，管理员显式绑定后也只能走 dry-run + 一次性 token + 强制 operator 审批 + 审计（§5.17 已修复）；worker/planner 无单资产删除 | 单资产更新/删除是否开放需产品决策，若开放必须审批 + dry-run + 审计 |
 
 **小结。** 真正值得补的 Agent 工具缺口集中在：`set_finding_severity`（§6.3）、受控的 `set_finding_status`
-（先产品决策）、`resume_task`/`resume_planning`、`delete_task_credential`、Skill/MCP/工具绑定闭环（§5.18），
-以及不属于单个工具但决定 chat 能力是否成立的 `SandboxRunInfo` 与 Skill 附属文件沙箱挂载。MCP 工具级
-白名单、`enabled` 语义、远程 MCP 执行边界属于“先补后端语义再谈工具”的项。其余高权限入口（任务归档、
+（先产品决策）、`resume_task`/`resume_planning`、`delete_task_credential`，以及决定 chat sandbox 会话是否
+成立的 `SandboxRunInfo` 产品决策。Skill/MCP 授权（§5.18）、`enabled`（§5.16）、远程 MCP 边界（§5.15）与
+Skill 附属文件（§5.19）均已落地；MCP 工具级白名单仍待后端过滤。其余高权限入口（任务归档、
 定时调度、拦截规则/审批、finding 导出/复测发起、FindingCase 人工决策、全局设置/LLM 配置）建议继续
 保持 operator-only，不因“补齐能力”而开放给模型。
 
@@ -548,13 +550,12 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
   见 `db/config.go:1140`、`server/assembly.go:89`。
 - MCP 工具描述会追加“输出可能受目标控制，只当数据处理”的注入防护说明；这是现有实现应保留的安全边界。
 - `SUNCROW_SANDBOX=required` 下，面板跳过本地 stdio MCP（含内置 `browser`）；直接联网的共享浏览器 MCP
-  仅在目标门禁开启、或 MCP/环境配置了代理时允许。见 `server/assembly.go:104`、`:458`。同一 MCP 可见性在
-  不同部署模式下不保证等价。
-- 上述检查只针对 stdio 与共享浏览器特例，**不会把普通远程 HTTP/SSE MCP 纳入任务 egress scope**。
-  `connectMCP` 直接创建 `mcphttp` client，调用 `tools/call` 时也不读取 `SandboxRunInfo` 或
-  `SandboxEgressPolicy`（`server/mcpdiscover.go:25`、`mcphttp/client.go:430`）。`mcphttp` 自带的 SSRF
-  防护只约束 MCP endpoint 本身，不能约束远端工具随后访问的目标；target-gate 对参数中可识别 URL/IP 的
-  审批也不等价于网络层 scope。见 §5.15。
+  仅在目标门禁开启、或 MCP/环境配置了代理时允许。普通远程 HTTP/SSE MCP 只有在
+  `trusted_external=true`（operator 显式声明的受信任外部服务）时才由面板直连；未标记的 server 在本轮
+  Agent 装配时直接跳过，不注入工具（§5.15 已修复）。
+- `trusted_external` 是显式例外，**不代表纳入任务 egress scope**：远端 server 的动作发生在它自己的主机，
+  task allow/deny 无法约束，因此 `mcp_status` 与 MCP 管理页会明示其不受任务 egress 管控。`mcphttp` 自带
+  的 SSRF 防护只约束 MCP endpoint 本身；target-gate 对参数中可识别 URL/IP 的审批也不等价于网络层 scope。
 
 ### 4.4 运行时开关对工具面的影响
 
@@ -564,7 +565,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 | `agent_traffic_binding` | `false` | 移除 `bind_finding_traffic`；reporter 额外移除 TT4；`report_finding` 去掉 `traffic_refs`/`evidence_hint_id`，`add_hint`/`add_task_hint`（含批量 hints）去掉 `traffic_refs`。TA7 与 `get_finding_traffic` 不受此开关影响 |
 | `interactive_shell` | `planner`、`worker`、`pentest` 默认开启 | 仅当不是 `auto`/`mainagent`、全局未禁用且 sandbox 非 required 时追加 5 个 `shell_*` 工具 |
 | `SUNCROW_SANDBOX` | 未设置时默认 `required` | interactive shell 不注入。required 下 `Bash`/`WebFetch` 与自定义 `command`/`script`/`http` 都依赖 `SandboxRunInfo`：task 运行与 `retester` 可在 scope 内执行；`pentest`/`reporter`/自建 chat 仍会看到这些已绑定/基础工具但调用必失败（§5.9）。仅 `off` 时回退本地 Bash/直连 WebFetch/自定义工具本地执行 |
-| 远程 MCP（HTTP/SSE） | server 默认关闭，须启用并授权给 Agent | 不受 `SUNCROW_SANDBOX=required` 的任务 egress allow/deny 约束；chat 与 task 均可能调用。仅本地 stdio MCP 在 required 下被面板禁用，共享浏览器另有目标门禁/代理检查（§4.3、§5.15） |
+| 远程 MCP（HTTP/SSE） | server 默认关闭，须启用并授权给 Agent；`trusted_external=false` | `required` 下未标记为受信任外部服务的远程 MCP 不注入 Agent（fail-closed）；只有 operator 显式标记的 `trusted_external` 才由面板直连，且在 UI/`mcp_status` 明示不受 task egress 管控。共享浏览器另有目标门禁/代理检查（§4.3、§5.15） |
 | `web_search` | 全局关闭，各 Agent 默认关闭 | harness 级工具，不读 tools 绑定，也不受 `SUNCROW_SANDBOX`/egress policy 管控；全局启用且该 Agent `web_search=true` 时注入（§4.1） |
 | `SUNCROW_TOOL_RAG` | 关闭 | 开启后可投影掉部分已绑定非核心工具；triage 不走 Tool RAG |
 | 资产覆盖 | 按任务配置 | 设计上关闭时移除 `list_untested_assets` 和 worker 的 `record_coverage`；但实际会被 `ToolResolve` 补注入回来成为不可用 stub，且 prompt 仍要求调用（§5.22）；`add_task_scope` 保留 |
@@ -699,7 +700,8 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
    结果：在 MCP 默认均禁用的默认部署下，`pentest` 这个“单 Agent 渗透对话”实际只能使用文件工具与平台资产
    DB 工具，**不能通过 Bash/WebFetch 执行命令或发 HTTP**（`api-recon` Skill 也能加载，但步骤依赖
    Bash/python3/curl，`skills/api-recon/SKILL.md:95`、`:151`，同样跑不了）。例外是 harness 级
-   `web_search`（§4.1）以及运维显式启用并授权的远程 HTTP/SSE MCP（§5.15），二者都不受这里讨论的
+   `web_search`（§4.1）以及运维显式标记为 `trusted_external`、启用并授权的远程 HTTP/SSE MCP（§5.15），
+   二者都不受这里讨论的
    task egress 约束；`reporter` 和自建 chat 同样如此，模型还会按工具
    描述尝试 Bash/WebFetch 并在拒绝上浪费轮次。建议按投入从小到大处理：
    1. required 且无沙箱上下文的 chat 不再注入 `Bash`/`WebFetch`，至少在工具页与工具描述中标注“需任务
@@ -870,7 +872,7 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     - 测试：`server/platform_partial_update_test.go`（`TestUpdateCustomToolKeepsOmittedFields`、
       `TestUpdateMCPKeepsOmittedFields`）覆盖局部更新保留字段、显式 `agents:[]` 解绑、改 kind 缺 exec 拒绝、
       MCP 省略字段/timeout 保留、masked env 保留凭据、未知 id 报错、create 仍要求 name/transport。
-15. **远程 HTTP/SSE MCP 的任务执行不受 `SUNCROW_SANDBOX=required` 的 egress policy 约束。**
+15. **【已修复】远程 HTTP/SSE MCP 的任务执行不受 `SUNCROW_SANDBOX=required` 的 egress policy 约束。**
     `required` 只跳过面板本地 stdio MCP；普通 HTTP/SSE server 由 `connectMCP` 在面板进程直接连接
     （`server/mcpdiscover.go:39`、`server/assembly.go:104`），工具调用把参数原样发给远端并执行
     （`mcphttp/client.go:430`）。`sharedBrowserAllowedInSandbox` 的 target-gate/代理条件只覆盖被识别的
@@ -885,6 +887,14 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
     `SandboxRunInfo` 时拒绝）”。至少先在 UI/文档标注远程 MCP 不受 `required` 约束，并允许运维显式确认
     这一信任级别；不能把“MCP server 已启用”误当成“已在任务范围内”。验收需分别覆盖 task/chat、
     stdio/HTTP/SSE、共享 browser/普通远程 MCP，以及 ScopeSentry 一类受信任外部服务不被一刀切误封。
+    已落地：`mcp_servers.trusted_external` 作为 operator 显式声明；`required` 下未标记的 HTTP/SSE MCP 在
+    `wireAgentAugment` 中跳过并记录日志，不会被注入任何 Agent（远程 server 的动作发生在自身主机，面板无法用
+    task proxy 约束它，因此选择 fail-closed，而不是假装 task-bound）。只有 `trusted_external=true` 的远程
+    server 才允许面板直连，并在 `mcp_status`、MCP 卡片与编辑页明确标注“不受 task egress 管控”；Auto 的
+    `create_mcp`/`update_mcp` 也可设置该字段，但仍受持久化 operator 审批。共享 browser 继续走原有
+    target-gate/代理检查。ScopeSentry 在新库与旧库一次性迁移中标为受信任外部服务。
+    测试：`server/mcpdiscover_sandbox_test.go` 覆盖 HTTP/SSE、trusted/untrusted 与 sandbox=off；
+    `server/platform_partial_update_test.go` 覆盖局部更新不丢失/可显式修改 `trusted_external`。
 16. **【已修复】Agent 的 `enabled` 字段没有形成统一启停语义。**
     `agents.enabled` 会被读出并在管理页展示，但手工创建会话只检查 Agent 是否存在
     （`server/conversations.go:100`），真正运行 turn 时也只按 key 读取配置，不检查 `Enabled`
@@ -1480,9 +1490,10 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
     （`seedDestructorToolUnbind` 兼容旧库）；每次执行都必须经代码内置 destructor 闸门的 operator 审批，
     allow 规则/绑定/target-only guard 均不能跳过；提交前必须先用只读 dry-run 取得一次性 `confirm_token`
     并展示匹配范围，删除与 `asset.delete_by_host` 审计同事务提交（§5.17 已修复）。
-11. **P1：给远程 MCP 增加任务执行边界。** `required` 下普通 HTTP/SSE MCP 仍由面板直接执行且不受任务
-    egress 约束；区分受信任外部服务与任务执行面，后者必须绑定 task sandbox/proxy，无 `SandboxRunInfo`
-    时拒绝，并保留 ScopeSentry 一类受信任外部服务的正常使用（§5.15）。
+11. **【已落地】P1：给远程 MCP 增加任务执行边界。** 新增显式 `trusted_external` 分类：`required` 下未标
+    记的 HTTP/SSE MCP 一律不注入 Agent（fail-closed），只有 operator 声明的受信任外部服务才允许面板直连，
+    并在 UI/`mcp_status` 明示不受 task egress 管控；ScopeSentry 自动归入受信任外部服务，共享 browser 既有
+    检查保留（§5.15）。
 12. **【已落地】P1：修正配置工具的局部更新语义。** `update_custom_tool` 与 `update_mcp` 现在只改调用方
     实际传入的字段，未提供字段保留旧值（MCP 的 command/args/env/url、凭据、timeout 不再被重置），
     未知 MCP id 报错；`server/platform_partial_update_test.go` 覆盖（§5.14）。
@@ -1662,6 +1673,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   运行，并经任务 scope 的 runner/egress proxy，普通 chat 或越界目标必须拒绝。共享 browser 与 stdio 的
   既有行为不回归，ScopeSentry 一类受信任外部服务不被一刀切误封；若暂不做分类，UI 与文档必须明确它不受
   `required` 任务 egress 管控，不能把“server 已启用”展示成“已限制在任务范围”。
+  （§5.15 已落地：采用显式 `trusted_external`；未标记的远程 MCP 在 `required` 下不连接，受信任外部服务
+  正常使用并明确标注不受 task egress 管控。）
 - **工作流 Agent 入口：** `reporter`、`retester` 不出现在新建对话的 Agent 选择器里（或选择后被明确引导
   到对应工作流）；`POST /api/conversations` 拒绝为二者创建普通会话时返回可读原因；`reporter` 的
   `report_finding` 触发器与 `retester` 的 finding 复测入口仍能正常创建并运行会话；Agents 管理页仍可

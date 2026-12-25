@@ -56,6 +56,31 @@ func TestSandboxMCPToolGuardsStdioOnly(t *testing.T) {
 	}
 }
 
+func TestSandboxRemoteMCPRequiresExplicitTrust(t *testing.T) {
+	withSandboxRequired(t)
+	for _, tc := range []struct {
+		name    string
+		server  db.MCPServer
+		blocked bool
+	}{
+		{"http-untrusted", db.MCPServer{Transport: "http"}, true},
+		{"sse-untrusted", db.MCPServer{Transport: "sse"}, true},
+		{"http-trusted", db.MCPServer{Transport: "http", TrustedExternal: true}, false},
+		{"sse-trusted", db.MCPServer{Transport: "sse", TrustedExternal: true}, false},
+		{"stdio-handled-elsewhere", db.MCPServer{Transport: "stdio"}, false},
+	} {
+		if got := sandboxBlocksRemoteMCP(&tc.server); got != tc.blocked {
+			t.Errorf("%s: blocked=%v, want %v", tc.name, got, tc.blocked)
+		}
+	}
+	prev := agent.CurrentSandboxExecutor()
+	agent.SetSandboxExecutor(&agent.SandboxExecutor{Mode: sandbox.ModeOff})
+	t.Cleanup(func() { agent.SetSandboxExecutor(prev) })
+	if sandboxBlocksRemoteMCP(&db.MCPServer{Transport: "http"}) {
+		t.Error("sandbox=off blocked an untrusted remote MCP")
+	}
+}
+
 func TestSandboxCreateMCPRejectsStdio(t *testing.T) {
 	withSandboxRequired(t)
 	tool := (&Server{}).toolCreateMCP()

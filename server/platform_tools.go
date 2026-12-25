@@ -434,7 +434,11 @@ func (s *Server) toolMCPStatus() actool.CoreTool {
 				case m.LastConnectOK != nil && !*m.LastConnectOK:
 					status = "DOWN (untrusted remote error text): " + sanitizeMCPConnectError(coalesceStr(m.LastConnectErr, "connect failed"))
 				}
-				fmt.Fprintf(&b, "- %s [%s, %s, %d cached tools]: %s", m.Name, m.Transport, enabledWord(m.Enabled), len(m.Tools), status)
+				boundary := "task-bound"
+				if m.TrustedExternal {
+					boundary = "trusted external (outside task egress scope)"
+				}
+				fmt.Fprintf(&b, "- %s [%s, %s, %s, %d cached tools]: %s", m.Name, m.Transport, enabledWord(m.Enabled), boundary, len(m.Tools), status)
 				if m.LastConnectAt != nil {
 					fmt.Fprintf(&b, " (last attempt %s)", m.LastConnectAt.UTC().Format(time.RFC3339))
 				}
@@ -583,6 +587,7 @@ type mcpToolInput struct {
 	URL            *string         `json:"url"`
 	Enabled        *bool           `json:"enabled"`
 	Insecure       *bool           `json:"insecure"`
+	TrustedExternal *bool          `json:"trusted_external"`
 	TimeoutSeconds *int            `json:"timeout_seconds"`
 }
 
@@ -603,6 +608,7 @@ func mcpSchema(withID bool) map[string]any {
 		"url":             strParam("URL for http/sse"),
 		"enabled":         map[string]any{"type": "boolean", "description": "whether enabled (default true)"},
 		"insecure":        map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (set true for self-signed certificates, default false)"},
+		"trusted_external": map[string]any{"type": "boolean", "description": "operator-declared trusted external platform service; panel connects directly and it is allowed under SUNCROW_SANDBOX=required even though it is outside task egress scope (default false)"},
 		"timeout_seconds": map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (default 120)"},
 	}
 	if withID {
@@ -615,6 +621,7 @@ func mcpSchema(withID bool) map[string]any {
 		props["url"] = strParam("URL for http/sse (omit to keep; \"\" clears it)")
 		props["enabled"] = map[string]any{"type": "boolean", "description": "whether enabled (omit to keep)"}
 		props["insecure"] = map[string]any{"type": "boolean", "description": "http: skip TLS certificate verification (omit to keep)"}
+		props["trusted_external"] = map[string]any{"type": "boolean", "description": "trusted external platform service outside task egress scope (omit to keep)"}
 		props["timeout_seconds"] = map[string]any{"type": "integer", "description": "http: per-request timeout in seconds (omit to keep)"}
 		return objSchema(props, "id")
 	}
@@ -634,9 +641,13 @@ func (a mcpToolInput) toDB() *db.MCPServer {
 	if a.TimeoutSeconds != nil {
 		timeout = *a.TimeoutSeconds
 	}
+	trustedExternal := false
+	if a.TrustedExternal != nil {
+		trustedExternal = *a.TrustedExternal
+	}
 	return &db.MCPServer{
 		ID: a.ID, Name: derefStr(a.Name), Transport: derefStr(a.Transport), Command: derefStr(a.Command),
-		Args: a.Args, Env: a.Env, URL: derefStr(a.URL), Enabled: enabled, Insecure: insecure, TimeoutSeconds: timeout,
+		Args: a.Args, Env: a.Env, URL: derefStr(a.URL), Enabled: enabled, Insecure: insecure, TrustedExternal: trustedExternal, TimeoutSeconds: timeout,
 	}
 }
 
@@ -705,6 +716,9 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 			}
 			if a.Insecure != nil {
 				merged.Insecure = *a.Insecure
+			}
+			if a.TrustedExternal != nil {
+				merged.TrustedExternal = *a.TrustedExternal
 			}
 			if a.TimeoutSeconds != nil {
 				merged.TimeoutSeconds = *a.TimeoutSeconds

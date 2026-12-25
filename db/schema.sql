@@ -947,6 +947,7 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     url         TEXT,
     enabled     BOOLEAN NOT NULL DEFAULT true,
     insecure    BOOLEAN NOT NULL DEFAULT false,  -- http: skip TLS certificate verification (self-signed cert scenario, issue #108)
+    trusted_external BOOLEAN NOT NULL DEFAULT false, -- operator-declared trusted platform service; exempt from task egress boundary
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -957,6 +958,7 @@ ALTER TABLE mcp_servers ADD CONSTRAINT mcp_servers_transport_check
     CHECK (transport IN ('stdio','http','sse'));
 -- Backfill column for old databases (schema.sql runs Exec at every startup).
 ALTER TABLE mcp_servers ADD COLUMN IF NOT EXISTS insecure BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE mcp_servers ADD COLUMN IF NOT EXISTS trusted_external BOOLEAN NOT NULL DEFAULT false;
 -- Per-server request timeout for remote MCP transports, in seconds (default 120). Analysis
 -- servers whose tools legitimately run minutes (e.g. binary reverse engineering) need room
 -- beyond the default without forcing every other server to wait as long.
@@ -973,8 +975,8 @@ CREATE TRIGGER trg_mcp_upd BEFORE UPDATE ON mcp_servers
 -- Default data-source placeholder: the ScopeSentry asset sync MCP (address and auth left empty, disabled).
 -- Lets the "Asset Sync" page detect whether a data source is configured; the user fills in url and X-API-Key on the page before enabling it.
 -- Inserted only when missing; never overwrites a server the user has configured/enabled (schema.sql runs Exec at every startup).
-INSERT INTO mcp_servers (name, transport, url, env, enabled)
-VALUES ('ScopeSentry', 'http', NULL, '{"X-API-Key":""}', false)
+INSERT INTO mcp_servers (name, transport, url, env, enabled, trusted_external)
+VALUES ('ScopeSentry', 'http', NULL, '{"X-API-Key":""}', false, true)
 ON CONFLICT (name) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS mcp_tools_cache (

@@ -3462,6 +3462,7 @@ export interface MCPServer {
   url?: string;
   enabled: boolean;
   insecure?: boolean; // http: skip TLS cert verification (self-signed servers)
+  trusted_external?: boolean; // operator-declared external platform service outside task egress scope
   timeout_seconds?: number; // http/sse: per-request timeout in seconds (default 120)
   last_connect_at?: string | null; // last connect attempt (ISO time)
   last_connect_ok?: boolean | null; // outcome of the last connect attempt

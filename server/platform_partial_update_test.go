@@ -100,7 +100,7 @@ func TestUpdateMCPKeepsOmittedFields(t *testing.T) {
 	id, err := pg.SaveMCP(&db.MCPServer{
 		Name: name, Transport: "http", URL: "http://127.0.0.1:9/mcp",
 		Args: json.RawMessage(`["-y","x"]`), Env: json.RawMessage(rawEnv),
-		Enabled: true, Insecure: true, TimeoutSeconds: 45,
+		Enabled: true, Insecure: true, TrustedExternal: true, TimeoutSeconds: 45,
 	})
 	if err != nil {
 		t.Fatalf("SaveMCP: %v", err)
@@ -145,6 +145,17 @@ func TestUpdateMCPKeepsOmittedFields(t *testing.T) {
 	if got.TimeoutSeconds != 45 {
 		t.Errorf("timeout was reset to %d, want 45", got.TimeoutSeconds)
 	}
+	if !got.TrustedExternal {
+		t.Error("trusted_external was reset by an unrelated partial update")
+	}
+	res, err = update.Call(context.Background(), json.RawMessage(fmt.Sprintf(`{"id":%d,"trusted_external":false}`, id)), nil)
+	if err != nil || res.IsError {
+		t.Fatalf("update trusted_external: %s %v", res.Flatten(), err)
+	}
+	got = find()
+	if got.TrustedExternal || got.Enabled || !got.Insecure || got.TimeoutSeconds != 45 {
+		t.Errorf("trusted_external partial update changed unrelated fields: %+v", got)
+	}
 
 	// A masked env placeholder sent back unchanged keeps the stored secret.
 	res, err = update.Call(context.Background(), json.RawMessage(fmt.Sprintf(`{"id":%d,"env":{"API_KEY":%q,"EMPTY":""}}`, id, maskedSecret("secret-value"))), nil)
@@ -166,10 +177,20 @@ func TestUpdateMCPKeepsOmittedFields(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("create without transport must fail: %s %v", res.Flatten(), err)
 	}
-	res, err = create.Call(context.Background(), json.RawMessage(`{"name":"unassigned","transport":"http","url":"https://mcp.example.test"}`), nil)
+	unassignedName := fmt.Sprintf("unassigned-%d", time.Now().UnixNano())
+	res, err = create.Call(context.Background(), json.RawMessage(fmt.Sprintf(`{"name":%q,"transport":"http","url":"https://mcp.example.test"}`, unassignedName)), nil)
 	if err != nil || res.IsError {
 		t.Fatalf("create_mcp: %s %v", res.Flatten(), err)
 	}
+	t.Cleanup(func() {
+		if all, listErr := pg.ListMCP(); listErr == nil {
+			for _, m := range all {
+				if m.Name == unassignedName {
+					_ = pg.DeleteMCP(m.ID)
+				}
+			}
+		}
+	})
 	if got := res.Flatten(); !strings.Contains(got, "created, not assigned") {
 		t.Fatalf("create_mcp must disclose that the server is not assigned: %q", got)
 	}

@@ -157,6 +157,10 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(context.Context
 					log.Printf("[sandbox] skipping local stdio MCP %q on panel (SUNCROW_SANDBOX=required: panel never runs local agent subprocesses)", m.Name)
 					continue
 				}
+				if sandboxBlocksRemoteMCP(m) && !(browser != nil && isSharedBrowserMCP(m)) {
+					log.Printf("[sandbox] skipping untrusted remote MCP %q on panel (explicitly mark trusted_external only for an operator-trusted external service)", m.Name)
+					continue
+				}
 				if browser != nil && isSharedBrowserMCP(m) {
 					if agent.SandboxRequired() && !sharedBrowserAllowedInSandbox(ctx, m) {
 						log.Printf("[sandbox] skipping direct-network shared browser MCP %q (SUNCROW_SANDBOX=required requires target_gate=on or explicit browser/egress proxy)", m.Name)

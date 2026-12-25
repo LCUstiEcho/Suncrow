@@ -61,6 +61,17 @@ func sandboxBlocksStdioMCP(m *db.MCPServer) bool {
 	return agent.SandboxRequired() && (m.Transport == "" || m.Transport == "stdio")
 }
 
+// sandboxBlocksRemoteMCP keeps operator-untrusted remote MCP servers out of the
+// event loop in required mode. A remote server executes on its own host and
+// cannot be placed inside a task sandbox, so it is only usable when an operator
+// explicitly classifies it as a trusted external platform service.
+func sandboxBlocksRemoteMCP(m *db.MCPServer) bool {
+	if !agent.SandboxRequired() || m == nil || m.TrustedExternal {
+		return false
+	}
+	return m.Transport == "http" || m.Transport == "sse"
+}
+
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {

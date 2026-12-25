@@ -417,6 +417,12 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.migrateStockBrowserMCP(); err != nil {
 		return fmt.Errorf("migrate browser mcp: %w", err)
 	}
+	if v, _, _ := d.GetSetting("mcp_trusted_external_scope_sentry_v1"); v != "true" {
+		if _, err := d.Exec(`UPDATE mcp_servers SET trusted_external=true WHERE name='ScopeSentry'`); err != nil {
+			return fmt.Errorf("migrate ScopeSentry MCP trust: %w", err)
+		}
+		_ = d.SetSetting("mcp_trusted_external_scope_sentry_v1", "true")
+	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.

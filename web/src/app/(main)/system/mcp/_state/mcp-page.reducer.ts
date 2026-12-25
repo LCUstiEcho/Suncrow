@@ -18,6 +18,7 @@ export type FormState = {
   url: string;
   env: string;
   insecure: boolean;
+  trustedExternal: boolean;
   timeoutSeconds: string;
 };
 export const emptyForm: FormState = {
@@ -28,6 +29,7 @@ export const emptyForm: FormState = {
   url: "",
   env: "",
   insecure: false,
+  trustedExternal: false,
   timeoutSeconds: "",
 };
 
