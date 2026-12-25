@@ -36,7 +36,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useClientPagination } from "@/hooks/use-client-pagination";
-import { intlLocale, locale } from "@/i18n";
+import { intlLocale, locale, t } from "@/i18n";
 import { apiFetch, errorMessage } from "@/lib/api-fetch";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
@@ -382,7 +382,7 @@ export default function AssetIngestHooksPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
-        title={tx("资产钩子", "Asset ingest hooks")}
+        title={t("Collection center")}
         description={tx(
           "新资产入库后，异步推送到被动扫描器或采集服务；支持资产类型/企业过滤、HMAC 签名和失败重试。",
           "Push newly ingested assets to a passive scanner or collector asynchronously, with asset/company filters, HMAC signing and retries.",

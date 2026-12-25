@@ -224,7 +224,7 @@ export default function ScanContentPage() {
     <div className="flex h-full min-h-0 flex-col gap-3 pb-1">
       <PageHeader
         className="shrink-0"
-        title={t("Content library")}
+        title={t("Collection center")}
         description={t(
           "Upload wordlists and single-file nuclei templates once. Scan nodes download them on demand, so no image rebuild or shared volume is needed.",
         )}

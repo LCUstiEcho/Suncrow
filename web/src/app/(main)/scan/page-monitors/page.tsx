@@ -169,7 +169,7 @@ export default function PageMonitorsPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
-        title={t("Page monitors")}
+        title={t("Collection center")}
         description={t(
           "Track visible page text over time. Only URLs inside the company's scope rules are fetched; the latest and previous snapshots are kept for diff review.",
         )}

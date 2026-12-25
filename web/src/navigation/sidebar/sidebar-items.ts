@@ -116,7 +116,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "scan-nodes", title: t("Scan nodes"), url: "/scan/nodes", icon: Server },
       {
         id: "scan-resources",
-        title: t("Config & monitoring"),
+        title: t("Collection center"),
         url: "/scan/content",
         matchUrls: ["/scan/fingerprints", "/scan/page-monitors", "/scan/collectors", "/scan/ingest-hooks"],
         searchItems: [

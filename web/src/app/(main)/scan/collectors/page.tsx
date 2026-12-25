@@ -47,7 +47,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useClientPagination } from "@/hooks/use-client-pagination";
-import { intlLocale, locale } from "@/i18n";
+import { intlLocale, locale, t } from "@/i18n";
 import { apiFetch, errorMessage } from "@/lib/api-fetch";
 
 import { ScanResourcesTabs } from "../_components/scan-resources-tabs";
@@ -959,7 +959,7 @@ export default function CollectionPluginsPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
-        title={tx("采集插件", "Collector plugins")}
+        title={t("Collection center")}
         description={tx(
           "声明式、可签名的 HTTP JSON 采集器。插件只保留出网白名单、限速和字段映射，不执行任意代码。",
           "Declarative, signed HTTP JSON collectors with egress allowlists, rate limits and field mapping. No arbitrary code execution.",
