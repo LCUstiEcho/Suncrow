@@ -3122,6 +3122,8 @@ export const api = {
   getAgentVisibility: (key: string) => get<{ mcp: number[]; skill: string[] }>(`/agents/${key}/visibility`),
   setAgentVisibility: (key: string, mcp: number[], skill: string[]) =>
     put<{ ok: boolean }>(`/agents/${key}/visibility`, { mcp, skill }),
+  setAgentMCPTools: (key: string, id: number, tools: string[]) =>
+    put<{ ok: boolean }>(`/agents/${key}/mcp/${id}/tools`, { tools }),
 
   // ---- tools (built-in tool catalog) ----
   tools: () => get<{ tools: Tool[] }>("/tools").then((r) => arr(r.tools)),

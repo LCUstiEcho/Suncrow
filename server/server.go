@@ -1584,6 +1584,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/agents/{key}/prompt/preview", perm.SystemAdmin, s.pgPreviewPrompt)
 	s.handle(mux, "GET /api/agents/{key}/visibility", perm.SystemAdmin, s.pgGetAgentVisibility)
 	s.handle(mux, "PUT /api/agents/{key}/visibility", perm.SystemAdmin, s.pgSetAgentVisibility)
+	s.handle(mux, "PUT /api/agents/{key}/mcp/{id}/tools", perm.SystemAdmin, s.pgSetAgentMCPTools)
 	// built-in tool catalog (description/param defaults editable, bound per agent; key and handler live in code)
 	s.handle(mux, "GET /api/tools", perm.SystemAdmin, s.pgListTools)
 	// execution substrate: what the panel image ships vs what a task worker can call

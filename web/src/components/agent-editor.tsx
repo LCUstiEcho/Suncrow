@@ -65,6 +65,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
   const [prompt, setPrompt] = React.useState("");
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
+  const [mcpToolWhitelists, setMcpToolWhitelists] = React.useState<Record<number, string[]>>({});
   const [skillVisible, setSkillVisible] = React.useState<string[]>([]);
   const [visSaving, setVisSaving] = React.useState(false);
   const [toolsSaving, setToolsSaving] = React.useState(false);
@@ -121,6 +122,11 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         setVariables(d.variables ?? []);
         setVersions(d.versions ?? []);
         setMcpVisible(d.visibility?.mcp ?? []);
+        const whitelists: Record<number, string[]> = {};
+        for (const [id, names] of Object.entries(d.visibility?.mcp_tool_whitelists ?? {})) {
+          whitelists[Number(id)] = names;
+        }
+        setMcpToolWhitelists(whitelists);
         setSkillVisible(d.visibility?.skill ?? []);
         setEnabled(d.agent?.enabled !== false);
         setMaxTurns(String(d.agent?.max_turns ?? 0));
@@ -291,6 +297,31 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       on ? skillVisible.filter((x) => x !== name) : [...skillVisible, name],
       on ? t('Revoked Skill "{name}" visibility', { name }) : t('Granted Skill "{name}" visibility', { name }),
     );
+  }
+  async function saveMcpTools(id: number, tools: string[]) {
+    try {
+      await api.setAgentMCPTools(agentKey, id, tools);
+      setMcpToolWhitelists((cur) => {
+        const next = { ...cur };
+        if (tools.length === 0) delete next[id];
+        else next[id] = tools;
+        return next;
+      });
+      toast.success(t("Saved"));
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+    }
+  }
+  function toggleMcpTool(server: MCPServer, tool: string) {
+    const all = server.tools ?? [];
+    const current = mcpToolWhitelists[server.id] ?? [];
+    const selected = current.length === 0 ? all : current;
+    const next = selected.includes(tool) ? selected.filter((name) => name !== tool) : [...selected, tool];
+    if (next.length === 0) {
+      toast.warning(t("At least one MCP tool must remain selected; disable the server to revoke all access"));
+      return;
+    }
+    void saveMcpTools(server.id, next.length === all.length ? [] : next);
   }
   const allMcpSelected = mcp.length > 0 && mcp.every((m) => mcpVisible.includes(m.id));
   const allSkillsSelected = skills.length > 0 && skills.every((s) => skillVisible.includes(s.name));
@@ -877,15 +908,64 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         </div>
         <div className="grid gap-2">
           {mcp.map((m) => (
-            <div key={m.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox
-                aria-label={m.name}
-                checked={mcpVisible.includes(m.id)}
-                disabled={visSaving}
-                onCheckedChange={() => toggleMcp(m.id)}
-              />
-              {m.name}
-              <span className="text-muted-foreground ml-auto text-xs">{m.transport}</span>
+            <div key={m.id} className="grid gap-2 rounded-md border p-2 text-sm">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  aria-label={m.name}
+                  checked={mcpVisible.includes(m.id)}
+                  disabled={visSaving}
+                  onCheckedChange={() => toggleMcp(m.id)}
+                />
+                {m.name}
+                <span className="text-muted-foreground ml-auto text-xs">{m.transport}</span>
+              </div>
+              {mcpVisible.includes(m.id) && (
+                <details className="ml-6 text-xs">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    {mcpToolWhitelists[m.id]?.length
+                      ? t("{count} of {total} tools allowed", {
+                          count: mcpToolWhitelists[m.id].length,
+                          total: m.tools?.length ?? 0,
+                        })
+                      : t("All tools allowed")}
+                  </summary>
+                  {(m.tools?.length ?? 0) === 0 ? (
+                    <p className="text-muted-foreground mt-2">
+                      {t("Refresh this MCP server to discover its tools before configuring a whitelist.")}
+                    </p>
+                  ) : (
+                    <div className="mt-2 grid gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">{t("Restrict this MCP server to selected tools")}</span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={!mcpToolWhitelists[m.id]?.length}
+                          onClick={() => void saveMcpTools(m.id, [])}
+                        >
+                          {t("Reset to all tools")}
+                        </Button>
+                      </div>
+                      <div className="grid max-h-48 gap-1 overflow-y-auto rounded border p-2">
+                        {(m.tools ?? []).map((tool) => {
+                          const whitelist = mcpToolWhitelists[m.id];
+                          const checked = !whitelist?.length || whitelist.includes(tool);
+                          return (
+                            <label key={tool} className="flex items-center gap-2 font-mono">
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => toggleMcpTool(m, tool)}
+                                aria-label={tool}
+                              />
+                              {tool}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </details>
+              )}
             </div>
           ))}
           {mcp.length === 0 && <span className="text-muted-foreground text-xs">{t("(no MCP servers)")}</span>}

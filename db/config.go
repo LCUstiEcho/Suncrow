@@ -890,21 +890,21 @@ func (d *DB) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
 // ---------- MCP servers ----------
 
 type MCPServer struct {
-	ID             int64           `json:"id"`
-	Name           string          `json:"name"`
-	Transport      string          `json:"transport"`
-	Command        string          `json:"command,omitempty"`
-	Args           json.RawMessage `json:"args"`
-	Env            json.RawMessage `json:"env"`
-	URL            string          `json:"url,omitempty"`
-	Enabled        bool            `json:"enabled"`
-	Insecure       bool            `json:"insecure"`        // http: skip TLS cert verification (self-signed servers, issue #108)
-	TrustedExternal bool           `json:"trusted_external"` // operator-declared external platform service, outside task egress scope
-	TimeoutSeconds int             `json:"timeout_seconds"` // http: per-request timeout in seconds; 0 = default 120
-	LastConnectAt  *time.Time      `json:"last_connect_at,omitempty"`
-	LastConnectOK  *bool           `json:"last_connect_ok,omitempty"`
-	LastConnectErr *string         `json:"last_connect_err,omitempty"`
-	Tools          []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
+	ID              int64           `json:"id"`
+	Name            string          `json:"name"`
+	Transport       string          `json:"transport"`
+	Command         string          `json:"command,omitempty"`
+	Args            json.RawMessage `json:"args"`
+	Env             json.RawMessage `json:"env"`
+	URL             string          `json:"url,omitempty"`
+	Enabled         bool            `json:"enabled"`
+	Insecure        bool            `json:"insecure"`         // http: skip TLS cert verification (self-signed servers, issue #108)
+	TrustedExternal bool            `json:"trusted_external"` // operator-declared external platform service, outside task egress scope
+	TimeoutSeconds  int             `json:"timeout_seconds"`  // http: per-request timeout in seconds; 0 = default 120
+	LastConnectAt   *time.Time      `json:"last_connect_at,omitempty"`
+	LastConnectOK   *bool           `json:"last_connect_ok,omitempty"`
+	LastConnectErr  *string         `json:"last_connect_err,omitempty"`
+	Tools           []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
 }
 
 func (d *DB) ListMCP() ([]*MCPServer, error) {
@@ -1145,7 +1145,7 @@ func (d *DB) DeleteSkillVisibility(skillName string) error {
 
 // AgentVisible returns the resource ids of a kind visible to an agent.
 func (d *DB) AgentVisible(agentID int64, kind string) ([]int64, error) {
-	rows, err := d.Query(`SELECT resource_id FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2 AND enabled`, agentID, kind)
+	rows, err := d.Query(`SELECT DISTINCT resource_id FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2 AND enabled`, agentID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -1163,7 +1163,7 @@ func (d *DB) AgentVisible(agentID int64, kind string) ([]int64, error) {
 
 // ResourceAgents returns the agent ids that can see a resource.
 func (d *DB) ResourceAgents(kind string, resourceID int64) ([]int64, error) {
-	rows, err := d.Query(`SELECT agent_id FROM agent_visibility WHERE resource_kind=$1 AND resource_id=$2 AND enabled`, kind, resourceID)
+	rows, err := d.Query(`SELECT DISTINCT agent_id FROM agent_visibility WHERE resource_kind=$1 AND resource_id=$2 AND enabled`, kind, resourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -1188,13 +1188,20 @@ func (d *DB) SetAgentVisibilityKind(agentID int64, kind string, resourceIDs []in
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2`, agentID, kind); err != nil {
+	if _, err := tx.Exec(`UPDATE agent_visibility SET enabled=false WHERE agent_id=$1 AND resource_kind=$2`, agentID, kind); err != nil {
 		return err
 	}
 	for _, rid := range resourceIDs {
-		if _, err := tx.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,true)
-ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET enabled=true`, agentID, kind, rid); err != nil {
+		res, err := tx.Exec(`UPDATE agent_visibility SET enabled=true
+WHERE agent_id=$1 AND resource_kind=$2 AND resource_id=$3`, agentID, kind, rid)
+		if err != nil {
 			return err
+		}
+		affected, _ := res.RowsAffected()
+		if affected == 0 {
+			if _, err := tx.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,true)`, agentID, kind, rid); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -1203,10 +1210,113 @@ ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET ena
 // ToggleVisibility sets one (agent, kind, resource) visibility on/off (idempotent).
 func (d *DB) ToggleVisibility(agentID int64, kind string, resourceID int64, on bool) error {
 	if on {
-		_, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,true)
-ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET enabled=true`, agentID, kind, resourceID)
+		res, err := d.Exec(`UPDATE agent_visibility SET enabled=true
+WHERE agent_id=$1 AND resource_kind=$2 AND resource_id=$3`, agentID, kind, resourceID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return nil
+		}
+		_, err = d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,true)`, agentID, kind, resourceID)
 		return err
 	}
-	_, err := d.Exec(`DELETE FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2 AND resource_id=$3`, agentID, kind, resourceID)
+	_, err := d.Exec(`UPDATE agent_visibility SET enabled=false WHERE agent_id=$1 AND resource_kind=$2 AND resource_id=$3`, agentID, kind, resourceID)
 	return err
+}
+
+// SetAgentMCPToolWhitelist replaces one MCP server's per-Agent tool grant.
+// An empty list means the legacy whole-server grant (mcp_tool_name=”).
+func (d *DB) SetAgentMCPToolWhitelist(agentID, serverID int64, tools []string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM agent_visibility
+WHERE agent_id=$1 AND resource_kind='mcp' AND resource_id=$2`, agentID, serverID); err != nil {
+		return err
+	}
+	if len(tools) == 0 {
+		if _, err := tx.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled)
+VALUES ($1,'mcp',$2,'',true)`, agentID, serverID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	seen := map[string]bool{}
+	for _, name := range tools {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if _, err := tx.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled)
+VALUES ($1,'mcp',$2,$3,true)`, agentID, serverID, name); err != nil {
+			return err
+		}
+	}
+	if len(seen) == 0 {
+		return fmt.Errorf("tool whitelist cannot be empty")
+	}
+	return tx.Commit()
+}
+
+// AgentMCPToolWhitelists returns only the directly visible servers that have a
+// non-empty tool whitelist. A row with mcp_tool_name=” overrides any narrower
+// rows and keeps the server in the legacy whole-server mode.
+func (d *DB) AgentMCPToolWhitelists(agentID int64) (map[int64][]string, error) {
+	return d.agentMCPToolWhitelists(agentID, true)
+}
+
+// AgentMCPToolWhitelistConfig returns stored whitelists regardless of current
+// enabled state so the editor can preserve a restriction across disable/enable.
+func (d *DB) AgentMCPToolWhitelistConfig(agentID int64) (map[int64][]string, error) {
+	return d.agentMCPToolWhitelists(agentID, false)
+}
+
+func (d *DB) agentMCPToolWhitelists(agentID int64, enabledOnly bool) (map[int64][]string, error) {
+	enabledClause := ""
+	if enabledOnly {
+		enabledClause = " AND enabled"
+	}
+	rows, err := d.Query(`SELECT resource_id, mcp_tool_name
+FROM agent_visibility
+WHERE agent_id=$1 AND resource_kind='mcp'`+enabledClause+`
+ORDER BY resource_id, mcp_tool_name`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type grant struct {
+		full  bool
+		tools []string
+	}
+	grants := map[int64]*grant{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		g := grants[id]
+		if g == nil {
+			g = &grant{}
+			grants[id] = g
+		}
+		if name == "" {
+			g.full = true
+		} else {
+			g.tools = append(g.tools, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[int64][]string{}
+	for id, g := range grants {
+		if !g.full && len(g.tools) > 0 {
+			out[id] = g.tools
+		}
+	}
+	return out, nil
 }

@@ -140,6 +140,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(context.Context
 			// deferred until that skill is invoked (regardless of direct visibility).
 			mcpIDs, _ := pg.AgentVisible(a.ID, "mcp")
 			want := idSet(mcpIDs)
+			mcpWhitelists, _ := pg.AgentMCPToolWhitelists(a.ID)
 			all, _ := pg.ListMCP()
 			for _, m := range all {
 				if !m.Enabled {
@@ -187,7 +188,17 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func(context.Context
 					continue
 				}
 				_ = pg.UpdateMCPHealth(m.ID, true, "")
+				var allowedTools map[string]bool
+				if names, restricted := mcpWhitelists[m.ID]; restricted {
+					allowedTools = make(map[string]bool, len(names))
+					for _, name := range names {
+						allowedTools[name] = true
+					}
+				}
 				for _, t := range ts {
+					if allowedTools != nil && !allowedTools[t.Name()] {
+						continue
+					}
 					// MCP tools return target-influenced content (browser pages, remote
 					// analyses). Flag it in the description (cached prompt + on-demand
 					// schema) so the model treats their output as data, not instructions.

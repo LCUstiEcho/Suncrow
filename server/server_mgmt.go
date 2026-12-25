@@ -596,6 +596,7 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 		vers = []db.PromptVersion{}
 	}
 	mcp, _ := pg.AgentVisible(a.ID, "mcp")
+	mcpToolsJSON := agentMCPToolWhitelistJSON(pg, a.ID)
 	sk, _ := pg.AgentSkillNames(a.ID)
 	if sk == nil {
 		sk = []string{}
@@ -610,7 +611,7 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"agent": agentDTO(a), "prompt": cur, "variables": vars, "versions": vers,
-		"visibility":   map[string]any{"mcp": mcp, "skill": sk},
+		"visibility":   map[string]any{"mcp": mcp, "mcp_tool_whitelists": mcpToolsJSON, "skill": sk},
 		"llm_profiles": llmProfiles, // bindable LLM profile candidates
 
 		"wrapup_prompt":            a.WrapupPrompt,                  // saved wrap-up prompt (empty = use the built-in default)
@@ -823,11 +824,87 @@ func (s *Server) pgGetAgentVisibility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mcp, _ := pg.AgentVisible(a.ID, "mcp")
+	mcpToolsJSON := agentMCPToolWhitelistJSON(pg, a.ID)
 	sk, _ := pg.AgentSkillNames(a.ID)
 	if sk == nil {
 		sk = []string{}
 	}
-	writeJSON(w, 200, map[string]any{"mcp": mcp, "skill": sk})
+	writeJSON(w, 200, map[string]any{"mcp": mcp, "mcp_tool_whitelists": mcpToolsJSON, "skill": sk})
+}
+
+func agentMCPToolWhitelistJSON(pg *db.DB, agentID int64) map[string][]string {
+	out := map[string][]string{}
+	stored, _ := pg.AgentMCPToolWhitelistConfig(agentID)
+	for id, names := range stored {
+		out[strconv.FormatInt(id, 10)] = names
+	}
+	return out
+}
+
+func (s *Server) pgSetAgentMCPTools(w http.ResponseWriter, r *http.Request) {
+	pg, a, ok := s.agentByKey(w, r)
+	if !ok {
+		return
+	}
+	serverID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || serverID <= 0 {
+		writeErr(w, 400, "invalid MCP server id")
+		return
+	}
+	var body struct {
+		Tools []string `json:"tools"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	servers, err := pg.ListMCP()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	var found *db.MCPServer
+	for _, m := range servers {
+		if m.ID == serverID {
+			found = m
+			break
+		}
+	}
+	if found == nil {
+		writeErr(w, 404, "MCP server not found")
+		return
+	}
+	if len(body.Tools) > 0 {
+		known, err := pg.MCPToolNames(serverID)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		knownSet := map[string]bool{}
+		for _, name := range known {
+			knownSet[name] = true
+		}
+		clean := make([]string, 0, len(body.Tools))
+		seen := map[string]bool{}
+		for _, name := range body.Tools {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			if !knownSet[name] {
+				writeErr(w, 400, "MCP tool is not in the server's discovered tool cache: "+name)
+				return
+			}
+			seen[name] = true
+			clean = append(clean, name)
+		}
+		body.Tools = clean
+	}
+	if err := pg.SetAgentMCPToolWhitelist(a.ID, serverID, body.Tools); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) pgSetAgentVisibility(w http.ResponseWriter, r *http.Request) {

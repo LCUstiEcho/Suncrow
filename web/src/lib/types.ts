@@ -3431,7 +3431,7 @@ export interface AgentDetail {
   prompt: string;
   variables: PromptVar[];
   versions: PromptVersion[];
-  visibility: { mcp: number[]; skill: string[] };
+  visibility: { mcp: number[]; mcp_tool_whitelists?: Record<string, string[]>; skill: string[] };
   // Bindable LLM profile candidates (for the "default model" dropdown); the current binding is agent.llm_profile_id
   llm_profiles?: { id: number; name: string; model: string; is_default: boolean }[];
   wrapup_prompt?: string; // saved wrap-up prompt (empty = built-in default)

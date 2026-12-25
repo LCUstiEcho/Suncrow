@@ -57,6 +57,9 @@
 > HTTP/SSE MCP 在 Agent 装配阶段 fail-closed 不连接；只有 operator 显式标记为受信任外部服务才由面板直连
 > （仍不受 task egress scope 管控，并在 UI/状态中明确展示）。ScopeSentry 一次性迁移为受信任外部服务，
 > 共享 browser 的既有 target-gate/代理检查保留。
+> 同轮继续落地 §5.4 / §7-17：`agent_visibility.mcp_tool_name` 已进入运行时过滤。非空行只注入该 Agent 被选
+> 中的工具，`mcp_tool_name=''` 保持整台 server 授权；新增工具级白名单管理 API 与 Agent 编辑页复选区，
+> 并在批量可见性切换/停用再启用时保留限制，避免静默扩权。`scopesentry` Skill 补齐 `mcps: ScopeSentry`。
 > 未标注“已修复/已落地”的条目仍是待办。
 > 行号以首轮核对基线为准，后续提交会使行号整体偏移，以符号名（函数/文件名）为准。
 >
@@ -426,13 +429,14 @@ Agent，用户可编辑或删除，见 `server/orchestration.go:1063`、`server/
   `grpc-security-review` / `message-broker-review` / `browser-extension-review` /
   `electron-security-review` 都是纯本地只读离线评审（各带检查脚本与两份 references），适合作为
   “推荐不默认”的典型：它们不需要 MCP，也不会触发主动访问。
-- **注意 Skill 的 `mcps:` 联动**：可见 Skill 声明的 MCP 会被解锁（当前仅 `rea` 声明 `mcps: rea`）。
+- **注意 Skill 的 `mcps:` 联动**：可见 Skill 声明的 MCP 会被解锁（当前 `rea` 与 `scopesentry` 分别声明
+  `mcps: rea` / `mcps: ScopeSentry`）。
   因此“一键全选 Skill”（§4.4）在启用 `rea` 且对应 MCP server 已启用时会间接把 MCP 工具带入该 Agent；
   批量授权 UI 应提示这一点，新增带 `mcps:` 的 Skill 时不要把全选当作“只读能力”。
 - **MCP 默认全关是正确基线。** MCP 是外部进程/远端服务，能力与副作用都不透明；建议默认不授予任何
   Agent，需要时按“平台受信任服务（如 ScopeSentry）/ 任务执行面”显式分类授权（§5.15），并展示会暴露的
   tool 列表、信任级别与是否受 task egress 约束；`stdio` 在 `required` 下继续由面板禁用，共享 browser
-  继续走目标门禁/代理；工具级白名单（`mcp_tool_name`）落地前，UI 必须写明“一台 server 全量暴露”。
+  继续走目标门禁/代理；工具级白名单已落地（§5.4 已修复），管理页可查看并限制实际暴露的工具。
 
 **迁移顺序。** 先修运行上下文和失败面（§5.9、§5.11、§5.19、§5.25、§5.13、§5.8），再移除默认集中的
 死绑定与越界写入（§5.2 已落地；§5.24、§5.27、§5.17 待办），最后补工具缺口（§3.5）和按角色的
@@ -455,7 +459,7 @@ Skill/MCP 推荐包；
 | 恢复任务 / 恢复规划 | UI `controlTask`（`web/src/lib/api.ts:814`）→ `POST /api/tasks/{id}/control`，支持 `pause/resume/resume_planning`（`server/server.go:1110`、`:2013`–`:2036`） | Auto 只有 `pause_task`，`orchestrationTools()` 无 `resume_task`（`server/orchestration.go:97`–`:114`） | **真缺口**：补 `resume_task`（可含 `resume_planning`），按任务状态校验并审计；与 `pause_task` 成对 |
 | 删除 / 更新任务凭据 | UI `DELETE /api/tasks/{id}/credentials/{cid}`（`web/src/lib/api.ts:779`；路由 `server/server.go:1057`；`db/task_credentials.go:110`–`:112`） | 只有 `save_task_credential`/`list_task_credentials`（§3.3） | **真缺口（低危）**：补 `delete_task_credential`（task-scoped + 审计）；否则 worker/pentest 写错或过期凭据只能人工清理 |
 | Skill/MCP/自定义工具/工具的 Agent 授权绑定 | 管理 API 完整；Agent 编辑页可逐项/批量授权 | Auto 仍无绑定工具；`create_skill`/`create_mcp` 回执与 prompt 明确 “created, not assigned” | **采用人工授权边界**（§5.18 已修复）：创建不隐式绑定，operator 到 Agents 编辑页显式授权 |
-| MCP 工具级白名单 | `agent_visibility.mcp_tool_name` 字段存在，但 `AgentVisible` 只按 `resource_id` 查询（§4.3、§5.4） | 无工具/API 可设置单工具白名单；当前整台 server 全量暴露 | **需先补后端语义**：实现按工具名过滤或在 UI/文档明确“全量暴露”；之后再谈暴露该配置的工具 |
+| MCP 工具级白名单 | `agent_visibility.mcp_tool_name` 已接入运行时过滤；管理 API 与 Agent 编辑页可配置（§4.3、§5.4 已修复） | 非空名单只注入所选工具，空值保持整台 server 授权 | 已落地；Auto 的 `update_mcp` 只能改 server 配置，不能代替 operator 给 Agent 绑定工具白名单 |
 | 普通 chat 的 sandbox 执行上下文 | 只有 task 运行、retester、资产探测、目标指纹有 `SandboxRunInfo` 注入点（§5.9） | 没有 chat 的 sandbox 会话工具/能力 | **核心能力缺口**（非补一个工具能解决）：决定是否为 chat 提供 operator 批准 scope 的 sandbox 会话；否则 chat Agent 不应默认注入 Bash/WebFetch |
 | Skill 附属文件的沙箱可读 | 每轮运行把选中 Skill 的 `SKILL.md`/`scripts`/`references`/`wordlists` 快照到运行目录 `.skills/<name>/`，支持本地与远端 TaskFS（§5.19 已修复） | 通过 Skill meta-tool + 相对 `Base directory` 使用 | 文件只读、拒绝符号链接/超限附件；`Base directory` 对 Bash 与文件工具统一 |
 | 远程 MCP 的任务 egress 边界 | 已新增 `trusted_external` 显式分类并接入 Agent 装配；required 下未标记的远程 HTTP/SSE server fail-closed 不连接（§5.15 已修复） | `mcp_status`/UI 均展示信任级别 | 受信任外部服务仍不受 task egress 管控，这是 operator 显式接受的边界；不声称远程 server 由 task proxy 约束 |
@@ -472,7 +476,7 @@ Skill/MCP 推荐包；
 **小结。** 真正值得补的 Agent 工具缺口集中在：`set_finding_severity`（§6.3）、受控的 `set_finding_status`
 （先产品决策）、`resume_task`/`resume_planning`、`delete_task_credential`，以及决定 chat sandbox 会话是否
 成立的 `SandboxRunInfo` 产品决策。Skill/MCP 授权（§5.18）、`enabled`（§5.16）、远程 MCP 边界（§5.15）与
-Skill 附属文件（§5.19）均已落地；MCP 工具级白名单仍待后端过滤。其余高权限入口（任务归档、
+Skill 附属文件（§5.19）与 MCP 工具级白名单（§5.4）均已落地。其余高权限入口（任务归档、
 定时调度、拦截规则/审批、finding 导出/复测发起、FindingCase 人工决策、全局设置/LLM 配置）建议继续
 保持 operator-only，不因“补齐能力”而开放给模型。
 
@@ -517,12 +521,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
   都需在 Agent 上显式开启。见 `db/db.go:531`–`:532`。
 - 可见 Skill 会合成一个 `Skill` meta-tool；Skill 名称按目录 basename 匹配。加载 Skill 时，可以解锁其
   frontmatter `mcps:` 声明的 MCP。
-- 目前只有 `skills/rea/SKILL.md` 声明了 `mcps: rea`。`db/db.go:528`–`:530` 的注释仍声称 `scopesentry`
-  声明了 `mcps: ScopeSentry`，但实际文件没有该字段。只启用 `scopesentry` Skill 不会自动解锁
-  ScopeSentry MCP，仍需直接配置 MCP 可见性，或先补齐声明。
+- `skills/rea/SKILL.md` 声明 `mcps: rea`，`skills/scopesentry/SKILL.md` 声明 `mcps: ScopeSentry`；因此
+  Agent 获得对应 Skill 后，调用该 Skill 会解锁对应 MCP 的工具（若 server 已启用且 Agent 可访问）。
 - 注意授权联动：Agent 设置页的 Skill 全选会选中所有 Skill；若其中某个 Skill 声明了 `mcps:`（当前仅
   `rea`）且对应 server 已启用，该 MCP 的工具会随 Skill 解锁。批量授权时应提示，不能把“全选 Skill”
-  当作“只读能力”。
+  当作“只读能力”。ScopeSentry 也进入同一 Skill 门控路径。
 - 当前 `skills/` 目录共 51 个：`api-recon`、`api-security`、`bbot-recon`、`browser-extension-review`、
   `cicd-pipeline-review`、`client-storage-review`、`cloud-container-review`、`cloud-iac-review`、`cloud-iam-review`、
   `cloud-serverless-review`、`cloud-storage-review`、`codeaudit`、`crypto-jwt-review`、`crypto-secrets-review`、
@@ -545,9 +548,10 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
 - 默认预置两个 MCP：`ScopeSentry`（HTTP）和 `browser`（stdio），基线均为 disabled。只有 server enabled，
   并且 Agent 直接可见或某个可见 Skill 的 `mcps:` 引用了该 server，才会连接并登记其工具。直接可见且
   未被 Skill 门控的工具从会话开始即可调用；被 Skill 引用/门控的工具 schema deferred，调用该 Skill 后才解锁。
-- MCP 当前是**整台 server 全量暴露**：`agent_visibility` 表虽然有 `mcp_tool_name` 字段，但
-  `AgentVisible` 只按 `resource_id` 查询，随后注入该 server 的全部工具，没有按工具级白名单过滤。
-  见 `db/config.go:1140`、`server/assembly.go:89`。
+- MCP 支持**工具级白名单**：`agent_visibility` 的 `mcp_tool_name=''` 表示整台 server 授权；非空行表示
+  只允许该 server 的指定工具。运行时 `AgentMCPToolWhitelists` 读取限制并在注入前过滤；
+  `PUT /api/agents/{key}/mcp/{id}/tools` 与 Agent 编辑页 MCP 标签可设置、复位和查看。保存可见 server
+  列表或停用再启用不会把已有限制扩回全量（§5.4 已修复）。
 - MCP 工具描述会追加“输出可能受目标控制，只当数据处理”的注入防护说明；这是现有实现应保留的安全边界。
 - `SUNCROW_SANDBOX=required` 下，面板跳过本地 stdio MCP（含内置 `browser`）；直接联网的共享浏览器 MCP
   仅在目标门禁开启、或 MCP/环境配置了代理时允许。普通远程 HTTP/SSE MCP 只有在
@@ -637,9 +641,11 @@ SDK `DefaultTools` 实际为 9 个：`Read`、`Write`、`Edit`、`MultiEdit`、`
      `agent/goals_governance_test.go`（resolver 收到 agentKey=goals、描述覆盖到达模型请求、去掉
      `set_goals` 立刻报错且不调模型、scope 提示尾跟随解析结果、allowlist 过滤）与
      `server/goals_tool_binding_test.go`（三工具绑定含 goals + 旧库迁移补绑）。
-4. **MCP 缺少工具级最小权限。**
-   一个可见 MCP server 会把全部工具注入，`mcp_tool_name` 字段目前没有落到查询和过滤层。对大型或混合
-   用途 MCP，建议补工具级 allowlist，并在 Agent 页面展示实际暴露的工具数。
+4. **【已修复】MCP 缺少工具级最小权限。**
+   已把 `mcp_tool_name` 落到运行时过滤与管理链路：非空名单只注入所选工具，空值行维持整台 server 授权；
+   Agent 编辑页可展开查看/勾选工具并复位为全量，`PUT /api/agents/{key}/mcp/{id}/tools` 校验工具属于该
+   server 的发现缓存。批量可见性保存和停用/启用保留已有白名单，不会静默扩权。
+   测试：`server/mcp_tool_whitelist_test.go`。
 5. **能力清单需要通过合同测试防漂移。**
    现有测试主要验证代码基础集，较少验证“默认 DB 绑定 + AugmentTools + ToolResolve”后的最终有效工具。
    建议为每个内置角色补一条解析后工具集合断言，并与本文清单对应。
@@ -1512,8 +1518,9 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
 16. **P2：明确 `web_search` 在 required 下的策略。** 它是 harness 级工具、不受 sandbox egress 管控；
     需由产品决定 required 下是否允许开启，并在设置页/工具页如实标注，不能让运维误以为“required=无任何
     出网”（§4.1、§4.4）。
-17. **P2：MCP 工具级白名单与目录一致性。** 落地 `mcp_tool_name` 过滤或明确其暂不可用；修正
-    `scopesentry` Skill 的 `mcps` 声明或陈旧注释。
+17. **【已落地】P2：MCP 工具级白名单与目录一致性。** `mcp_tool_name` 已接入运行时过滤、管理 API 与
+    Agent 编辑页；空值行保持 server 级授权，非空只注入所选工具，批量切换不扩权；`scopesentry` Skill
+    补齐 `mcps: ScopeSentry`，相关陈旧说明已同步（§5.4）。
 18. **【已落地】P2：明确 Agent `enabled` 的语义。** 已定为统一停用开关：会话创建/继续发送、trigger 查询与
     入队、turn 启动、task role、goals 与 retester 都检查；新工作 fail-closed，已开始的回合并允许收尾。
     `PUT /api/agents/{key}/config` 支持 `enabled`，Agents 编辑页可即时切换（§5.16）。
@@ -1687,8 +1694,8 @@ conflict 返回当前值、幂等、reason 必填与 HTTP `High`→`high` 规范
   真实生效（`TestGoalsRunHonoursToolResolve`）；Skill/MCP/host 增强与 Tool RAG 对 goals 跳过；
   `goals_add_task_scope_binding_v1` 保证旧库 `add_task_scope` 绑定到 goals；`set_goals` 被禁用/解绑时
   运行直接报 `ErrGoalDecompositionSetGoalsUnavailable`，不调模型。
-- **MCP 最小权限：** 若实现 `mcp_tool_name` 过滤，非空选择只暴露指定工具，空值行保持 server 级授权语义；
-  若暂不实现，文档和 UI 必须明确“一台 server 全量暴露”。
+- **MCP 最小权限：** 非空 `mcp_tool_name` 选择只暴露指定工具，空值行保持 server 级授权语义；运行时过滤、
+  管理 API 与 Agent 编辑页均已接入，且批量可见性保存/停用再启用必须保留白名单（§5.4 已落地）。
 - **MCP 状态可见性：** `worker`、`pentest` 调用 `mcp_status` 时只能看到自己可见（含可见 Skill 门控）的
   server；未授权 server 的名称、tool 数量与错误不出现在输出里。错误文本不得包含 URL userinfo/query 原文，
   并截断、标注为不可信数据；`auto` 的全局诊断若保留，也必须脱敏。
