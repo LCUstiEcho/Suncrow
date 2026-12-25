@@ -12,6 +12,14 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG APT_MIRROR=http://deb.debian.org
+# Python libraries for in-depth verification scripts: HTTP sessions and HTML/JSON
+# parsing (requests, bs4, lxml), crypto/JWT (cryptography, jwt), DNS (dnspython),
+# WebSocket/async clients (websockets, aiohttp), the SOCKS egress path (socks) and
+# YAML for the review Skills' scripts (yaml). Imported from python3 only — none of
+# them adds a scanner/exploit binary to the worker toolchain (only dependency CLIs
+# such as chardet/normalizer come along), and python3-httpx is deliberately left
+# out because its /usr/bin/httpx would collide with ProjectDiscovery httpx. Keep
+# this list in sync with packagesWithoutBinary in server/tool_environment_test.go.
 RUN set -eux; \
     unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy; \
     find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
@@ -19,7 +27,10 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps; \
+      nmap openssh-client perl python3 procps \
+      python3-aiohttp python3-bs4 python3-cryptography python3-dnspython \
+      python3-jwt python3-lxml python3-requests python3-socks \
+      python3-websockets python3-yaml; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \

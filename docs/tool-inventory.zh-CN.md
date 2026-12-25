@@ -178,7 +178,13 @@ Python 依赖：`requests` `beautifulsoup4` `lxml` `urllib3` `pyyaml` `jinja2` `
 
 **没有** subfinder / httpx / nuclei / ffuf / dalfox / sqlmap / bbot / naabu / Chromium。
 
-结论：任务内的命令应只依赖上表；批量扫描一律 `create_scan_job`。
+Python 库（Debian 包，供 `python3` 导入，不是 Bash 命令）：`python3-requests` `python3-bs4`
+`python3-lxml` `python3-yaml` `python3-cryptography` `python3-jwt` `python3-dnspython`
+`python3-websockets` `python3-aiohttp` `python3-socks`。未装 `python3-httpx`（其 `/usr/bin/httpx`
+会与 ProjectDiscovery httpx 同名混淆）；也没有 pip —— 只读 rootfs、egress 只放任务 scope，
+不支持运行时联网安装。
+
+结论：任务内的命令应只依赖上表与上述 Python 库；批量扫描一律 `create_scan_job`。
 
 ## 9. 外部集成
 
@@ -234,6 +240,7 @@ SQL
 - 新增或限制 finding 字段写工具（尤其是 severity/status/verification）→ 同步更新
   `agent-capability-matrix.zh-CN.md` 和权限/归属说明。
 - 改 `Dockerfile.worker` 的 apt 列表 → 同步 `server/tool_environment.go` 的 `workerToolchain`
-  与 `server/tool_environment_test.go` 的 `workerPackage`，否则测试失败。
+  与 `server/tool_environment_test.go` 的 `workerPackage`，否则测试失败；只给 `python3` 导入、
+  不产生对外二进制的库包（如 `python3-requests`）登记进同文件的 `packagesWithoutBinary`。
 - 改 `Dockerfile` 的工具箱 → 同步 `panelToolchain`；面板项是实时探测，缺失会显示为不可用。
 - 新增扫描引擎 → 必须同时改 `scan/engines.go` 契约、节点镜像与内置工作流，三者是一个整体。

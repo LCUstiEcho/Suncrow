@@ -30,6 +30,19 @@ var workerPackage = map[string]string{
 // worth listing (CA roots are a dependency, not a tool).
 var packagesWithoutBinary = map[string]bool{
 	"ca-certificates": true,
+	// Python libraries installed from Debian for in-depth verification scripts.
+	// They are imported from python3, not advertised as Bash binaries in
+	// workerToolchain (see the comment above the apt block in Dockerfile.worker).
+	"python3-aiohttp":      true,
+	"python3-bs4":          true,
+	"python3-cryptography": true,
+	"python3-dnspython":    true,
+	"python3-jwt":          true,
+	"python3-lxml":         true,
+	"python3-requests":     true,
+	"python3-socks":        true,
+	"python3-websockets":   true,
+	"python3-yaml":         true,
 }
 
 // aptPackages extracts the package names from the worker image's
