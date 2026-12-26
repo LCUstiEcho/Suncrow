@@ -73,6 +73,10 @@ All notable changes to Suncrow are documented in this file. The format is based 
   dividers.
 - Fixed PostgreSQL test isolation for split environments, gofmt/lint regressions and stale
   test payloads.
+- Fixed asset merge coverage for the priority shadow score tables, coalesced external
+  collection-gap refresh requests (restarting the quiet window per new request and fixing
+  failure bookkeeping), and declared the worker vision tools as target-free for the target
+  gate.
 
 ### Security
 

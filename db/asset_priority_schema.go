@@ -562,6 +562,16 @@ CREATE INDEX IF NOT EXISTS idx_asset_priority_calibration_runs_time
 `
 
 func ensureAssetPrioritySchema(ctx context.Context, conn *sql.Conn) error {
+	// asset_entry_scores is created by migration 0119. Open always runs this
+	// additive schema after the migration set, which older-schema fixtures
+	// intentionally stop before; skip until the table it extends exists.
+	var ready bool
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('asset_entry_scores') IS NOT NULL`).Scan(&ready); err != nil {
+		return fmt.Errorf("check asset priority schema prerequisites: %w", err)
+	}
+	if !ready {
+		return nil
+	}
 	if _, err := conn.ExecContext(ctx, assetPrioritySchemaSQL); err != nil {
 		return fmt.Errorf("ensure asset priority schema: %w", err)
 	}

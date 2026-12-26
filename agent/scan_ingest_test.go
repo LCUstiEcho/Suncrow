@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/LCUstiEcho/suncrow/scan/ingest"
 )
 
 // A hand-written nmap -oX fixture. It carries instruction-shaped target text
@@ -239,10 +241,10 @@ func TestScanIngestFfufTruncated(t *testing.T) {
 	}
 }
 
-// JSONL: an invalid line is skipped, a line over 64 KiB is dropped without
-// losing its neighbours.
+// JSONL: an invalid line is skipped, a line over the scan parser's line cap is
+// dropped without losing its neighbours.
 func TestScanIngestJSONLLineLimits(t *testing.T) {
-	long := `{"template-id":"long","host":"scan-ingest.example.com","pad":"` + strings.Repeat("a", bbotMaxLineBytes) + "\"}\n"
+	long := `{"template-id":"long","host":"scan-ingest.example.com","pad":"` + strings.Repeat("a", ingest.MaxLineBytes) + "\"}\n"
 	s := parseScan(t, "nuclei-jsonl", nucleiFixture+long+nucleiFixture)
 	if s.Oversized != 1 || s.Skipped != 4 || s.Events != 4 {
 		t.Fatalf("oversized=%d skipped=%d events=%d, want 1, 4, 4", s.Oversized, s.Skipped, s.Events)

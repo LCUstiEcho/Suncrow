@@ -154,13 +154,17 @@ var assetMergeRegistry = map[string]assetMergeTableSpec{
 	}},
 	"asset_entry_business_impact":   {Strategy: mergeStrategySideEffect},
 	"asset_entry_priority_feedback": {Strategy: mergeStrategySideEffect},
-	"asset_entry_scores":            {Strategy: mergeStrategyEntryScores},
-	"asset_field_claims":            {Strategy: mergeStrategyFieldClaims},
-	"asset_identifiers":             {Strategy: mergeStrategyIdentifiers},
-	"asset_ingest_items":            {Strategy: mergeStrategyRebind},
-	"asset_observations":            {Strategy: mergeStrategyObservations},
-	"asset_relations":               {Strategy: mergeStrategyRelations},
-	"asset_scope_audit":             {Strategy: mergeStrategyAudit},
+	"asset_entry_score_shadow": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
+		"asset_ref_id": dropRule("entry_kind", "entry_key", "model_version"),
+	}},
+	"asset_entry_scores":        {Strategy: mergeStrategyEntryScores},
+	"asset_entry_shadow_scores": {Strategy: mergeStrategySideEffect},
+	"asset_field_claims":        {Strategy: mergeStrategyFieldClaims},
+	"asset_identifiers":         {Strategy: mergeStrategyIdentifiers},
+	"asset_ingest_items":        {Strategy: mergeStrategyRebind},
+	"asset_observations":        {Strategy: mergeStrategyObservations},
+	"asset_relations":           {Strategy: mergeStrategyRelations},
+	"asset_scope_audit":         {Strategy: mergeStrategyAudit},
 	"cloud_app_permission_grants": {Strategy: mergeStrategyRebind, Conflict: map[string]assetMergeConflictRule{
 		"cloud_tenant_ref_id": dropRule("grant_key"),
 	}},
@@ -1383,6 +1387,15 @@ ON CONFLICT (score_id) DO NOTHING`, winner, loser); err != nil {
 		rep.Merged++
 	}
 	if rep.Rebound+rep.Merged > 0 {
+		// Shadow scores hang off the live score row. Moving or keeping a score on
+		// the target carries its shadow rows along; a losing score row deletes
+		// its shadows by foreign-key cascade.
+		if _, err := m.tx.Exec(`
+UPDATE asset_entry_shadow_scores ss SET asset_ref_id = es.asset_ref_id
+FROM asset_entry_scores es
+WHERE ss.score_id = es.score_id AND ss.asset_ref_id <> es.asset_ref_id`); err != nil {
+			return err
+		}
 		if _, err := m.tx.Exec(`UPDATE asset_entry_scores SET score_status = 'recompute_pending' WHERE asset_ref_id = $1 AND score_status = 'current'`, tgt); err != nil {
 			return err
 		}

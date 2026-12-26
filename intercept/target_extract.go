@@ -62,6 +62,9 @@ var noTargetTools = toolSet(
 	"traffic_surface", "traffic_signals", "traffic_access_gaps",
 	"traffic_object_flow", "traffic_ai_surface", "traffic_blind_diff",
 	"traffic_identity_diff",
+	// worker vision tools: the input is an image path inside the run directory
+	// and a question; the server-configured vision model is not a target.
+	"inspect_image", "solve_captcha",
 )
 
 func toolSet(names ...string) map[string]bool {

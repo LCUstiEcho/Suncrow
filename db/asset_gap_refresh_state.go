@@ -21,7 +21,10 @@ type AssetGapRefreshClaim struct {
 }
 
 // MarkExternalAssetGapRefresh queues one debounced refresh for each company
-// scope owning one of the completed external assets.
+// scope owning one of the completed external assets. Requests coalesce while a
+// refresh is already pending or in flight: a new sequence number is taken only
+// when the scope is idle, or once per in-flight lease so changes that arrive
+// during that lease schedule exactly one follow-up refresh.
 func (d *DB) MarkExternalAssetGapRefresh(ctx context.Context, assetIDs []int64) (int64, error) {
 	if len(assetIDs) == 0 {
 		return 0, nil
@@ -44,11 +47,29 @@ SELECT owner_scope_id, 'external', 1, 0,
        now(), now(), now() + make_interval(secs => $2), now()
 FROM scoped
 ON CONFLICT (owner_scope_id, plane) DO UPDATE SET
-    requested_seq = asset_gap_refresh_state.requested_seq + 1,
-    first_requested_at = COALESCE(asset_gap_refresh_state.first_requested_at, now()),
+    requested_seq = CASE
+        WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+          OR (asset_gap_refresh_state.lease_owner <> ''
+              AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+            THEN asset_gap_refresh_state.requested_seq + 1
+        ELSE asset_gap_refresh_state.requested_seq
+    END,
+    first_requested_at = CASE
+        WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+          OR (asset_gap_refresh_state.lease_owner <> ''
+              AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+            THEN now()
+        ELSE COALESCE(asset_gap_refresh_state.first_requested_at, now())
+    END,
     last_requested_at = now(),
     available_at = LEAST(
-        COALESCE(asset_gap_refresh_state.first_requested_at, now()) + make_interval(secs => $3),
+        CASE
+            WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+              OR (asset_gap_refresh_state.lease_owner <> ''
+                  AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+                THEN now()
+            ELSE COALESCE(asset_gap_refresh_state.first_requested_at, now())
+        END + make_interval(secs => $3),
         now() + make_interval(secs => $2)
     ),
     updated_at = now()`,
@@ -61,7 +82,8 @@ ON CONFLICT (owner_scope_id, plane) DO UPDATE SET
 }
 
 // MarkAllExternalAssetGapRefresh is used after a global offline materialization
-// pass that reports counts but not the identities of every affected asset.
+// pass that reports counts but not the identities of every affected asset. It
+// coalesces with pending and in-flight requests the same way.
 func (d *DB) MarkAllExternalAssetGapRefresh(ctx context.Context) (int64, error) {
 	result, err := d.ExecContext(ctx, `
 INSERT INTO asset_gap_refresh_state(
@@ -73,11 +95,29 @@ SELECT s.id, 'external', 1, 0,
 FROM asset_owner_scopes s
 WHERE s.kind = 'company' AND s.company_id > 0
 ON CONFLICT (owner_scope_id, plane) DO UPDATE SET
-    requested_seq = asset_gap_refresh_state.requested_seq + 1,
-    first_requested_at = COALESCE(asset_gap_refresh_state.first_requested_at, now()),
+    requested_seq = CASE
+        WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+          OR (asset_gap_refresh_state.lease_owner <> ''
+              AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+            THEN asset_gap_refresh_state.requested_seq + 1
+        ELSE asset_gap_refresh_state.requested_seq
+    END,
+    first_requested_at = CASE
+        WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+          OR (asset_gap_refresh_state.lease_owner <> ''
+              AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+            THEN now()
+        ELSE COALESCE(asset_gap_refresh_state.first_requested_at, now())
+    END,
     last_requested_at = now(),
     available_at = LEAST(
-        COALESCE(asset_gap_refresh_state.first_requested_at, now()) + make_interval(secs => $2),
+        CASE
+            WHEN asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq
+              OR (asset_gap_refresh_state.lease_owner <> ''
+                  AND asset_gap_refresh_state.requested_seq = asset_gap_refresh_state.completed_seq + 1)
+                THEN now()
+            ELSE COALESCE(asset_gap_refresh_state.first_requested_at, now())
+        END + make_interval(secs => $2),
         now() + make_interval(secs => $1)
     ),
     updated_at = now()`,
@@ -220,10 +260,10 @@ func (d *DB) FailExternalAssetGapRefresh(
 UPDATE asset_gap_refresh_state
 SET lease_owner = '',
     lease_until = NULL,
-    last_error = LEFT($5, 2000),
+    last_error = LEFT($4, 2000),
     available_at = now() + make_interval(secs => LEAST(300, 15 * attempt_count)),
     updated_at = now()
-WHERE owner_scope_id = $1 AND plane = $2 AND lease_owner = $4`,
-		claim.OwnerScopeID, claim.Plane, claim.RequestedSeq, leaseOwner, message)
+WHERE owner_scope_id = $1 AND plane = $2 AND lease_owner = $3`,
+		claim.OwnerScopeID, claim.Plane, leaseOwner, message)
 	return err
 }

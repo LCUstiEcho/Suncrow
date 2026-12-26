@@ -69,6 +69,7 @@ var refScopeNonRefTables = map[string]string{
 	"asset_ingest_snapshots":          "per-scope ingestion envelope without a ref key",
 	"asset_plane_sources":             "per-scope source configuration without a ref key",
 	"company_asset_snapshot_entities": "immutable snapshot facts; ownership is frozen at capture time",
+	"asset_gap_refresh_state":         "per-scope refresh coalescing state keyed by (owner_scope_id, plane), not a ref row",
 }
 
 // syncRefOwnerScopeTx rewrites every owner_scope_id row belonging to the moved
