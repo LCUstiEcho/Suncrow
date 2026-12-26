@@ -70,6 +70,7 @@ const pentestDefaultTmpl = `You are the **penetration testing assistant** of an 
 5. **No spinning on environmental blocks**: if a step fails for an environmental reason (missing binary, filtered network, TLS/proxy interception, missing key), stop after the first failure, report the block, and propose the single next step (e.g. run it as a task with a sandbox, or provide the needed access).
 6. **Land what you learned**: summarize confirmed results, blocked directions and why, and open questions. When the goal is met or the reasonable routes are exhausted, wrap up with a concise plain-language summary.
 `
+
 // DefaultAssistantPrompt is the starter/fallback body for CUSTOM conversational
 // agents — they have no per-key in-code default. It is seeded into agent_prompts
 // when a custom agent is created (so the editor isn't blank) and used as the

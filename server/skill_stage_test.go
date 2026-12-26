@@ -20,10 +20,10 @@ func writeSkillFixture(t *testing.T, root string) string {
 		}
 	}
 	for name, body := range map[string]string{
-		"SKILL.md":                      "skill instructions\n",
-		"scripts/probe.sh":              "#!/bin/sh\nprintf probe-ok\n",
-		"references/checklist.md":       "checklist\n",
-		"wordlists/api.txt":             "admin\napi\n",
+		"SKILL.md":                "skill instructions\n",
+		"scripts/probe.sh":        "#!/bin/sh\nprintf probe-ok\n",
+		"references/checklist.md": "checklist\n",
+		"wordlists/api.txt":       "admin\napi\n",
 	} {
 		if err := os.WriteFile(filepath.Join(src, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
