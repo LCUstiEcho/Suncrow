@@ -54,10 +54,10 @@ function isChatAgent(ag: Agent): boolean {
 
 function scopeBadge(tool: Tool): { label: string; title: string; danger?: boolean } | null {
   if (tool.scope === "task-run") {
-    return { label: t("Task-run"), title: tool.scope_note || t("Requires a task run context") };
+    return { label: t("Task-run"), title: tool.scope_note ?? t("Requires a task run context") };
   }
   if (tool.scope === "global-admin") {
-    return { label: t("Global admin"), title: tool.scope_note || t("Changes panel-wide state") };
+    return { label: t("Global admin"), title: tool.scope_note ?? t("Changes panel-wide state") };
   }
   if (tool.destructive) {
     return { label: t("Destructive"), title: t("Irreversible or destructive side effect"), danger: true };

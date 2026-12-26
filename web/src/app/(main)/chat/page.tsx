@@ -1280,10 +1280,9 @@ export default function ChatPage() {
   // stay out of the manual chat selector too.
   const chatAgents = React.useMemo(
     () =>
-      agents.filter((a) =>
-        a.chat_selectable !== undefined
-          ? a.chat_selectable
-          : (!a.builtin || a.role === "assistant") && a.key !== "reporter" && a.key !== "retester",
+      agents.filter(
+        (a) =>
+          a.chat_selectable ?? ((!a.builtin || a.role === "assistant") && a.key !== "reporter" && a.key !== "retester"),
       ),
     [agents],
   );
