@@ -68,6 +68,7 @@ const sources = {
   "@/lib/auth": output,
   "@/lib/api-fetch": transpile("../src/lib/api-fetch.ts"),
   "@/lib/api": transpile("../src/lib/api.ts"),
+  "@/lib/request-deadline": transpile("../src/lib/request-deadline.ts"),
 };
 
 // browser loads the API client against a fake browser with a stored session.
